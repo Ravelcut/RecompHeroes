@@ -64,7 +64,11 @@ void ConsumingAuroraRenderSink::reset() {
 }
 
 bool ConsumingAuroraRenderSink::submit_packet(const RenderPacket& packet) {
-  if (has_last_sequence_ && packet.sequence <= last_sequence_)
+  // Serial-number compare: the streaming sink is never reset, so the 32-bit sequence wraps after
+  // 2^32 packets (~30-60 min of play). A plain <= then rejected every later frame for good
+  // (issue #2: black screen, only the overlay drawn, until restart).
+  if (has_last_sequence_ &&
+      static_cast<std::int32_t>(packet.sequence - last_sequence_) <= 0)
     return fail("non-monotonic packet sequence", packet);
   has_last_sequence_ = true;
   last_sequence_ = packet.sequence;

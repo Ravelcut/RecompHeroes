@@ -590,7 +590,27 @@ void test_xf_projection_capture() {
 
 } // namespace
 
+// Issue #2: the streaming sink is never reset, so the packet sequence wraps after 2^32 packets.
+// The wrap must be accepted (it used to reject every later frame); a real repeat still fails.
+void test_sink_sequence_wrap() {
+  using namespace gxruntime::aurora_recomp;
+  ConsumingAuroraRenderSink sink;
+  sink.set_streaming(true);
+  RenderPacket packet{};
+  packet.kind = RenderPacketKind::State;
+  packet.state.kind = RenderStateKind::CullAll;
+  packet.state.value = 0u;
+  for (std::uint32_t seq : {0xFFFFFFFDu, 0xFFFFFFFEu, 0xFFFFFFFFu, 0u, 1u, 2u}) {
+    packet.sequence = seq;
+    assert(sink.submit_packet(packet));
+  }
+  assert(sink.failure_reason() == nullptr);
+  packet.sequence = 2u;
+  assert(!sink.submit_packet(packet));
+}
+
 int main() {
+  test_sink_sequence_wrap();
   test_c_frontend_abi_byte_fragmentation();
   test_c_frontend_guest_array_bridge();
   test_fragmented_fifo_display_list_frontend();
