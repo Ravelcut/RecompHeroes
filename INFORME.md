@@ -692,6 +692,9 @@ Ayudas de prueba: `SH_FULL_BLAST=1` mantiene llena la barra de Team Blast (float
 
 - Instalaciones limpias al actualizar (override 0.9.1): el juego ya no escribe en custom\ (solo del jugador). Lo generado desde el disco (menu_text, acentos HD, botones/iconos) va a cache\ junto al exe; cache\version.txt guarda la versión y si no coincide cache\ se borra entera y se rehace. Orden de carga: custom\ -> pak -> cache\. Lo que versiones anteriores generaron en custom\ (hd_font_accents.png, menu_text\) se mueve una vez a custom\_generado_antiguo\ (se renombra, nada se borra). Paks y programa los reemplaza el actualizador.
 
+## v0.9.3 (2026-12-03, publicada)
+- Issue #2: pantalla negra para siempre tras ~30-60 min de juego. La secuencia de paquetes del renderer (uint32) daba la vuelta y el sink de streaming, que nunca se resetea, rechazaba todos los frames. Comparación circular en `render_sink.cpp`. Commit 2c23947, tag v0.9.3, paquetes en dist\pkg093 y dist-linux. Construida sin los cambios de Super Sonic en curso (stash + ppc regenerado).
+
 ## v0.9.2 (2026-12-02, publicada)
 - Issue #1 (crash special stages por buffer de staging lleno) arreglado, caché de geometría persistente en GPU (subida por frame 6-9 MB -> 0,2-1 MB en special stages), vértice 88 B (binormal/tangente half). Tag v0.9.2, paquetes en dist\pkg092 y dist-linux.
 
