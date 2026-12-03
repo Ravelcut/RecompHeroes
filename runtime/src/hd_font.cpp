@@ -613,14 +613,17 @@ const std::vector<uint8_t>& Draw(int code, int x0, int x1, int capTop = kCapTop,
         const float cx = (x0 + x1 + 1) * 0.5f * kScale, base = float(baseline * kScale);
         const float topLim = topHd > 0 ? float(topHd) : 1.f;
         const float botLim = botHd > 0 ? float(botHd) : H - 1.f;
-        // Accents: shrink about the baseline until the top fits.
+        // Accents: shrink about the baseline until the top fits. A letter without accent that is
+        // only too tall (Nunito's l, d, b, k rise above its capitals) is squeezed in height alone:
+        // shrinking it whole left l as a thin bar the height of an I.
         const float top = base + (b.Y - g_base) * scale;
         float k = 1.f;
         if (top < topLim)
             k = (base - topLim) / (base - top);
         Matrix mx;
         mx.Translate(cx, base);
-        mx.Scale(scale * sx * k, scale * k);
+        const float kx = code < 0x80 ? 1.f : k;
+        mx.Scale(scale * sx * kx, scale * k);
         mx.Translate(-(b.X + b.Width * 0.5f), -g_base);
         p.Transform(&mx);
         // Descenders: squeeze only what is under the baseline (control points included, so the
@@ -685,12 +688,15 @@ const std::vector<uint8_t>& Draw(int code, int x0, int x1, int capTop = kCapTop,
         const float cx = (x0 + x1 + 1) * 0.5f * kScale, base = float(baseline * kScale);
         const float topLim = topHd > 0 ? float(topHd) : 1.f;
         const float botLim = botHd > 0 ? float(botHd) : H - 1.f;
-        // Accents: shrink about the baseline until the top fits.
+        // Accents: shrink about the baseline until the top fits. A letter without accent that is
+        // only too tall (Nunito's l, d, b, k rise above its capitals) is squeezed in height alone:
+        // shrinking it whole left l as a thin bar the height of an I.
         const float top = base + (b.y - g_base) * scale;
         float k = 1.f;
         if (top < topLim)
             k = (base - topLim) / (base - top);
-        const float mx = scale * sx * k, my = scale * k, ox = b.x + b.w * 0.5f;
+        const float kx = code < 0x80 ? 1.f : k;
+        const float mx = scale * sx * kx, my = scale * k, ox = b.x + b.w * 0.5f;
         float bottom = base;
         for (PathV& v : p) {
             v.x = cx + (v.x - ox) * mx, v.cx = cx + (v.cx - ox) * mx, v.cx1 = cx + (v.cx1 - ox) * mx;
