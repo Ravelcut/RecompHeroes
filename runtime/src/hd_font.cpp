@@ -549,7 +549,9 @@ int Classify(const uint8_t* mask, int& x0, int& x1) {
     if (!(bw > 6 && bh > 6 && ink > bw * bh * 85 / 100)) {
         for (size_t i = 0; i < g_refs.size(); ++i) {
             const Ref& r = g_refs[i];
-            if (r.desc != (y1 > kBaseline))  // C is not Q, o is not p
+            // C is not Q, o is not p. Ink one row lower than round letters reach (the game's Q tail,
+            // its comma) may or may not be a descender in Arial: both kinds are compared then.
+            if (y1 != kBaseline + 1 && r.desc != (y1 > kBaseline))
                 continue;
             // The other terms only add: stop once the shape alone is past the best so far.
             const float lim = bestD * (kFw * kFh);
@@ -565,7 +567,15 @@ int Classify(const uint8_t* mask, int& x0, int& x1) {
                 bestD = d, best = int(i);
         }
     }
-    const int code = best >= 0 && bestD <= kAccept ? int(g_refs[best].ch) : -1;
+    // The game's comma is a slanted block unlike Arial's (0.25 away): small enough that only a comma
+    // comes that close, so it gets more room.
+    const float accept = best >= 0 && g_refs[best].ch == ',' && bh <= 6 && bw <= 5 ? 0.35f : kAccept;
+    int code = best >= 0 && bestD <= accept ? int(g_refs[best].ch) : -1;
+    // I and l are the same plain bar in Arial (same height too), so the shape cannot tell them apart
+    // and l came out as I ("Volver", "Slot"). The game's font draws I 2 px wide and l 3 px wide:
+    // a solid bar goes by its width.
+    if ((code == 'I' || code == 'l') && bw <= 4 && ink == bw * bh)
+        code = bw >= 3 ? 'l' : 'I';
     static FILE* s_log = std::getenv("SH_PACK_LOG") ? std::fopen("hd_font_log.txt", "w") : nullptr;
     if (s_log != nullptr) {
         std::fprintf(s_log, "cell -> U+%04X dist %.4f%s y %d-%d x %d-%d\n", best >= 0 ? unsigned(g_refs[best].ch) : 0u, bestD,
@@ -1061,6 +1071,39 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
                 s_cells.push_back({int16_t(cx), int16_t(cy), int16_t(bw), int16_t(bh), code, x0, x1, lead});
             }
         s_lo.assign(lo, lo + bytes);
+        // SH_FONT_DUMP=<dir>: each new text atlas as atlasNNN.raw (SHFR, raw2png) + atlasNNN.txt, the
+        // letters read from it in cell order ('?' = not a letter): checks the recognition in any dialog.
+        static const char* dump = std::getenv("SH_FONT_DUMP");
+        static int dumped = 0;
+        if (dump != nullptr && dumped < 999) {
+            char name[64];
+            std::snprintf(name, sizeof name, "/atlas%03d", dumped++);
+            const std::string base = std::string(dump) + name;
+            if (FILE* f = std::fopen((base + ".raw").c_str(), "wb")) {
+                const uint32_t hdr[6] = {0x52464853u, w, h, w * 4u, 0u, 0u};
+                std::fwrite(hdr, 1, sizeof hdr, f);
+                std::fwrite(lo, 1, bytes, f);
+                std::fclose(f);
+            }
+            if (FILE* f = std::fopen((base + ".txt").c_str(), "wb")) {
+                int row = -1;
+                for (const Cell& c : s_cells) {
+                    if (c.cy != row)
+                        std::fprintf(f, row < 0 ? "%02d " : "\n%02d ", c.cy), row = c.cy;
+                    const unsigned u = c.code < 0 ? '?' : unsigned(c.code);
+                    if (u < 0x80)
+                        std::fputc(int(u), f);
+                    else if (u < 0x800)
+                        std::fputc(int(0xC0 | (u >> 6)), f), std::fputc(int(0x80 | (u & 63)), f);
+                    else
+                        std::fputc(int(0xE0 | (u >> 12)), f), std::fputc(int(0x80 | ((u >> 6) & 63)), f),
+                            std::fputc(int(0x80 | (u & 63)), f);
+                }
+                std::fprintf(f, "\n%s %d letras %d celdas %d racha\n", s_strict ? "strict" : "mixed", s_letters,
+                             s_count, s_lead);
+                std::fclose(f);
+            }
+        }
     }
     const bool strict = s_strict;
     const int letters = s_letters, cells = s_count, lead = s_lead;
