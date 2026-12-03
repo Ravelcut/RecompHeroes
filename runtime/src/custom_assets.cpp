@@ -38,6 +38,26 @@ bool IgnoreCustom() {
     return ignore;
 }
 
+// custom/ (art over the pak) is a developer tool: a custom/ left by an older build hid the updated
+// pak art after updates. The release exe ignores it unless the ini says use_custom_folder = true;
+// debugHeroes always reads it.
+bool UseCustom() {
+    if (IgnoreCustom())
+        return false;
+#ifdef SH_DEBUG_TOOLS
+    return true;
+#else
+    static bool logged = false;
+    if (!g_settings.use_custom_folder && !logged) {
+        logged = true;
+        std::error_code ec;
+        if (std::filesystem::is_directory(CustomDir(), ec))
+            Log("custom: carpeta ignorada (obsoleta en la release; use_custom_folder = true en el ini para usarla)");
+    }
+    return g_settings.use_custom_folder;
+#endif
+}
+
 #ifndef SH_VERSION
 #define SH_VERSION "dev"
 #endif
@@ -189,7 +209,7 @@ bool LoadFileRgba(const std::filesystem::path& path, std::vector<uint8_t>& rgba,
 // The player's custom\ file, else the pak's, else one the game generated earlier (cache\).
 bool CustomLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
     std::error_code ec;
-    if (!IgnoreCustom() && std::filesystem::is_regular_file(CustomDir() / name, ec))
+    if (UseCustom() && std::filesystem::is_regular_file(CustomDir() / name, ec))
         return LoadFileRgba(CustomDir() / name, rgba, w, h);
     const auto& pak = Pak();
     if (const auto it = pak.find(name); it != pak.end())

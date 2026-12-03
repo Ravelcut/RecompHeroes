@@ -79,16 +79,9 @@ Mods (carpeta mods\ junto al exe, una subcarpeta por mod, tal cual se descomprim
   Tambien vale poner "_" delante del nombre de su carpeta. "Usar mods" = No los apaga todos.
 - Si dos mods tocan lo mismo, gana el que va despues por orden alfabetico.
 
-Arte propio: el del recomp va en SonicHeroes.pak (junto al exe, no lo borres).
-Para cambiarlo, pon un PNG con el mismo nombre en la carpeta custom\ junto al exe (manda sobre el .pak):
-- pc_settings_icon.png: icono del hexagono PC del menu Options.
-  Icono cuadrado con el logo centrado: gira sobre su centro sin deformarse.
-  settings_logo_hd.png (cuadrado, mas grande): version HD del icono.
-- pc_settings_title.png / pc_settings_title_hd.png: titulo "PC Settings" (el HD con un pack de texturas activo).
-- buttons\xbox_<hash>.png / playstation_<hash>.png: iconos de botones.
-- Cualquier tamano; se usa al reiniciar. Borralo de custom\ para volver al del recomp.
-- custom\ es solo tuyo: el juego nunca escribe ahi. Lo que genera desde tu disco va a cache\
-  y se rehace solo al actualizar. Para editar algo de cache\, copialo a custom\.
+Arte propio: el del recomp va en SonicHeroes.pak (junto al exe, no lo borres) y se actualiza con el juego.
+La carpeta custom\ de versiones anteriores ya no se usa (se ignora): puedes borrarla.
+Lo que el juego genera desde tu disco va a cache\ y se rehace solo al actualizar.
 
 Arte del launcher (carpeta launcher\ junto al exe):
 - Por defecto van en Launcher.pak (junto al exe, no lo borres). Un archivo en launcher\ manda sobre el .pak.

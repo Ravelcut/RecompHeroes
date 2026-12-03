@@ -143,6 +143,7 @@ struct Settings {
     bool menus_4x3 = true;     // 16:9: menus (no level loaded) as 4:3 with side bars
     std::string directinput = "auto";  // Windows pads via DirectInput: auto / on / off (#85)
     bool clear_cache_on_exit = false;  // delete the shader caches on exit (and at start): fresh runs
+    bool use_custom_folder = false;  // release exe reads custom/ art over the pak (developer's PC only; ini only)
     bool update_check = true;  // look for a newer release on GitHub at startup (updater.cpp)
     bool hd_font = false;      // game texts redrawn in HD with Nunito (SonicHeroes.pak)
     int subtitle_bg = 0;       // band behind the subtitles: 0 none (the game), 1 translucent, 2 black
