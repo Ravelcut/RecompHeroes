@@ -15,6 +15,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -152,6 +153,10 @@ const char kDefaultIni[] =
     "msaa = 1\n"
     "; renderer: auto, d3d12, d3d11 (experimental) o vulkan (experimental); se aplica al reiniciar\n"
     "renderer = auto\n"
+    "; update_check: al arrancar, mira si hay una version nueva en GitHub (true / false)\n"
+    "update_check = true\n"
+    "; directinput: mandos por DirectInput (solo Windows): auto, on u off\n"
+    "directinput = auto\n"
     "; volume: volumen general 0-100\n"
     "volume = 100\n"
     "; music_volume / sfx_volume / voice_volume: musica, efectos y voces 0-100 (sobre el general)\n"
@@ -234,6 +239,45 @@ int SystemLanguage() {
 
 }  // namespace
 
+// After an update the player's ini lacks the options added since: append each missing one with its
+// comment lines and default value (from kDefaultIni), so every option shows up in the file. Values
+// already in the ini are never touched.
+static void AddMissingKeys(const std::filesystem::path& path, const std::map<std::string, std::string>& kv) {
+    std::istringstream def(kDefaultIni);
+    std::string line, block, add;
+    int added = 0;
+    while (std::getline(def, line)) {
+        block += line + "\n";
+        if (line.empty() || line[0] == ';')
+            continue;  // comment: belongs to the next key
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos) {
+            std::string k = Trim(line.substr(0, eq));
+            std::transform(k.begin(), k.end(), k.begin(), ::tolower);
+            if (kv.find(k) == kv.end()) {
+                add += block;
+                ++added;
+            }
+        }
+        block.clear();
+    }
+    if (added == 0)
+        return;
+    {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        if (f && f.tellg() > 0) {
+            f.seekg(-1, std::ios::end);
+            char last = 0;
+            f.get(last);
+            if (last != '\n')
+                add.insert(add.begin(), '\n');
+        }
+    }
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    out << add;
+    Log("settings: %d opciones nuevas anadidas al ini (valores por defecto)", added);
+}
+
 void SettingsLoad(const std::filesystem::path& path) {
     g_settings_path = path;
     std::ifstream in(path);
@@ -257,6 +301,8 @@ void SettingsLoad(const std::filesystem::path& path) {
             std::transform(v.begin(), v.end(), v.begin(), [](char ch) { return (char)std::tolower((unsigned char)ch); });
         kv[k] = v;
     }
+    in.close();
+    AddMissingKeys(path, kv);
     Settings& s = g_settings;
     if (auto it = kv.find("aspect"); it != kv.end()) {
         if (it->second == "16:9")
