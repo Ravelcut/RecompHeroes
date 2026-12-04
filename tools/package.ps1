@@ -59,6 +59,14 @@ F11 o Alt+Enter = pantalla completa.
 Archivos que se crean junto al exe:
 - SonicHeroes.ini: opciones (se puede editar o usar Opciones PC > Guardar).
 - saves\MemoryCardA.raw: tarjeta de memoria.
+
+Partidas de Dolphin: si la tarjeta no tiene partida de Sonic Heroes, al arrancar se importa sola la
+de Dolphin (Documentos\Dolphin Emulator\GC). Tambien: copia los .gci o la tarjeta MemoryCardA.USA.raw
+de Dolphin a una carpeta import\ junto al exe y arranca (la tarjeta actual se guarda antes como
+saves\MemoryCardA.raw.bak-fecha; lo importado se renombra a .importado).
+
+Dos jugadores: con dos mandos, cada uno es un jugador. Teclado + mando: F1 > Interfaz > Teclado =
+Jugador 2.
 - SonicHeroes.log: registro. Si algo falla, envia este archivo y di en que nivel y momento paso.
 - renderer_errors.log: errores graficos (solo aparece si los hay). Si existe, envialo tambien junto al SonicHeroes.log.
 Con RecompLauncher es igual: todo en la carpeta del juego (la carpeta recompdata\ es del launcher; el juego no la usa).
