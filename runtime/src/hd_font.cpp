@@ -604,10 +604,27 @@ const std::vector<uint8_t>& Draw(int code, int x0, int x1, int capTop = kCapTop,
     const int W = cw * kScale, H = ch * kScale;
     std::vector<uint8_t> a(size_t(W) * H, 0);
     GraphicsPath p(FillModeWinding);  // variable font: overlapping contours must not cancel out
-    const wchar_t s[2] = {wchar_t(code), 0};
+    // Nunito's l ends in a tail to the right; the game's l is a plain bar and its quad only as wide:
+    // the tail was cut and the stem, centred with it, half cut too (a hairline). l is drawn as
+    // Nunito's I (a plain bar) stretched up to the height of its l.
+    const wchar_t s[2] = {wchar_t(code == 'l' ? 'I' : code), 0};
     p.AddString(s, 1, g_nunito.get(), FontStyleRegular, 100.f, PointF(0, 0), StringFormat::GenericTypographic());
     RectF b;
     p.GetBounds(&b);
+    if (code == 'l' && b.Height > 0.f) {
+        GraphicsPath l(FillModeWinding);
+        l.AddString(L"l", 1, g_nunito.get(), FontStyleRegular, 100.f, PointF(0, 0), StringFormat::GenericTypographic());
+        RectF lb;
+        l.GetBounds(&lb);
+        if (lb.Y < b.Y) {
+            Matrix st;
+            st.Translate(0.f, g_base);
+            st.Scale(1.f, (g_base - lb.Y) / (g_base - b.Y));
+            st.Translate(0.f, -g_base);
+            p.Transform(&st);
+            p.GetBounds(&b);
+        }
+    }
     if (b.Width > 0.f && b.Height > 0.f) {
         const float scale = float((baseline - capTop) * kScale) / g_capH;
         // The game spaces letters by its own widths and its quads end about where its ink does:
@@ -685,8 +702,19 @@ const std::vector<uint8_t>& Draw(int code, int x0, int x1, int capTop = kCapTop,
         return it->second;
     const int W = cw * kScale, H = ch * kScale;
     std::vector<uint8_t> a(size_t(W) * H, 0);
-    std::vector<PathV> p = TtGlyph(g_nunito, code, 100.f, 0.f, 0.f);
-    const Box b = TtBounds(p);
+    // l: Nunito's I stretched up to its l (see the Windows path).
+    std::vector<PathV> p = TtGlyph(g_nunito, code == 'l' ? 'I' : code, 100.f, 0.f, 0.f);
+    Box b = TtBounds(p);
+    if (code == 'l' && b.h > 0.f) {
+        const Box lb = TtBounds(TtGlyph(g_nunito, 'l', 100.f, 0.f, 0.f));
+        if (lb.y < b.y) {
+            const float f = (g_base - lb.y) / (g_base - b.y);
+            for (PathV& v : p)
+                v.y = g_base + (v.y - g_base) * f, v.cy = g_base + (v.cy - g_base) * f,
+                v.cy1 = g_base + (v.cy1 - g_base) * f;
+            b = TtBounds(p);
+        }
+    }
     if (b.w > 0.f && b.h > 0.f) {
         // Same fit as the Windows path (see there).
         const float scale = float((baseline - capTop) * kScale) / g_capH;
@@ -1024,6 +1052,7 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
     static std::vector<Cell> s_cells;
     static int s_letters = 0, s_count = 0, s_lead = 0;
     static bool s_strict = true, s_lead0 = false;  // s_lead0: the first cell holds a letter
+    static int s_gen = 0;                          // new classifications (SH_FONT_DUMP)
     const size_t bytes = size_t(w) * h * 4;
     if (!(hd4x != nullptr && s_lo.size() == bytes && std::memcmp(s_lo.data(), lo, bytes) == 0)) {
         bool strict = true;
@@ -1071,6 +1100,7 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
                 s_cells.push_back({int16_t(cx), int16_t(cy), int16_t(bw), int16_t(bh), code, x0, x1, lead});
             }
         s_lo.assign(lo, lo + bytes);
+        ++s_gen;
         // SH_FONT_DUMP=<dir>: each new text atlas as atlasNNN.raw (SHFR, raw2png) + atlasNNN.txt, the
         // letters read from it in cell order ('?' = not a letter): checks the recognition in any dialog.
         static const char* dump = std::getenv("SH_FONT_DUMP");
@@ -1147,6 +1177,22 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
                 for (int x = 0; x < kHd; ++x)
                     row[size_t(x) * 4] = src[x];
             }
+        }
+    }
+    // SH_FONT_DUMP: the redrawn atlas too (atlasNNN_hd.raw, 4x), once per new atlas.
+    static const char* s_dumpHd = std::getenv("SH_FONT_DUMP");
+    static int s_hdLast = 0;
+    if (s_dumpHd != nullptr && hd4x != nullptr && ok && s_hdLast != s_gen) {
+        s_hdLast = s_gen;
+        static int n = 0;
+        char name[64];
+        std::snprintf(name, sizeof name, "/atlas_hd%03d.raw", n++);
+        if (FILE* f = std::fopen((std::string(s_dumpHd) + name).c_str(), "wb")) {
+            const uint32_t hw = w * kScale, hh = h * kScale;
+            const uint32_t hdr[6] = {0x52464853u, hw, hh, hw * 4u, 0u, 0u};
+            std::fwrite(hdr, 1, sizeof hdr, f);
+            std::fwrite(hd4x, 1, size_t(hw) * hh * 4u, f);
+            std::fclose(f);
         }
     }
     static int s_told = 0;
