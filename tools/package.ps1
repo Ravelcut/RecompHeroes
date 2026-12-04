@@ -65,8 +65,8 @@ de Dolphin (Documentos\Dolphin Emulator\GC). Tambien: copia los .gci o la tarjet
 de Dolphin a una carpeta import\ junto al exe y arranca (la tarjeta actual se guarda antes como
 saves\MemoryCardA.raw.bak-fecha; lo importado se renombra a .importado).
 
-Dos jugadores: con dos mandos, cada uno es un jugador. Teclado + mando: F1 > Interfaz > Teclado =
-Jugador 2.
+Dos jugadores: con dos mandos, cada uno es un jugador. Teclado + mando: Opciones PC > Interfaz > Teclado =
+Jugador 2. Pausa en 2 jugadores: tambien tiene Opciones.
 - SonicHeroes.log: registro. Si algo falla, envia este archivo y di en que nivel y momento paso.
 - renderer_errors.log: errores graficos (solo aparece si los hay). Si existe, envialo tambien junto al SonicHeroes.log.
 Con RecompLauncher es igual: todo en la carpeta del juego (la carpeta recompdata\ es del launcher; el juego no la usa).
