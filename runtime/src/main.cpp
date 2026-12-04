@@ -770,6 +770,7 @@ static int RunGameImpl() {
 
     std::filesystem::path game = exe_dir / "game";
     bool show_launcher = false;  // --launcher: preview the launcher art
+    bool update_preview = false;  // --update-preview: the update window alone
     // --disc <image>: the player's disc image. Not installed yet: the setup window opens with it
     // and exports it at once, then the game starts. Installed: ignored (game/ is already there).
     std::filesystem::path disc;
@@ -789,6 +790,10 @@ static int RunGameImpl() {
             game = plat::PathFromUtf8(a);
     }
     SettingsLoad(exe_dir / "SonicHeroes.ini");
+    if (update_preview) {
+        UpdatePreview();
+        return 0;
+    }
     if (UpdateCheck(exe_dir))  // updating: this process closes, the update starts the new one
         return 0;
     if (show_launcher || !std::filesystem::exists(game / "sys" / "main.dol")) {
@@ -854,7 +859,7 @@ static int RunGameImpl() {
     cfg.graphics_logging = plat::HasEnv("SH_GFX_LOG");
 #ifndef _WIN32
     LinuxWindowIdentity(cfg);
-    EnsureLinuxShortcuts();  // the entries point at the game
+    EnsureLinuxShortcuts();
 #endif
     char arg0[] = "SonicHeroes";
     char* argv[] = {arg0, nullptr};

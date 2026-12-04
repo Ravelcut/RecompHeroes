@@ -4,8 +4,8 @@
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $root "build\main\bin"
-$out = Join-Path $root "dist\SonicHeroes"
-$zip = Join-Path $root "dist\SonicHeroes-PC.zip"
+$out = if ([System.IO.Path]::IsPathRooted($Out)) { $Out } else { Join-Path $root $Out }
+$zip = Join-Path (Split-Path -Parent $out) "SonicHeroes-PC.zip"
 
 if (Test-Path $out) {
   # Keep a tester's own game\ / saves\ if this folder was already used; replace only program files.

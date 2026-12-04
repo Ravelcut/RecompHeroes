@@ -101,7 +101,350 @@ void Track(Second& s, const char* who, double t, double ms, uint32_t pipes) {
         s.start = t;
     }
 }
+
+// ---- perf_bajones.log: drop profiler (SH_PERF_DROPS) ----
+// Notas: docs/notas_codigo.md#perf-drop-profiler
+struct DropEv {
+    double t = 0;  // s (Now)
+    char k = 0;    // 'P' present to the screen, 'R' render frame, 'G' game frame
+    float v[8] = {};
+    uint32_t u[4] = {};
+};
+constexpr size_t kDropRing = 4096;
+std::mutex g_dmu;
+DropEv g_dring[kDropRing];
+uint64_t g_dhead = 0;
+double g_dlast_present = 0;
+bool g_drops = false;
+std::mutex g_dfmu;
+FILE* g_dfile = nullptr;
+std::atomic<int> g_target_hz{60};
+
+void DropPush(DropEv& e) {
+    std::lock_guard lock{g_dmu};
+    if (e.k == 'P') {
+        e.v[0] = g_dlast_present != 0 ? float((e.t - g_dlast_present) * 1000.0) : 0.f;
+        g_dlast_present = e.t;
+    }
+    g_dring[g_dhead++ % kDropRing] = e;
+}
+
+void DLine(const char* fmt, ...) {
+    std::lock_guard lock{g_dfmu};
+    if (g_dfile == nullptr)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(g_dfile, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', g_dfile);
+}
+
+void DFlush() {
+    std::lock_guard lock{g_dfmu};
+    if (g_dfile != nullptr)
+        std::fflush(g_dfile);
+}
+
+// Submit thread, after each present to the screen.
+void DropPresentHook(double submit_ms, double present_ms, double gpu_ms) {
+    DropEv e;
+    e.t = Now();
+    e.k = 'P';
+    e.v[1] = float(submit_ms);
+    e.v[2] = float(present_ms);
+    e.v[3] = float(gpu_ms);
+    DropPush(e);
+}
+
+int DropTargetHz() {
+    int hz = std::max(60, g_target_hz.load(std::memory_order_relaxed));
+    if (g_settings.vsync) {
+        static int s_display = 0;
+        static double s_asked = -10;
+        if (Now() - s_asked > 5.0) {  // render (SDL) thread
+            s_asked = Now();
+            s_display = aurora_display_refresh_hz();
+        }
+        if (s_display >= 30 && s_display < hz)
+            hz = s_display;
+    }
+    return hz;
+}
+
+void DropEvLine(const DropEv& e, double t1) {
+    const double rel = (e.t - t1) * 1000.0;
+    if (e.k == 'P')
+        DLine("            %+7.1f pantalla   intervalo %5.1f | gpu %5.1f | submit %.1f present %.1f", rel, e.v[0],
+              e.v[3], e.v[1], e.v[2]);
+    else if (e.k == 'R')
+        DLine("            %+7.1f render     parse %.1f present %.1f menu %.1f | interp %ux %.1f ms (peor %.1f) | "
+              "pipes %u tex %u (%.1f ms) draws %u | sin hueco %u espera juego %u",
+              rel, e.v[0], e.v[1], e.v[2], e.u[3] >> 20, e.v[4], e.v[5], e.u[0], e.u[1], e.v[3], e.u[2],
+              (e.u[3] >> 10) & 0x3FFu, e.u[3] & 0x3FFu);
+    else if (e.k == 'G')
+        DLine("            %+7.1f juego      frame %5.1f ocupado %5.1f | dvd %u (%.1f ms) | vallas %.1f ms", rel, e.v[0],
+              e.v[1], e.u[0], e.v[2], e.v[3]);
+}
+
+// Causes of a drop (bits), in the order they are written.
+const char* const kDropCause[] = {"shaders",      "texturas",   "disco",         "present bloqueado", "gpu",
+                                  "juego lento",  "sin frame del juego", "cpu render", "interpolado lento",
+                                  "sin hueco de frame", "espera al juego", "submit", "ningun hilo ocupado"};
+constexpr int kDropCauses = int(sizeof kDropCause / sizeof kDropCause[0]);
+
+struct DropInfo {
+    float gpu = -1, game_busy = 0, game_ms = 0, rcpu = 0, imax = 0, texms = 0, dvdms = 0, ims = 0;
+    unsigned games = 0, pipes = 0, tex = 0, dvd = 0, slot = 0, blk = 0, inter = 0, draws = 0;
+    const DropEv* lastg = nullptr;
+    uint32_t mask = 0;
+    char why[600] = {};
+};
+
+DropInfo DropStudy(const DropEv& p, const std::vector<DropEv>& hist, float norm, float target_ms) {
+    DropInfo d;
+    const float iv = p.v[0];
+    const double t1 = p.t, t0 = p.t - iv / 1000.0, w0 = t0 - 0.020;
+    for (const DropEv& e : hist) {
+        if (e.k == 'P' && e.t >= t0 - 0.03 && e.t <= t1 + 0.06)  // GPU time is read back a few presents late
+            d.gpu = std::max(d.gpu, e.v[3]);
+        if (e.k == 'G' && e.t <= t1)
+            d.lastg = &e;
+        if (e.t < w0 || e.t > t1 + 0.002)
+            continue;
+        if (e.k == 'G') {
+            ++d.games;
+            d.game_ms = std::max(d.game_ms, e.v[0]);
+            d.game_busy = std::max(d.game_busy, e.v[1]);
+            d.dvd += e.u[0];
+            d.dvdms += e.v[2];
+        } else if (e.k == 'R') {
+            d.rcpu = std::max(d.rcpu, e.v[0] + e.v[1] + e.v[2]);
+            d.pipes += e.u[0];
+            d.tex += e.u[1];
+            d.texms += e.v[3];
+            d.draws = std::max(d.draws, e.u[2]);
+            d.inter += e.u[3] >> 20;
+            d.ims += e.v[4];
+            d.imax = std::max(d.imax, e.v[5]);
+            d.slot += (e.u[3] >> 10) & 0x3FFu;
+            d.blk += e.u[3] & 0x3FFu;
+        }
+    }
+    int wn = 0;
+    const auto add = [&](int bit, const char* fmt, auto... a) {
+        d.mask |= 1u << bit;
+        if (wn > 0 && wn < int(sizeof d.why) - 3)
+            wn += std::snprintf(d.why + wn, sizeof d.why - wn, ", ");
+        if (wn < int(sizeof d.why))
+            wn += std::snprintf(d.why + wn, sizeof d.why - wn, fmt, a...);
+    };
+    if (d.pipes)
+        add(0, "shaders compilados %u", d.pipes);
+    if (d.texms > 2.f)
+        add(1, "texturas nuevas %u (%.1f ms)", d.tex, d.texms);
+    if (d.dvd)
+        add(2, "disco %u lecturas (%.1f ms)", d.dvd, d.dvdms);
+    if (p.v[2] > iv * 0.4f)
+        add(3, "Present() bloqueado %.1f ms (GPU/compositor/vsync)", p.v[2]);
+    if (d.gpu > std::max(target_ms, norm))
+        add(4, "GPU %.1f ms (objetivo %.1f)", d.gpu, target_ms);
+    if (d.game_busy > 16.7f)
+        add(5, "juego lento: frame ocupado %.1f ms", d.game_busy);
+    else if (d.games == 0 && iv > 20.f)
+        add(6, "sin frame del juego en %.0f ms", iv);
+    if (d.rcpu > target_ms)
+        add(7, "CPU render %.1f ms (parse+present+menu)", d.rcpu);
+    if (d.imax > target_ms)
+        add(8, "interpolado lento %.1f ms", d.imax);
+    if (d.slot)
+        add(9, "sin hueco de frame %u (GPU/envio atrasados)", d.slot);
+    if (d.blk)
+        add(10, "interpolado esperando al juego %u", d.blk);
+    if (p.v[1] > iv * 0.3f)
+        add(11, "Submit %.1f ms", p.v[1]);
+    if (wn == 0)
+        add(12, "ningun hilo ocupado: SO/planificador, vsync perdido o compositor");
+    return d;
+}
+
+void DropWrite(const DropEv& p, const std::vector<DropEv>& hist, float norm, int target, const char* tag) {
+    const DropInfo d = DropStudy(p, hist, norm, 1000.f / float(target));
+    const float iv = p.v[0];
+    const double t1 = p.t, t0 = p.t - iv / 1000.0;
+    DLine("%9.3f %s %5.1f ms (normal %.1f, objetivo %d fps) | %s modo %u | lider %.0f %.0f %.0f", t1, tag, iv, norm,
+          target, g_rel, d.lastg ? d.lastg->u[2] : 99u, d.lastg ? d.lastg->v[4] : 0.f, d.lastg ? d.lastg->v[5] : 0.f,
+          d.lastg ? d.lastg->v[6] : 0.f);
+    DLine("          causa: %s", d.why);
+    DLine("          gpu %.1f | submit %.1f present %.1f | render %.1f | interp %ux %.1f ms (peor %.1f) | "
+          "juego %u frames, %.1f ms ocupado %.1f | draws %u",
+          d.gpu, p.v[1], p.v[2], d.rcpu, d.inter, d.ims, d.imax, d.games, d.game_ms, d.game_busy, d.draws);
+    for (const DropEv& e : hist)
+        if (e.t >= t0 - 0.05 && e.t <= t1 + 0.0005)
+            DropEvLine(e, t1);
+}
+
+// One present to the screen, at least 60 ms old. A drop: much longer than the usual interval (median of
+// the last 240) and than the target's. Written in full: the worst drop of each second (at the end of the
+// second, with the summary) and every hitch of 33 ms or more (4 a second at most).
+void DropOne(const DropEv& p, const std::vector<DropEv>& hist) {
+    static float s_ivs[240];
+    static unsigned s_ivn = 0;
+    static float s_norm = 0;
+    static double s_sec = 0;
+    static unsigned s_n = 0, s_drops = 0, s_gpu_n = 0, s_big = 0;
+    static unsigned s_cause[kDropCauses] = {};
+    static double s_gpu = 0;
+    static float s_worst = 0;
+    static std::vector<float> s_secivs;
+    static DropEv s_wp;  // worst drop of this second (k = 0: none)
+    static bool s_wp_written = false;
+    const float iv = p.v[0];
+    if (iv <= 0)
+        return;
+    s_ivs[s_ivn++ % 240] = iv;
+    if (s_norm == 0 || s_ivn % 60 == 0) {
+        float tmp[240];
+        const unsigned n = std::min(s_ivn, 240u);
+        std::copy(s_ivs, s_ivs + n, tmp);
+        std::nth_element(tmp, tmp + n / 2, tmp + n);
+        s_norm = tmp[n / 2];
+    }
+    if (s_sec == 0)
+        s_sec = p.t;
+    ++s_n;
+    s_worst = std::max(s_worst, iv);
+    s_secivs.push_back(iv);
+    if (p.v[3] >= 0) {
+        s_gpu += p.v[3];
+        ++s_gpu_n;
+    }
+    const int target = DropTargetHz();
+    const float target_ms = 1000.f / float(target);
+    if (s_ivn >= 30 && iv > std::max({s_norm * 1.6f, s_norm + 3.f, target_ms * 1.6f})) {
+        ++s_drops;
+        const DropInfo d = DropStudy(p, hist, s_norm, target_ms);
+        for (int i = 0; i < kDropCauses; ++i)
+            s_cause[i] += (d.mask >> i) & 1u;
+        const bool big = iv >= std::max(33.f, target_ms * 3.f);
+        bool wrote = false;
+        if (big && s_big < 4) {
+            ++s_big;
+            DropWrite(p, hist, s_norm, target, "TIRON");
+            DFlush();
+            wrote = true;
+        }
+        if (s_wp.k == 0 || iv > s_wp.v[0]) {
+            s_wp = p;
+            s_wp_written = wrote;
+        }
+    }
+    if (p.t - s_sec >= 1.0) {
+        if (s_wp.k != 0 && !s_wp_written)
+            DropWrite(s_wp, hist, s_norm, target, "BAJON");
+        unsigned gn = 0, rn = 0, pipes = 0, tex = 0, dvd = 0, slot = 0, blk = 0;
+        float gbusy = 0, gmax = 0, rcpu = 0, rmax = 0, ims = 0;
+        for (const DropEv& e : hist) {
+            if (e.t < s_sec || e.t > p.t)
+                continue;
+            if (e.k == 'G') {
+                ++gn;
+                gbusy += e.v[1];
+                gmax = std::max(gmax, e.v[1]);
+                dvd += e.u[0];
+            } else if (e.k == 'R') {
+                ++rn;
+                const float r = e.v[0] + e.v[1] + e.v[2];
+                rcpu += r;
+                rmax = std::max(rmax, r);
+                ims += e.v[4];
+                pipes += e.u[0];
+                tex += e.u[1];
+                slot += (e.u[3] >> 10) & 0x3FFu;
+                blk += e.u[3] & 0x3FFu;
+            }
+        }
+        const double span = p.t - s_sec;
+        const double fps = s_n / span;
+        if (fps < target * 0.95 || s_drops > 0 || g_every_second) {
+            std::sort(s_secivs.begin(), s_secivs.end(), std::greater<float>());
+            const float p99 = s_secivs[std::min<size_t>(s_secivs.size() - 1, s_secivs.size() / 100)];
+            char causes[400] = "-";
+            int cn = 0;
+            for (int i = 0; i < kDropCauses; ++i)
+                if (s_cause[i] != 0 && cn < int(sizeof causes) - 40)
+                    cn += std::snprintf(causes + cn, sizeof causes - cn, "%s%s %u", cn ? ", " : "", kDropCause[i],
+                                        s_cause[i]);
+            DLine("%9.3f seg: %.0f fps de %d | juego %.0f fps | peor %.1f ms, 1%% %.1f | bajones %u: %s", p.t, fps,
+                  target, gn / span, s_worst, p99, s_drops, causes);
+            DLine("          medias: gpu %.1f | render %.1f (peor %.1f) | interp %.0f ms/s | juego ocupado %.1f (peor %.1f) | "
+                  "pipes %u tex %u dvd %u | sin hueco %u espera juego %u | %s",
+                  s_gpu_n ? s_gpu / s_gpu_n : -1.0, rn ? rcpu / rn : 0.f, rmax, ims / span, gn ? gbusy / gn : 0.f, gmax,
+                  pipes, tex, dvd, slot, blk, g_rel);
+            DFlush();
+        }
+        s_sec = p.t;
+        s_n = s_drops = s_gpu_n = s_big = 0;
+        std::fill_n(s_cause, kDropCauses, 0u);
+        s_gpu = 0;
+        s_worst = 0;
+        s_secivs.clear();
+        s_wp = DropEv{};
+        s_wp_written = false;
+    }
+}
+
+// Render thread, once per game frame presented: drains the events and looks at the presents to the
+// screen at least 60 ms old (their GPU times are read back by then).
+void DropAnalyze() {
+    static std::vector<DropEv> hist;
+    static uint64_t seen = 0;
+    static double done_t = 0;
+    {
+        std::lock_guard lock{g_dmu};
+        if (g_dhead - seen > kDropRing)
+            seen = g_dhead - kDropRing;
+        for (; seen < g_dhead; ++seen)
+            hist.push_back(g_dring[seen % kDropRing]);
+    }
+    const double tnow = Now();
+    for (const DropEv& p : hist)
+        if (p.k == 'P' && p.t > done_t && p.t <= tnow - 0.06) {
+            done_t = p.t;
+            DropOne(p, hist);
+        }
+    // Keep 1.5 s: the worst drop of a second is written at its end, with the 50 ms before it.
+    hist.erase(std::remove_if(hist.begin(), hist.end(), [&](const DropEv& e) { return e.t < tnow - 1.5; }),
+               hist.end());
+}
 }  // namespace
+
+void PerfDropsInit() {
+    const char* e = std::getenv("SH_PERF_DROPS");
+    g_drops = e != nullptr && *e != '0';
+    if (!g_drops)
+        return;
+    g_dfile = plat::Fopen(plat::ExeDir() / "perf_bajones.log", "w");
+    if (g_dfile == nullptr) {
+        g_drops = false;
+        return;
+    }
+    std::fprintf(g_dfile,
+                 "# perf_bajones.log: cada present a pantalla mucho mas largo de lo normal (BAJON) con su causa probable\n"
+                 "# y los eventos de los 50 ms anteriores (tiempos en ms relativos al bajon); 'seg:' = segundo por debajo\n"
+                 "# del objetivo. pantalla = hilo de envio (Submit/Present, gpu = tiempo de GPU del frame), render = hilo\n"
+                 "# render por frame del juego (parse = comandos GX, interp = frames intermedios), juego = frame del juego\n"
+                 "# (ocupado = sin contar la espera del juego). t en segundos desde el arranque (como perf.log).\n");
+    std::fflush(g_dfile);
+    aurora_gpu_time_force = true;  // before the renderer starts: GPU timestamps on the device
+    aurora_present_perf_hook = DropPresentHook;
+}
+
+void PerfTargetHz(int hz) {
+    g_target_hz.store(hz, std::memory_order_relaxed);
+    if (g_drops)
+        DLine("%9.3f ---- objetivo %d fps", Now(), hz), DFlush();
+}
 
 void PerfRel(const char* what, const char* name) {
     std::snprintf(g_rel, sizeof g_rel, "%s", name);

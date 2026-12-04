@@ -77,6 +77,7 @@ extern unsigned g_watch_count;
 // 3+3 and a 6th one (PC options) is drawn with the game's own hexagon art plus our icon.
 extern std::uint32_t g_opt_alive_frame;  // g_hud_frame when the options selection last ran
 extern bool g_opt_pc_selected;           // cursor on the PC hexagon
+extern unsigned g_opt_title_slot;        // the PC hexagon's title: plain (1) or HD (9) art
 // slot 0: icon (RGBA8), slot 1: title shown while the PC hexagon is selected,
 // slot 2: pause menu "Options" word, slot 3: pause menu box art one line taller.
 // In-stage pause menu Options line (runtime pause_options.cpp): the game's box art and its

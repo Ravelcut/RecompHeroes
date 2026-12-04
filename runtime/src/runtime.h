@@ -15,6 +15,8 @@ namespace sh {
 
 // ---- memory.cpp ----
 constexpr uint32_t kMem1Size = 0x01800000u;
+constexpr uint32_t kGuestRamSize = kMem1Size;
+constexpr uint32_t kGuestRamEnd = 0x80000000u + kGuestRamSize;  // first address past guest RAM
 constexpr uint32_t kLockedCacheSize = 0x4000u;
 extern uint8_t* g_base;  // 4 GB reservation; MEM1 lives at g_base + 0x80000000
 bool MemoryInit();
@@ -66,29 +68,12 @@ void BindContextToCurrentFiber(uint32_t guest_context);
 
 // ---- devices.cpp ----
 void SetMemoryCardPath(const std::filesystem::path& path);  // before DevicesInit
-// ---- save_import.cpp ---- Dolphin saves (import/ folder, Dolphin's folders) into the card, before DevicesInit.
-void ImportDolphinSaves(const std::filesystem::path& card, bool search_dolphin = true);
-void MemoryCardFlush();
-void ApplyHudMode();
-bool StageLoaded();    // machine.cpp: a level (stageNND REL) is linked
-void ApplyFrameRate(bool reask = false);  // settings.cpp: frame_rate (interpolation) inside levels only, 60 elsewhere
-void ApplyRingLod();
-// pad_led.cpp: controller light bar colour (pad_led), every frame.
-void PadLedFrame();
-// pad_led.cpp: keyboard bindings on the port of keyboard_player (game thread, before PADRead).
-void ApplyKeyboardPlayer();
-int KeyboardPort();  // pad_led.cpp: port the keyboard drives (0 or 1)
-// coop.cpp: 2P menu panel (who is who) and the Co-op settings menu (aurora pc_menu.cpp).
-void CoopInit();        // before the game starts
-void CoopFrame();       // every frame (GXCopyDisp)
-void CoopApplyPending();  // game thread, before PADRead: a new player / device assignment
-int CoopIniKeyboardPlayer();  // keyboard_player to save (the Co-op menu's choice is not saved)
-void SkipIntroFrame();  // skip_intro.cpp: boot to the main menu (option / SH_SKIP_INTRO), every frame
-uint16_t SkipIntroButtons();  // skip_intro.cpp: pad-1 buttons it presses (devices.cpp)
-void PadLedNoteStory(uint32_t task);  // story select task (ADV_STORY) ran this frame  // machine.cpp: ring low-poly distance of the linked stage REL (nitpick_ring_lod)
-bool MovieLoaded();
-bool RelLoaded(const char* name);  // machine.cpp: that REL module is linked (not stale)
-void ButtonIconsUpdate();  // button_icons.cpp: apply style (and auto-detect)  // HUD-at-edges only while a level (stage REL) is loaded  // write pending card changes now (exit)
+void MemoryCardFlush();  // write pending card changes now (exit)
+bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: menu_east_back on and an Xbox/PS pad: B/Circle = Back in menus
+uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: the pad's own buttons (before runtime injection)
+void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base);  // cutscene_skip.cpp: every frame
+void ApplyTeamBlastHoming();    // team_blast_homing.cpp: nitpick_team_blast_homing on the live capsules
+void TeamBlastHomingUnlinked();  // team_blast_homing.cpp: a REL unlinked (stage gone: forget the capsules)
 void DevicesInit();
 void DevicesUpdate(uint64_t now_tb);  // fire due timed events
 bool ExternalInterruptPending();
@@ -148,33 +133,39 @@ struct Settings {
     int music_volume = 100;    // per-category volumes 0..100 (times the master volume)
     int sfx_volume = 100;
     int voice_volume = 100;
-    int volume = 100;          // master volume 0..100     // 16:9: anchor HUD elements to the window edges
-    bool pillarbox_2d = true;  // 16:9: videos and full-screen stills as 4:3
-    bool menus_4x3 = true;     // 16:9: menus (no level loaded) as 4:3 with side bars
-    std::string directinput = "auto";  // Windows pads via DirectInput: auto / on / off (#85)
-    bool clear_cache_on_exit = false;  // delete the shader caches on exit (and at start): fresh runs
-    bool use_custom_folder = false;  // release exe reads custom/ art over the pak (developer's PC only; ini only)
-    bool update_check = true;  // look for a newer release on GitHub at startup (updater.cpp)
-    bool hd_font = false;      // game texts redrawn in HD with Nunito (SonicHeroes.pak)
-    int subtitle_bg = 0;       // band behind the subtitles: 0 none (the game), 1 translucent, 2 black
-    int subtitle_size = 100;   // subtitle size, percent (50..100, 100 = the game)
-    bool model_shine = true;   // environment-map shine on the playable characters
-    // Nitpicks: quirks of the original game, smoothed only on request (default off = original).
-    bool nitpick_team_select = false;  // team select characters complete from their first frame
-    bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
-    bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
-    bool show_fps = true;      // FPS counter, top-left
-    int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
-    bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select
-    int hud_filter = 1;         // HUD/menu art: 0 original, 1 bilinear, 2 scale2x 4x upscale
-    bool texture_smooth = true;  // bilinear/trilinear instead of the game's point sampling
-    unsigned anisotropy = 8;
-    unsigned msaa = 1;
-    int renderer = 0;  // AuroraBackend: 0 auto, 2 D3D12, 1 D3D11 (experimental), 4 Vulkan (experimental)
-    int language = 0;  // game language (IPL SRAM): 0 en, 1 de, 2 fr, 3 es, 4 it
-    int button_style = 0;  // button icons: 0 auto (by controller), 1 GameCube, 2 Xbox, 3 PlayStation
-    bool mods = true;      // load mods/ (texture packs, disc file replacements)
-    std::string mods_disabled;  // mod folders turned off in the options menu, '|'-separated
+    // Text
+    int language = 0;             // 0 en, 1 de, 2 fr, 3 es, 4 it
+    bool hd_font = false;         // texts redrawn in HD (Nunito)
+    int subtitle_bg = 0;          // 0 none, 1 translucent, 2 black
+    int subtitle_size = 100;      // percent, 50..100
+    // Controls
+    int keyboard_player = 1;      // keyboard drives player 1 or 2
+    int button_style = 0;         // 0 auto, 1 GameCube, 2 Xbox, 3 PlayStation
+    std::string directinput = "auto";  // Windows pads via DirectInput: auto / on / off
+    int deadzone_left = -1;       // percent 0..50 (radial); -1 original
+    int deadzone_right = -1;
+    bool invert_camera_x = false;
+    bool invert_camera_y = false;
+    bool pad_led = true;          // controller light bar in the team's colours
+    char controls_pad[512] = {};  // remaps "id=name|...", empty = defaults
+    char controls_keys[512] = {};
+    // Otros (off = the original game, except main_menu_exit)
+    bool two_player_60 = true;    // split screen at 60 FPS
+    bool nitpick_team_select = false;  // team select characters complete from the first frame
+    bool nitpick_ring_lod = false;     // rings keep the full model far away
+    bool skip_intro = false;           // boot to the main menu
+    bool main_menu_exit = true;        // EXIT card in the main menu
+    bool menu_east_back = false;       // Xbox B / PS Circle = Back in menus (button_icons.cpp)
+    bool hold_b_skip_cutscene = false;  // holding Back skips in-stage cutscenes (cutscene_skip.cpp)
+    bool pause_modern = false;          // pause menu: A chooses, START / Back close it
+    bool skip_ending_credits = false;   // START skips the ending videos and credits
+    bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
+    bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)
+    // Program
+    bool mods = false;  // off by default in every build (user 2026-12-13)
+    std::string mods_disabled;    // '|'-separated
+    bool clear_cache_on_exit = false;
+    bool update_check = true;
 };
 extern Settings g_settings;
 void SettingsLoad(const std::filesystem::path& path);
@@ -183,9 +174,9 @@ void SettingsSave();
 // SonicHeroes.exe at startup: a newer release on GitHub? Asks; on yes downloads it, starts the
 // update (applied once this process has closed) and returns true: the caller exits (updater.cpp).
 bool UpdateCheck(const std::filesystem::path& exe_dir);
-// Windows update window (update_window.cpp): version shown, its release page (link), apply runs on a
-// worker thread after Yes (0 ok, 1 download, 2 damaged, 3 apply). 0 updated, 1 no, 2 never ask.
-// preview: the language choice is not saved.
+void UpdatePreview();  // --update-preview: the modal only, for a made-up newer version
+// apply runs on a worker after Yes (0 ok, 1 download, 2 damaged, 3 apply). Returns 0 updated, 1 no,
+// 2 never ask.
 using UpdateApply = std::function<int()>;
 int UpdateWindow(const std::string& version, const std::string& page_url, UpdateApply apply, bool preview);
 // Keeps the game language on the launcher / ini one (options_hex.cpp); called every frame.
@@ -204,8 +195,81 @@ void DvdPerfTake(uint32_t* reads, double* ms);
 uint32_t DvdReadsTotal();  // disc reads since the last call  // game thread time spent in the guest OS idle loop (all threads asleep)
 void PerfRel(const char* what, const char* name);
 
-// ---- mods (mods.cpp) ----
-// Mod folders that load: not starting with '_' or '.', not turned off in the ini; name order.
+// ---- input and camera ----
+void StickOptionsBefore();  // stick_options.cpp: before the host pad read
+void StickScripted(int& x, int& y, bool c_stick);
+void CameraInvert(int& cx, int& cy);
+bool StickRadial(bool c_stick);  // that stick uses our radial dead zone
+void PadLedFrame();              // pad_led.cpp
+void PadLedNoteStory(uint32_t task);
+void ApplyKeyboardPlayer();      // game thread, before PADRead
+int KeyboardPort();              // 0 or 1
+void CoopInit();                 // coop.cpp: before the game starts
+void CoopFrame();
+void CoopApplyPending();         // game thread, before PADRead
+int CoopIniKeyboardPlayer();
+void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
+uint16_t SkipIntroButtons();     // pad-1 buttons it presses
+void ButtonIconsUpdate();        // button_icons.cpp: apply style (and auto-detect)
+
+// ---- menus ----
+void OptionsHexInit();        // options_hex.cpp: PC hexagon
+void OptionsHexTitleFrame();
+void SyncGameLanguage(PPCContext& ctx, uint8_t* base);  // game language = the ini one, every frame
+extern int g_game_language;   // 0 en, 1 de, 2 fr, 3 es, 4 it; -1 not yet
+// stage_language.cpp: the game language changed inside a stage (HUD / pause art, hints).
+void StageHudLoaded();
+int StageLanguageFrame(PPCContext& ctx, uint8_t* base, int session, bool in_stage, bool changed);
+bool StageLangReplace(uint64_t hash, uint32_t w, uint32_t h, std::vector<uint8_t>& out, uint32_t& out_w,
+                      uint32_t& out_h);
+extern int g_lang_txd;        // last language given to SetModeSwitch (game order; its DOL texture dictionary)
+void PauseOptionsInit();      // pause_options.cpp
+// After each Expand2 (hle.cpp): MAIN.ANM gets the EXIT card (main_menu_exit.cpp). Returns the new size.
+uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size);
+// Texture hook: the EXIT card's 4x art with HD menu words.
+bool MainExitReplace(uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out, uint32_t& out_w,
+                     uint32_t& out_h);
+
+// ---- HD text (menu_words.cpp, hd_font.cpp) ----
+bool MenuWordsReplace(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
+                      uint32_t& out_w, uint32_t& out_h);
+void MenuWordsFrame();
+bool MenuWordsActive();
+bool MenuWordsReady();  // active and loaded
+// 4x cleaned art / letter layer of a disc word texture.
+bool MenuWordsParts(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>* art,
+                    std::vector<uint8_t>* layer);
+bool MenuWordsPauseWord(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);  // pause "Opciones" at 4x
+bool HdFontOn();           // "Fuente HD" as the texture hooks see it
+void HdFontPreload();      // off the render thread, once
+void HdFontSaveLetters();  // learned letters to cache/
+
+// ---- PC options menu art (menu_assets.cpp, hd_font.cpp, menu_title_font.cpp) ----
+struct MenuFontSheets {
+    std::vector<uint8_t> rgba4x;          // 1024 x 3072: font sheets stacked at 4x
+    int16_t sheet[256];                   // per cp1252 code: its sheet, -1 none
+    uint16_t x0[256], x1[256], y0[256];   // its 1x box (y0: top of its 26-px row)
+    int cap = 4, base = 20;               // cap top and baseline within a row
+};
+bool HdFontMenuSheets(bool hd, MenuFontSheets& out);
+void MenuAssetsInit();  // registers the art callbacks with aurora; preloads off-thread
+// Words in the game's title font from the player's disc; cached in custom/menu_text/<lang>_<id>.png.
+bool MenuTitleWord(const char* utf8, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
+bool MenuTitleWordCached(int lang, const char* id, const char* utf8, std::vector<uint8_t>& rgba, uint32_t& w,
+                         uint32_t& h);
+
+// ---- custom_assets.cpp: custom/ PNGs, cache/, paks ----
+bool CustomLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
+void CustomSave(const std::string& name, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h);  // if missing
+void CustomReplace(const std::string& name, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h);
+bool CacheRead(const std::string& name, std::vector<uint8_t>& bytes);
+void CacheWrite(const std::string& name, const std::vector<uint8_t>& bytes);  // whole or nothing
+bool LauncherPakFile(const std::string& name, std::vector<uint8_t>& bytes);
+bool PakLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);  // SonicHeroes.pak PNG
+bool PakFile(const std::string& name, std::vector<uint8_t>& bytes);                           // any file
+
+// ---- mods.cpp ----
+// Mod folders that load: not starting with '_' or '.', not turned off; name order.
 std::vector<std::filesystem::path> ModsEnabled(const std::filesystem::path& mods_dir);
 // Options menu list (render thread).
 void ModsMenuInit(const std::filesystem::path& mods_dir);
@@ -234,19 +298,6 @@ void MenuAssetsInit();  // registers the menu's art callbacks with aurora; prelo
 bool MenuTitleWord(const char* utf8, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
 bool MenuTitleWordCached(int lang, const char* id, const char* utf8, std::vector<uint8_t>& rgba, uint32_t& w,
                          uint32_t& h);
-
-// ---- custom\ art (custom_assets.cpp): editable PNGs next to the exe ----
-bool CustomLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
-void CustomSave(const std::string& name, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h);  // if missing
-void CustomReplace(const std::string& name, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h);  // overwrite
-// Launcher.pak next to the exe: the launcher's default art (encoded PNG / JPEG bytes by file name).
-bool LauncherPakFile(const std::string& name, std::vector<uint8_t>& bytes);
-// A PNG of SonicHeroes.pak decoded to RGBA (the default art, whatever custom\ holds).
-bool PakLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
-// A file of SonicHeroes.pak by name (any type), e.g. "fonts/Nunito.ttf".
-bool PakFile(const std::string& name, std::vector<uint8_t>& bytes);
-// clear_cache_on_exit (ini): deletes the shader caches once the game has closed (main.cpp).
-void ClearCachesOnExit();
 
 // ---- log ----
 void Log(const char* fmt, ...);

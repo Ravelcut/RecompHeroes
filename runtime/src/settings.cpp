@@ -70,6 +70,19 @@ struct AuroraRecompMenu {
     int* hud_layout;       // replaces the hud_wide choice: 4:3 / 16:10 / 16:9
     int* keyboard_player;  // 1 or 2
     bool* two_player_60;
+    char* controls_pad;
+    char* controls_keys;
+    int* deadzone_left;
+    int* deadzone_right;
+    bool* invert_camera_x;
+    bool* invert_camera_y;
+    bool* main_menu_exit;
+    bool* menu_east_back;
+    bool* hold_b_skip_cutscene;
+    bool* pause_modern;
+    bool* skip_ending_credits;
+    bool* nitpick_team_blast_homing;
+    bool* menu_keep_bgm;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 }
@@ -173,6 +186,18 @@ const char kDefaultIni[] =
     "keyboard_player = 1\n"
     "; buttons: iconos de botones: auto (segun el mando), gamecube, xbox o playstation\n"
     "buttons = auto\n"
+    "; controls_pad / controls_keys: botones del mando y teclas cambiados en Opciones PC > Controles\n"
+    ";   (accion=boton|accion=boton...; vacio = los de fabrica)\n"
+    "controls_pad = \n"
+    "controls_keys = \n"
+    "; deadzone_left / deadzone_right: zona muerta del stick izquierdo / derecho (stick C, camara) en %\n"
+    ";   (0 a 50; circular, el resto del recorrido se reescala) u original (como hasta ahora: 24 % por eje)\n"
+    "deadzone_left = original\n"
+    "deadzone_right = original\n"
+    "; invert_camera_x / invert_camera_y: invierte el eje X / Y de la camara (stick derecho o C y sus\n"
+    ";   teclas: primera persona del juego; L/R no cambian)\n"
+    "invert_camera_x = false\n"
+    "invert_camera_y = false\n"
     "; mods: carga la carpeta mods\\ (packs de texturas de Dolphin y archivos del disco)\n"
     "mods = true\n"
     "; nitpicks: detalles del juego original que se pueden pulir (false = como en la consola)\n"
@@ -185,7 +210,19 @@ const char kDefaultIni[] =
     "; two_player_60fps: modo 2 jugadores (pantalla partida) a 60 FPS (el juego: 30)\n"
     "two_player_60fps = true\n"
     "; skip_intro: al arrancar, sin logos: directo a PULSA START\n"
-    "skip_intro = false\n";
+    "skip_intro = false\n"
+    "; menu_east_back: mandos Xbox/PS: B / Circulo = atras en los menus\n"
+    "menu_east_back = false\n"
+    "; pause_modern: en la pausa, A elige y START / Atras la cierran\n"
+    "pause_modern = false\n"
+    "; hold_b_skip: mantener Atras salta las cinematicas de las fases\n"
+    "hold_b_skip = false\n"
+    "; skip_ending_credits: START salta los videos finales y los creditos\n"
+    "skip_ending_credits = false\n"
+    "; nitpick_team_blast_homing: el Homing Attack puede fijar las capsulas de Team Blast\n"
+    "nitpick_team_blast_homing = false\n"
+    "; menu_keep_bgm: musica en Opciones y Archivos de guardado, como en la version de PC\n"
+    "menu_keep_bgm = false\n";
 
 std::string Trim(std::string s) {
     while (!s.empty() && isspace((unsigned char)s.back()))
@@ -199,6 +236,12 @@ std::string Trim(std::string s) {
 bool ParseBool(const std::string& v) { return v == "true" || v == "1" || v == "yes" || v == "on"; }
 
 const char* const kLanguageCodes[] = {"en", "de", "fr", "es", "it"};
+
+// Dead zone: "original" (or anything not a number) = -1, else percent 0..50 ("15" or "15%").
+int ParseDeadZone(const std::string& v) {
+    return !v.empty() && std::isdigit((unsigned char)v[0]) ? std::clamp(std::atoi(v.c_str()), 0, 50) : -1;
+}
+std::string DeadZoneName(int pct) { return pct < 0 ? "original" : std::to_string(pct > 50 ? 50 : pct); }
 
 int SystemLanguage() {
 #ifdef _WIN32
@@ -358,8 +401,29 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.nitpick_ring_lod = ParseBool(it->second);
     if (auto it = kv.find("two_player_60fps"); it != kv.end())
         s.two_player_60 = ParseBool(it->second);
+    if (auto it = kv.find("deadzone_left"); it != kv.end())
+        s.deadzone_left = ParseDeadZone(it->second);
+    if (auto it = kv.find("deadzone_right"); it != kv.end())
+        s.deadzone_right = ParseDeadZone(it->second);
+    if (auto it = kv.find("invert_camera_x"); it != kv.end())
+        s.invert_camera_x = ParseBool(it->second);
+    if (auto it = kv.find("invert_camera_y"); it != kv.end())
+        s.invert_camera_y = ParseBool(it->second);
     if (auto it = kv.find("skip_intro"); it != kv.end())
         s.skip_intro = ParseBool(it->second);
+    s.main_menu_exit = true;  // always on (user 2026-12-13): not an option any more
+    if (auto it = kv.find("menu_east_back"); it != kv.end())
+        s.menu_east_back = ParseBool(it->second);
+    if (auto it = kv.find("hold_b_skip"); it != kv.end())
+        s.hold_b_skip_cutscene = ParseBool(it->second);
+    if (auto it = kv.find("pause_modern"); it != kv.end())
+        s.pause_modern = ParseBool(it->second);
+    if (auto it = kv.find("skip_ending_credits"); it != kv.end())
+        s.skip_ending_credits = ParseBool(it->second);
+    if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
+        s.nitpick_team_blast_homing = ParseBool(it->second);
+    if (auto it = kv.find("menu_keep_bgm"); it != kv.end())
+        s.menu_keep_bgm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
         s.pad_led = ParseBool(it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())
@@ -464,7 +528,17 @@ void SettingsSave() {
         {"nitpick_team_select", s.nitpick_team_select ? "true" : "false"},
         {"nitpick_ring_lod", s.nitpick_ring_lod ? "true" : "false"},
         {"two_player_60fps", s.two_player_60 ? "true" : "false"},
+        {"deadzone_left", DeadZoneName(s.deadzone_left)},
+        {"deadzone_right", DeadZoneName(s.deadzone_right)},
+        {"invert_camera_x", s.invert_camera_x ? "true" : "false"},
+        {"invert_camera_y", s.invert_camera_y ? "true" : "false"},
         {"skip_intro", s.skip_intro ? "true" : "false"},
+        {"menu_east_back", s.menu_east_back ? "true" : "false"},
+        {"hold_b_skip", s.hold_b_skip_cutscene ? "true" : "false"},
+        {"pause_modern", s.pause_modern ? "true" : "false"},
+        {"skip_ending_credits", s.skip_ending_credits ? "true" : "false"},
+        {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
+        {"menu_keep_bgm", s.menu_keep_bgm ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
     };
     std::vector<std::string> lines;
@@ -573,7 +647,12 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,
                 &g_settings.nitpick_ring_lod, &g_settings.frame_rate, &g_settings.pad_led,
                 &g_settings.skip_intro, &g_settings.menus_4x3, &g_settings.hud_layout,
-                &g_settings.keyboard_player, &g_settings.two_player_60};
+                &g_settings.keyboard_player, &g_settings.two_player_60, g_settings.controls_pad,
+                g_settings.controls_keys, &g_settings.deadzone_left,
+                &g_settings.deadzone_right, &g_settings.invert_camera_x, &g_settings.invert_camera_y,
+                &g_settings.main_menu_exit, &g_settings.menu_east_back,
+                &g_settings.hold_b_skip_cutscene, &g_settings.pause_modern, &g_settings.skip_ending_credits,
+                &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm};
         aurora_set_recomp_menu(&menu);
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
         PcMenuInit();

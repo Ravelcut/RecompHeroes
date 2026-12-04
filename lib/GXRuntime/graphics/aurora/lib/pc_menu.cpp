@@ -75,7 +75,7 @@ const char* T(const char* es) {
   }
 }
 
-enum class Kind { Toggle, Choice, Slider, Button };  // Button: centred label, opens its own panel
+enum class Kind { Toggle, Choice, Slider, Button, Bind };  // Button: centred label, opens its own panel (lo: 1 / 2 reset the controller / keyboard remap, 10+ an Otros section, -1 none: information); Bind: a Controles action (bind)
 
 struct Opt {
   const char* label;
@@ -328,41 +328,54 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   // Nitpicks: quirks of the original game, smoothed only on request (all off = the console game).
   if (m.nitpick_team_select != nullptr) {
     Category nit{T("Otros"), "sec_other", {}};
-    auto [g, s] = toggle(m.nitpick_team_select);
-    nit.opts.push_back({T("Personajes completos al elegir equipo"),
-                        T("Al cambiar de equipo en la selección, el juego oculta durante 2 fotogramas los párpados, "
-                        "pestañas y alas de los personajes nuevos (Rouge sale un instante sin ellos). Activado: "
-                        "completos desde el primer fotograma. Desactivado: como el juego original."),
-                        Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1,
-                        T("Pequeños detalles del juego original que se pueden pulir. Desactivados: el juego tal "
-                        "cual es en la consola.")});
-    if (m.nitpick_ring_lod != nullptr) {
-      auto [g2, s2] = toggle(m.nitpick_ring_lod);
-      nit.opts.push_back({T("Anillos lejanos con modelo completo"),
-                          T("A partir de cierta distancia, el juego dibuja los anillos con un modelo de pocos "
-                          "polígonos (se ven planos y facetados). Activado: todos los anillos con el modelo "
-                          "completo a cualquier distancia. Desactivado: como el juego original."),
-                          Kind::Toggle, g2, s2, {T("No"), T("Sí")}, 0, 0, 1});
-    }
-    if (m.two_player_60 != nullptr) {
-      auto [g5, s5] = toggle(m.two_player_60);
-      nit.opts.push_back({T("2 jugadores a 60 FPS"),
-                          T("En el modo 2 jugadores (pantalla partida) el juego va a 30 FPS. Activado: a 60 FPS, "
-                          "a la misma velocidad de juego. Desactivado: como el juego original."),
-                          Kind::Toggle, g5, s5, {T("No"), T("Sí")}, 0, 0, 1});
-    }
-    if (m.pad_led != nullptr) {
-      auto [g3, s3] = toggle(m.pad_led);
-      nit.opts.push_back({T("Luz del mando por equipo"),
-                          T("Mandos con luz (PS4, PS5 y otros): en las fases, el color del líder (azul velocidad, "
-                          "amarillo vuelo, rojo potencia). En la selección de historia, el del equipo."),
-                          Kind::Toggle, g3, s3, {T("No"), T("Sí")}, 0, 0, 1});
-    }
-    if (m.skip_intro != nullptr) {
-      auto [g4, s4] = toggle(m.skip_intro);
-      nit.opts.push_back({T("Saltar logos"),
-                          T("Al arrancar, sin los logos: directo a PULSA START. Desactivado: como el juego original."),
-                          Kind::Toggle, g4, s4, {T("No"), T("Sí")}, 0, 0, 1});
+    auto add = [](std::vector<Opt>& v, bool* b, const char* label, const char* desc) {
+      if (b == nullptr)
+        return;
+      auto get = std::function<int()>([b] { return *b ? 1 : 0; });
+      auto set = std::function<void(int)>([b](int x) { *b = x != 0; });
+      v.push_back({label, desc, Kind::Toggle, get, set, {T("No"), T("Sí")}, 0, 0, 1});
+    };
+    std::vector<Opt> fixes, better, comfort;
+    add(fixes, m.nitpick_team_select, T("Arreglar párpados y alas de Rouge"),
+        T("En el hardware original, Rouge presenta transparencias en los párpados y las alas durante unos fotogramas al cambiar a Team Dark en la selección de equipo del modo Desafío. Esto lo corrige."));
+    add(better, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
+        T("A partir de cierta distancia, el juego original cambia los anillos por un modelo de pocos polígonos por rendimiento, que a resolución alta se ve plano y con aristas. Activado: todos los anillos usan el modelo completo, estén cerca o lejos. Desactivado: como el juego original."));
+    add(fixes, m.nitpick_team_blast_homing, T("Homing Attack en ciertas cápsulas"),
+        T("En el juego original, el Homing Attack no fija algunas cápsulas concretas."));
+    add(better, m.two_player_60, T("2 jugadores a 60 FPS"),
+        T("En el modo 2 jugadores, el juego original baja a 30 fotogramas por segundo. Esta opción activa los 60 FPS en ese modo."));
+    add(better, m.pad_led, T("Luz del mando por equipo"),
+        T("Solo para mandos con barra de luz (PS4, PS5 y otros). En las fases, la luz toma el color del líder del equipo: azul si es el de velocidad, amarillo el de vuelo y rojo el de potencia. En la selección de historia, el color del equipo marcado. Desactivado: el mando mantiene su color."));
+    add(better, m.menu_keep_bgm, T("Música en Opciones y Archivos de guardado"),
+        T("En la versión de GameCube, la música se corta al entrar en Opciones y en Archivos de guardado. Activado: suena la música de esos menús (SNG_SYS4), como en la versión de PC del juego. Desactivado: como el juego original de GameCube."));
+    add(comfort, m.skip_intro, T("Saltar logos de la intro"),
+        T("Al arrancar el juego, se saltan los logos del principio (SEGA, Sonic Team y demás) y entra directo a la pantalla de título (PULSA START) y ajusta también la entrada de la música. Desactivado: como el juego original, con todos los logos."));
+    add(comfort, m.menu_east_back, T("Atrás con [EAST]"),
+        T("Solo mandos. En el juego original, atrás en los menús es [WEST], porque ahí cae el botón B del mando de GameCube. Activado: atrás es [EAST], como en casi todos los juegos actuales. Desactivado: como el juego original."));
+    add(comfort, m.pause_modern, T("Controlar la pausa con [GA] en vez de [START]"),
+        T("En la pausa del juego original se elige con [START]. Activado: [GA] elige la opción marcada, y [START] o [BACK] cierran el menú. Desactivado: como el juego original."));
+    add(comfort, m.hold_b_skip_cutscene, T("[BACK] para saltar cinemáticas"),
+        T("En las cinemáticas hechas con el motor del juego, mantener [BACK] salta la escena. Desactivado: como el juego original."));
+    add(comfort, m.skip_ending_credits, T("[START] para saltar créditos"),
+        T("En el juego original, los vídeos del final de cada historia y los créditos no se pueden saltar. Activado: [START] los salta y pasa directo a guardar la partida. Desactivado: como el juego original."));
+    struct Section {
+      const char* name;
+      const char* desc;
+      std::vector<Opt>* opts;
+    };
+    const Section secs[] = {
+        {T("Arreglos"), T("Fallos y descuidos del juego original, corregidos."), &fixes},
+        {T("Mejoras"), T("Cosas que el juego original no tenía."), &better},
+        {T("Comodidad"), T("Cambios varios respecto al juego original: menús, animaciones, comportamientos, etc."), &comfort},
+    };
+    constexpr int kSecs = static_cast<int>(sizeof(secs) / sizeof(secs[0]));
+    if (g_otherSub >= 0 && g_otherSub < kSecs && !secs[g_otherSub].opts->empty()) {
+      nit.opts = std::move(*secs[g_otherSub].opts);
+    } else {
+      g_otherSub = -1;
+      for (int i = 0; i < kSecs; ++i)
+        if (!secs[i].opts->empty())
+          nit.opts.push_back({secs[i].name, secs[i].desc, Kind::Button, [] { return 0; }, [](int) {}, {}, 10 + i, 0, 1});
     }
     cats.push_back(std::move(nit));
   }
@@ -1138,6 +1151,33 @@ void test_keys(double now) {
 }
 
 #include "pc_menu_coop.inc"
+#include "pc_menu_controls.inc"
+#include "pc_menu_rich.inc"
+#include "pc_menu_quit.inc"
+
+// Controles: icon look for the controller cells (the setting, else the connected controller's type)
+// and the cells' centres (base x).
+int ctl_pad_style(const AuroraRecompMenu& m) {
+  const int st = m.button_style != nullptr ? *m.button_style : 0;
+  if (st >= 1 && st <= 3)
+    return st;
+  switch (PADGetControllerTypeForIndex(0)) {
+  case PAD_TYPE_PS3:
+  case PAD_TYPE_PS4:
+  case PAD_TYPE_PS5:
+    return 3;
+  case PAD_TYPE_XBOX360:
+  case PAD_TYPE_XBOXONE:
+  case PAD_TYPE_STANDARD:
+    return 2;
+  default:
+    return PADCount() > 0 ? 1 : 2;
+  }
+}
+float ctl_cell_x(const Layout& L, int col) {
+  const float mid = (L.arrowL + L.arrowR) * 0.5f, half = (L.arrowR - L.arrowL) * 0.5f;
+  return col == 0 ? mid - half * 0.52f : mid + half * 0.52f;
+}
 
 void open_menu(const AuroraRecompMenu* m) {
   (void)m;
@@ -1147,6 +1187,7 @@ void open_menu(const AuroraRecompMenu* m) {
   PADBlockInput(true);  // the game sees a neutral pad while the menu is up
   g_openTime = ImGui::GetTime();
   g_snap = true;
+  g_otherSub = -1;
   g_catPos = g_catFrom = static_cast<float>(g_catTarget);
   g_catTime = -10.0;
   g_scrollTarget = 0.f;
@@ -1319,6 +1360,34 @@ void draw(const AuroraRecompMenu* mp) {
   g_cat = wrap_cat(g_catTarget);
   g_row = std::clamp(g_row, 0, static_cast<int>(cats[g_cat].opts.size()) - 1);
   bool changed = false;
+  // Controles: a Button resets the remap (lo 1 controller, 2 keyboard).
+  auto open_button = [&](const Opt& o) {
+    if (o.lo < 0)  // an information row
+      return;
+    if (o.lo >= 10) {  // Otros: open a section
+      g_otherRow = g_row;
+      g_otherSub = o.lo - 10;
+      g_row = 0;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(2);
+      return;
+    }
+    ctl::reset(o.lo);
+    ctl::store(m);
+    ctl::apply();
+    changed = true;
+    snd(2);
+  };
+  auto bind_press = [&](const Opt& o, int col) {
+    ctl::g_col = col;
+    if (col == 0 && !ctl::pad_action(o.bind)) {
+      snd(1);  // a stick direction: fixed on the controller
+      return;
+    }
+    ctl::begin_capture(o.bind, col, now);
+    snd(2);
+  };
+  ctl::sync(m);
   if (g_testPress) {
     g_testPress = false;
     changed |= change(cats[g_cat].opts[g_row], +1);
@@ -1346,16 +1415,23 @@ void draw(const AuroraRecompMenu* mp) {
     set_open(mp, false);
   };
 
-  // Input: pad, keyboard. Back (west face button, as in the game's menus: GameCube B, PS square),
-  // also east, Esc, Backspace, F1, SELECT.
-  if (g_coop) {
+  // Input: pad, keyboard. Back: pad_back_key() (west as in the game's menus, east with "Back with
+  // East"), Esc, Backspace, F1, SELECT.
+  if (ctlBusy) {
+  } else if (g_coop) {
     if (!g_closing)
       coop_input(mp, now, start_close);
   } else if (!g_closing) {
     if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
                  ImGuiKey_GamepadBack},
                 false)) {
-      start_close();
+      if (g_otherSub >= 0 && std::strcmp(cats[g_cat].id, "sec_other") == 0) {
+        g_otherSub = -1;  // back to the Otros sections
+        g_row = g_otherRow;
+        g_scroll = g_scrollTarget = g_selY = 0.f;
+        snd(4);
+      } else
+        start_close();
     } else if (pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp}, false)) {
       switch_cat(-1);
     } else if (pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown, ImGuiKey_Tab}, false)) {
@@ -1497,6 +1573,8 @@ void draw(const AuroraRecompMenu* mp) {
 
   // ---- 5. Section carousel ----
   const int style = prompt_style(m);
+  g_promptStyle = style;
+  g_eastBack = m.menu_east_back != nullptr && *m.menu_east_back;
   if (!g_coop) {
     struct Slot {
       float cx, w, h, y0, r, g, b, wordH, tint, a;
@@ -1727,7 +1805,6 @@ void draw(const AuroraRecompMenu* mp) {
     dl->AddRectFilled(ha, hb, rgba(55, 73, 204, cA));  // square and flat: no rounding, shadow or shine (user)
   }
 
-
   }
 
   // ---- 8. Button prompt: Back, in a pill ----
@@ -1738,31 +1815,29 @@ void draw(const AuroraRecompMenu* mp) {
     const float ph = 54.f * s, pad = 13.f * s, gap = 10.f * s, ih = 40.f * s;
     const float aw = 35.f * s, ah = 22.f * s, ath = 4.5f * s;
     // Button art (or the outline icon until it loads); returns its width. measure: no drawing.
-    auto icon = [&](ImVec2 c, bool help, bool measure) {
-      const float w = btn_img(dl, style, help ? 2 : 3, c, ih, cA, measure);
+    auto icon = [&](ImVec2 c, bool measure) {
+      const float w = btn_img(dl, style, 3, c, ih, cA, measure);
       if (w > 0.f)
         return w;
       if (!measure) {
-        face_icon(dl, c + ImVec2(so, so), r, style, help, shadow, th);
-        face_icon(dl, c, r, style, help, white, th);
+        face_icon(dl, c + ImVec2(so, so), r, style, false, shadow, th);
+        face_icon(dl, c, r, style, false, white, th);
       }
-      return face_icon(dl, ImVec2(), r, style, help, white, th, true);
+      return face_icon(dl, ImVec2(), r, style, false, white, th, true);
     };
-    // The back pill: right edge at xr (screen), centre at cy: [arrow][gap][button].
-    auto pill = [&](float xr, float cy) {
-      const float iw = icon(ImVec2(), false, true);
-      const float w = pad + aw + gap + iw + pad;
-      const ImVec2 a(xr - w, cy - ph * 0.5f), b(xr, cy + ph * 0.5f);
-      dl->AddRectFilled(a, b, rgba(0, 0, 12, 0.45f * cA), ph * 0.5f);
-      dl->AddRect(a, b, rgba(255, 255, 255, 0.30f * cA), ph * 0.5f, 0, 2.f * s);
-      icon(ImVec2(b.x - pad - iw * 0.5f, cy), false, false);
-      const ImVec2 aa(a.x + pad, cy - ah * 0.5f);
-      back_arrow(dl, aa + ImVec2(so, so), aw, ah, shadow, ath);
-      back_arrow(dl, aa, aw, ah, white, ath);
-      if (click && hover(a, b))
-        start_close();
-    };
-    pill(P(L.promptR, 0).x, P(0, L.backY).y);
+    // A pill whose right edge is at xr (screen) and centre at cy: [arrow][gap][button].
+    const float xr = P(L.promptR, 0).x, cy = P(0, L.backY).y;
+    const float iw = icon(ImVec2(), true);
+    const float w = pad + aw + gap + iw + pad;
+    const ImVec2 a(xr - w, cy - ph * 0.5f), b(xr, cy + ph * 0.5f);
+    dl->AddRectFilled(a, b, rgba(0, 0, 12, 0.45f * cA), ph * 0.5f);
+    dl->AddRect(a, b, rgba(255, 255, 255, 0.30f * cA), ph * 0.5f, 0, 2.f * s);
+    icon(ImVec2(b.x - pad - iw * 0.5f, cy), false);
+    const ImVec2 aa(a.x + pad, cy - ah * 0.5f);
+    back_arrow(dl, aa + ImVec2(so, so), aw, ah, shadow, ath);
+    back_arrow(dl, aa, aw, ah, white, ath);
+    if (click && hover(a, b))
+      start_close();
   }
 
   // ---- Notes: the selected option's note (both games), the mods restart warning ----
@@ -1770,7 +1845,7 @@ void draw(const AuroraRecompMenu* mp) {
     const Opt& opt = cur.opts[g_row];
     if (opt.box != nullptr) {
       const float k = 1.3f * s;
-      const std::vector<std::string> lines = wrap(opt.box, k, L.noteW * s);
+      const std::vector<std::string> lines = rich_wrap(opt.box, k, L.noteW * s);
       float y = P(0, 952.f).y;
       for (const std::string& l : lines) {
         text(dl, ImVec2(P(L.nameX, 0).x, y), k, rgba(225, 232, 255, 0.92f * cA), l.c_str());
@@ -1784,6 +1859,25 @@ void draw(const AuroraRecompMenu* mp) {
       const ImVec2 b = P(L.bw - 40.f, 30.f) + ImVec2(0.f, h), a(b.x - tw - 44.f * s, b.y - h);
       capsule(dl, a, b, rgba(170, 20, 20, 0.94f * cA), rgba(255, 220, 60, (0.63f + 0.37f * pulse) * cA), 3.f * s);
       text(dl, ImVec2(a.x + 22.f * s, (a.y + b.y) * 0.5f - mid_off(k)), k, rgba(255, 255, 255, cA), warn);
+    }
+  }
+
+  // ---- Description of the selected option, always, under the rows (left of the Back prompt) ----
+  if (!g_coop && g_otherSub == builtSub2 && g_row >= 0 && g_row < (int)cur.opts.size() &&
+      cur.opts[g_row].box == nullptr && cur.opts[g_row].desc != nullptr && cur.opts[g_row].desc[0] != '\0') {
+    const float x0 = L.nameX, x1 = L.narrow ? L.promptR - 400.f : L.sbX1;
+    const float y0 = L.listY0 + L.rows * L.pitch + 6.f, y1 = 1072.f;
+    float k = 1.15f * s;  // shrinks until the whole text fits
+    std::vector<std::string> lines = rich_wrap(cur.opts[g_row].desc, k, (x1 - x0) * s);
+    while (lines.size() * line_h(k) > (y1 - y0) * s && k > 0.75f * s) {
+      k *= 0.93f;
+      lines = rich_wrap(cur.opts[g_row].desc, k, (x1 - x0) * s);
+    }
+    float y = y0;
+    for (const std::string& l : lines) {
+      rich_text(dl, P(x0 + 2.f, y + 2.f), k, rgba(0, 0, 10, 0.7f * cA), l);  // drop shadow
+      rich_text(dl, P(x0, y), k, rgba(225, 235, 255, cA), l);
+      y += line_h(k) / s;
     }
   }
 
@@ -1820,6 +1914,12 @@ void aurora_pcmenu_set_status(const char* text) {
 }
 // The runtime's art for the menu (runtime/src/menu_assets.cpp).
 void aurora_pcmenu_set_assets(const AuroraMenuAssets* assets) { aurora::pcmenu::g_assets = assets; }
+// Quit dialog (pc_menu_quit.inc): where the game is on a Back press (runtime skip_intro.cpp).
+void aurora_quitdlg_set_query(int (*query)()) { aurora::pcmenu::g_quitQuery = query; }
+// Quit dialog: whether East (B / Circle) is the pad's Back button (runtime button_icons.cpp).
+void aurora_quitdlg_set_east_query(int (*query)()) { aurora::pcmenu::g_quitEastQuery = query; }
+// Opens the quit dialog on the next frame, as Back on the title does (any thread).
+void aurora_quitdlg_request_open() { aurora::pcmenu::g_quitRequest = true; }
 // While the menu is up (not fading out): the game's 2D is not drawn in stages (runtime, gxcore).
 bool aurora_pcmenu_hide_game_ui() { return aurora::pcmenu::g_open && !aurora::pcmenu::g_closing; }
 }

@@ -261,6 +261,13 @@ void SiLatchPads() {
             pads[0].substick_y = static_cast<decltype(pads[0].substick_y)>(cy);
         }
     }
+    // Controles: camera inversion, every port's C stick (after the tests' SH_AUTOSTICK).
+    for (DolPadState& p : pads) {
+        int cx = p.substick_x, cy = p.substick_y;
+        CameraInvert(cx, cy);
+        p.substick_x = static_cast<decltype(p.substick_x)>(cx);
+        p.substick_y = static_cast<decltype(p.substick_y)>(cy);
+    }
     for (uint32_t ch = 0; ch < 4; ch++) {
         if (!(g_si_poll & (0x80u >> ch)))
             continue;

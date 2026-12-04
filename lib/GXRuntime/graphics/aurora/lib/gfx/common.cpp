@@ -23,6 +23,11 @@
 
 #include <algorithm>
 #include <atomic>
+
+// Drop profiler (perf_bajones.log, SH_PERF_DROPS): GPU time of every present without SH_GPU_TIME.
+extern "C" {
+bool aurora_gpu_time_force = false;
+}
 #include <chrono>
 #include <cstdlib>
 #include <deque>

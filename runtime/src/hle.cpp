@@ -266,6 +266,29 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     sh::SkipIntroFrame();
     if (const char* note = dol_aurora_interp_note())  // pace guard decisions (#96)
         Log("%s", note);
+    {  // Debug: SH_MEMDUMP_DIR=<dir> SH_MEMDUMP="s1,s2,..." writes MEM1 (24 MB) at those seconds.
+        static const char* dir = std::getenv("SH_MEMDUMP_DIR");
+        static const char* when = std::getenv("SH_MEMDUMP");
+        static const auto t0 = std::chrono::steady_clock::now();
+        static size_t next = 0;
+        if (dir != nullptr && when != nullptr) {
+            std::vector<double> ts;
+            for (const char* c = when; *c;) { ts.push_back(std::atof(c)); while (*c && *c != ',') ++c; if (*c) ++c; }
+            const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            if (next < ts.size() && t >= ts[next]) {
+                char path[512];
+                std::snprintf(path, sizeof path, "%s/mem_%02zu.bin", dir, next);
+                if (FILE* f = std::fopen(path, "wb")) { std::fwrite(base + 0x80000000ull, 1, 24u << 20, f); std::fclose(f); }
+                Log("memdump %zu at %.1fs", next, t);
+                ++next;
+            }
+        }
+    }
+    // Test aid: SH_FULL_BLAST=1 keeps the Team Blast gauge full (float at 0x80303D94; collecting a
+    // ring adds 1.0) so automated runs can capture the gauge-full HUD and its Z prompt.
+    static const bool full = std::getenv("SH_FULL_BLAST") != nullptr;
+    if (full)
+        ppc_st32(base, 0x80303D94u, 0x42C80000u);  // 100.0
     g_present_count++;
     if (dol_platform_available()) {
         dol_platform_present();
@@ -340,8 +363,7 @@ void hook_fn_800215A8(PPCContext& ctx, uint8_t*) {
         sh::Write32(mgr + 0x268u, 0u);
     }
     s_acc = std::max(s_acc, -kTick);
-    // Tests: SH_2P_SLOW_MS=<ms> makes every split-screen frame that much slower (a weak PC);
-    // SH_TICK_LOG=1 logs world ticks and frames per second (ticks must stay ~60 at any frame rate).
+    // Tests: SH_TICK_LOG=1 logs world ticks and frames per second (ticks must stay ~60 at any frame rate).
     static const bool s_log = std::getenv("SH_TICK_LOG") != nullptr;
     if (s_log) {
         static clock::time_point s_t0 = now;
@@ -413,6 +435,20 @@ void wrap_fn_801B2894(PPCContext& ctx, uint8_t* base) {
     sub_801B2894_orig(ctx, base);
     if (ctx.r[3] == 0 && ret != 0x802268B4u && ret != 0x801ABB00u && dol_aurora_gx_threaded())
         sh::IdleForGpu();
+}
+
+// MODESWITCH::SetModeSwitch (config/recomp.ini [wrap]): the language given to the game.
+PPC_EXTERN_FUNC(sub_8001F4E8_orig);
+void wrap_SetModeSwitch__10MODESWITCHF15MODESWITCH_ENUMi(PPCContext& ctx, uint8_t* base) {
+    if (ctx.r[4] == 0x13u)  // language: fn_8011273C loads its texture dictionary
+        sh::g_lang_txd = int(int8_t(ctx.r[5]));
+    sub_8001F4E8_orig(ctx, base);
+}
+
+// Stage HUD load (game_disp<team><language>.one, config/recomp.ini [wrap]): its language.
+PPC_EXTERN_FUNC(sub_800C731C_orig);
+void wrap_fn_800C731C(PPCContext& ctx, uint8_t* base) {
+    sub_800C731C_orig(ctx, base);
 }
 
 // Playable character display (speed / flying / power type, config/recomp.ini [wrap]): everything

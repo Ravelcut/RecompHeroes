@@ -111,6 +111,14 @@ void ApplySetAt(const std::string& changes) {
             g.nitpick_ring_lod = i != 0;
         else if (k == "fps2p")
             g.two_player_60 = i != 0;
+        else if (k == "dzl")  // dead zones: -1 original, else percent
+            g.deadzone_left = std::min(i, 50);
+        else if (k == "dzr")
+            g.deadzone_right = std::min(i, 50);
+        else if (k == "invx")
+            g.invert_camera_x = i != 0;
+        else if (k == "invy")
+            g.invert_camera_y = i != 0;
         else if (k == "subbg")
             g.subtitle_bg = i;
         else if (k == "subsize")
@@ -140,7 +148,7 @@ void PcMenuFrame() {
     aurora_pcmenu_set_options_screen(false);  // the PC hexagon is the entry there now
     // PC menu up in a stage: the game's 2D (pause box, HUD) is left out of the frames, so the
     // menu's blurred backdrop is the scene alone. On the Options screen everything is 2D: kept.
-    gxc::g_hide_ui_2d = aurora_pcmenu_hide_game_ui() && gxc::g_stage_active;
+    gxc::g_hide_ui_2d = (aurora_pcmenu_hide_game_ui() && gxc::g_stage_active);
 
     if (g_setat_next < g_setat.size() && aurora_burst_elapsed() >= g_setat[g_setat_next].t)
         ApplySetAt(g_setat[g_setat_next++].changes);  // re-enters PcMenuFrame through SettingsUpdateFrame

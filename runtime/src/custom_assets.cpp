@@ -38,19 +38,19 @@ bool IgnoreCustom() {
     return ignore;
 }
 
-// custom/ (art over the pak) is a developer tool: a custom/ left by an older build hid the updated
-// pak art after updates. The release exe ignores it unless the ini says use_custom_folder = true.
+// custom/ (art over the pak) is a developer tool. The release exe never reads it, whatever the
+// ini says: a custom/ left by an older build hid the updated pak art after updates.
 bool UseCustom() {
     if (IgnoreCustom())
         return false;
-    static bool logged = false;
-    if (!g_settings.use_custom_folder && !logged) {
-        logged = true;
+    static const bool logged = [] {
         std::error_code ec;
         if (std::filesystem::is_directory(CustomDir(), ec))
-            Log("custom: carpeta ignorada (obsoleta en la release; use_custom_folder = true en el ini para usarla)");
-    }
-    return g_settings.use_custom_folder;
+            Log("custom: carpeta ignorada");
+        return true;
+    }();
+    (void)logged;
+    return false;
 }
 
 #ifndef SH_VERSION

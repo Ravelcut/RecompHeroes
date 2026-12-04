@@ -33,6 +33,7 @@ std::uint32_t g_watch_seen[kWatchMax] = {};
 unsigned g_watch_count = 0;
 std::uint32_t g_opt_alive_frame = 0;
 bool g_opt_pc_selected = false;
+unsigned g_opt_title_slot = 1;
 PauseOpt g_pause_opt;
 namespace {
 // PE pixel format (BP 0x43 bits 0-2): only RGBA6_Z24 (1) keeps alpha in the EFB (Dolphin
@@ -55,7 +56,9 @@ struct OptTex {
   float scale = 1.f;  // texels per texel of the low-resolution art (HD art: 4)
   std::uint32_t levels = 1;  // mip levels stored back to back in gx
 };
-OptTex g_opt_tex[4];
+// Slots 0-3: options PC hexagon. 4-7: unused. 8/9: main menu EXIT card (plain / selected).
+constexpr unsigned kOptSlots = 10;
+OptTex g_opt_tex[kOptSlots];
 // Hexagon layout: everything moves left so the third upper hexagon fits (game's 4:3 NDC).
 constexpr float kOptLayoutDx = -0.10f;
 

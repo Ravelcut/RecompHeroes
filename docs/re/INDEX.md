@@ -101,7 +101,18 @@ Grep: `grep -n "STORYMANAGE" docs/re/funcs.txt`, address→unit: find `@unit a-b
 ## Player render (RE 2026-12-03)
 - RW atomic: +0x18 geometry (numMaterials geom+0x24), +0x2C world bounding sphere, +0x48 renderCallBack, +0x60
   render frame, +0x64 world sector list. Clump +8 = atomic linklist (atomic = link - 0x40).
-- XF 0x104F (reserved) = player tag (sh::GxTagPlayer): draws of the playable characters (model shine).
+- fn_8003C7F0 = render callback of every player atomic (r3 = atomic).
+- Super form clump (pl+0x8E0, the game's own Super model of the last story): 6 atomics, all sharing world
+  sphere r=15 / sectors. 3rd in list = body, 4th = eyes: own geometry, 4 untextured materials (white, iris, pupil, shine), just in front of
+  the head surface. Super has no eyelid (pl+0xA6C = 0, no mabuta drawn).
+- Eye draws use zmode 0x17 (LEQUAL, z update). Win anim 772 (defs 0x54/0x55): node 31 head, 32..43 spikes (3-15
+  deg per key, no bad keys); at frame 300 of the first pass the head skin crosses in front of the eyes -> irises
+  become red crescents. Pure geometry: same at 60 fps, no interp, no geom cache.
+- Depth bias (runtime, no caller at present): XF 0x104E (reserved, inside gxcore's snapshotted XF window 0x1018..) = depth bias float bits
+  (sh::GxDepthBias); gxcore adds it to projection[2][2] (perspective): z += b*z_eye with w = -z_eye -> constant NDC
+  offset, negative = closer. Brow covers the eyes' top all through the pose (170-305): -0.001 drew them
+  over it (user). -0.0001/-0.0002 change only frame 300; -0.0003 leaks a few px; -0.00015 worked.
+  XF 0x104F = player tag (GxTagPlayer).
 - Player anim cache vs shared headers: the cache (14 def slots, sub_800F1970 upload / sub_800F1084 collect)
   frees keyframes per animation HEADER (+0x10). Two table ids on one header: evicting one def frees the
   other's playing keyframes -> fn_8020C72C (RtAnimInterpolatorSetCurrentAnim: interp+0 = anim, copies
