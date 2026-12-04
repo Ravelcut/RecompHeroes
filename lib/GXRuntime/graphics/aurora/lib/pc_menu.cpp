@@ -1115,8 +1115,7 @@ void test_keys(double now) {
           {"B", ImGuiKey_GamepadFaceRight},    {"kQ", ImGuiKey_Q},                  {"kE", ImGuiKey_E},
           {"kEsc", ImGuiKey_Escape},           {"kI", ImGuiKey_I},                  {"kUp", ImGuiKey_UpArrow},
           {"kDown", ImGuiKey_DownArrow},       {"kLeft", ImGuiKey_LeftArrow},       {"kRight", ImGuiKey_RightArrow},
-          {"kEnter", ImGuiKey_Enter},          {"kF1", ImGuiKey_F1},                {"SEL", ImGuiKey_GamepadBack},
-          {"OPEN", ImGuiKey_None}};  // OPEN: as the PC hexagon does
+          {"kEnter", ImGuiKey_Enter},          {"OPEN", ImGuiKey_None}};  // OPEN: as the PC hexagon does
       std::string s = env;
       size_t pos = 0;
       while (pos < s.size()) {
@@ -1263,14 +1262,6 @@ void draw(const AuroraRecompMenu* mp) {
       s_closed = true;
       set_open(mp, false);
     }
-  }
-  // F1 / SELECT (Back) open the menu anywhere (as the readme says): the way in where the game has
-  // no PC options entry, e.g. 2-player mode (its pause menu has no Options line).
-  // The same press is a close key: the menu ignores its input on the frame it opened this way.
-  static int s_keyOpenFrame = -1;
-  if (!g_open && !g_unblock && pressed({ImGuiKey_F1, ImGuiKey_GamepadBack}, false)) {
-    g_requestOpen = true;
-    s_keyOpenFrame = ImGui::GetFrameCount();
   }
   if (g_requestOpen.exchange(false) && (!g_open || g_closing)) {
     g_catTarget = 0;
@@ -1431,7 +1422,7 @@ void draw(const AuroraRecompMenu* mp) {
     if (!g_closing)
       coop_input(mp, now, start_close);
   } else if (!g_closing) {
-    if (pressed({ImGuiKey_Escape, pad_back_key(), ImGuiKey_Backspace, ImGuiKey_F1,
+    if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
                  ImGuiKey_GamepadBack},
                 false)) {
       if (g_otherSub >= 0 && std::strcmp(cats[g_cat].id, "sec_other") == 0) {
