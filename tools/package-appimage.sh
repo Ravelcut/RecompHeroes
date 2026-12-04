@@ -59,4 +59,7 @@ cp "$ROOT/recomplauncher.json" "$APPDIR/"
 rm -f "$OUT"
 # --appimage-extract-and-run: no FUSE needed to run appimagetool itself (WSL, containers).
 ARCH=x86_64 "$TOOL" --appimage-extract-and-run --no-appstream "$APPDIR" "$OUT"
-ls -la "$OUT"
+# Same image under the name RecompLauncher matches (OS and CPU words, version).
+VER="$(grep -o 'SH_VERSION="[0-9.]*"' "$ROOT/CMakeLists.txt" | head -1 | tr -dc '0-9.')"
+cp "$OUT" "$ROOT/dist-linux/RecompHeroes-$VER-linux-x86_64.AppImage"
+ls -la "$OUT" "$ROOT/dist-linux/RecompHeroes-$VER-linux-x86_64.AppImage"
