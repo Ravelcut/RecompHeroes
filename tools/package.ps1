@@ -16,7 +16,7 @@ if ([System.Text.Encoding]::ASCII.GetString($exeBytes).Contains("SH_DBG_STAGE"))
 
 if (Test-Path $out) {
   # Keep a tester's own game\ / saves\ if this folder was already used; replace only program files.
-  Get-ChildItem $out -File | Where-Object { $_.Extension -in ".exe", ".dll", ".txt", ".pak" -or $_.Name -eq "initial_pipeline_cache.db" } | Remove-Item -Force
+  Get-ChildItem $out -File | Where-Object { $_.Extension -in ".exe", ".dll", ".txt", ".pak" -or $_.Name -in "initial_pipeline_cache.db", "recomplauncher.json" } | Remove-Item -Force
 } else {
   New-Item -ItemType Directory -Force $out | Out-Null
 }
@@ -26,6 +26,8 @@ foreach ($f in $files) { Copy-Item (Join-Path $bin $f) $out }
 # Pipeline seed (GX state configs only, made by tools\pipeline_seed_sweep.ps1): compiled in the background
 # at every launch and by the launcher's "--precompile" step, so menus and stages don't wait for shaders.
 Copy-Item (Join-Path $root "assets\pipelines\initial_pipeline_cache.db") $out
+# RecompLauncher (recomplauncher.com): install, settings and saves of this build, read from the zip's top level.
+Copy-Item (Join-Path $root "recomplauncher.json") $out
 
 # Our own default art (PC Settings logo/title, button icons): assets\pak -> SonicHeroes.pak.
 $py = "C:\Users\alexa\AppData\Local\Programs\Python\Python311\python.exe"
@@ -94,7 +96,7 @@ Arte del launcher (carpeta launcher\ junto al exe):
 "@ | Set-Content -Encoding utf8 (Join-Path $out "LEEME.txt")
 
 if (Test-Path $zip) { Remove-Item $zip -Force }
-$items = Get-ChildItem $out -File | Where-Object { $_.Extension -in ".exe", ".dll", ".txt", ".pak" -or $_.Name -eq "initial_pipeline_cache.db" }
+$items = Get-ChildItem $out -File | Where-Object { $_.Extension -in ".exe", ".dll", ".txt", ".pak" -or $_.Name -in "initial_pipeline_cache.db", "recomplauncher.json" }
 Compress-Archive -Path $items.FullName -DestinationPath $zip -CompressionLevel Optimal
 "carpeta: $out"
 "zip:     $zip ({0:N0} MB)" -f ((Get-Item $zip).Length / 1MB)

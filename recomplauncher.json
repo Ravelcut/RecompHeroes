@@ -1,0 +1,191 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Sonic Heroes Recompiled",
+  "repo": "projectarchangelrecomped/RecompHeroes",
+  "start": {
+    "program": ["SonicHeroes.exe", "SonicHeroes"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/SonicHeroes.ini" }],
+      "always": { "update_check": "false" }
+    }
+  ],
+  "folders": {
+    "game": [{ "path": "{install}/game" }],
+    "logs": [{ "path": "{install}" }],
+    "mods": [{ "path": "{install}/mods" }],
+    "saves": [{ "path": "{install}/saves" }]
+  },
+  "saves": ["{install}/saves"],
+  "settings": [
+    {
+      "id": "window",
+      "label": "Window",
+      "choices": [
+        { "label": "Windowed", "set": { "fullscreen": "false" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "true" } }
+      ],
+      "defaults": { "fullscreen": "false" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "help": "4:3 is the original picture. 16:9 and Auto widen the view.",
+      "choices": [
+        { "label": "4:3 (original)", "set": { "aspect": "4:3" } },
+        { "label": "16:9", "set": { "aspect": "16:9" } },
+        { "label": "Auto (window shape)", "set": { "aspect": "auto" } }
+      ],
+      "defaults": { "aspect": "4:3" }
+    },
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "help": "Native renders at the window's size. 75% and 50% help weak graphics cards.",
+      "choices": [
+        { "label": "Native", "set": { "internal_resolution": "native" } },
+        { "label": "75%", "set": { "internal_resolution": "75%" } },
+        { "label": "50%", "set": { "internal_resolution": "50%" } },
+        { "label": "1280 x 960", "set": { "internal_resolution": "2" } },
+        { "label": "1920 x 1440", "set": { "internal_resolution": "3" } },
+        { "label": "2560 x 1920", "set": { "internal_resolution": "4" } }
+      ],
+      "defaults": { "internal_resolution": "native" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "false" } },
+        { "label": "On", "set": { "vsync": "true" } }
+      ],
+      "defaults": { "vsync": "false" }
+    },
+    {
+      "id": "language",
+      "label": "Game language",
+      "choices": [
+        { "label": "System", "set": { "language": "auto" } },
+        { "label": "English", "set": { "language": "en" } },
+        { "label": "Deutsch", "set": { "language": "de" } },
+        { "label": "Français", "set": { "language": "fr" } },
+        { "label": "Español", "set": { "language": "es" } },
+        { "label": "Italiano", "set": { "language": "it" } }
+      ],
+      "defaults": { "language": "auto" }
+    },
+    {
+      "id": "buttons",
+      "label": "Button icons",
+      "choices": [
+        { "label": "Automatic", "set": { "buttons": "auto" } },
+        { "label": "GameCube", "set": { "buttons": "gamecube" } },
+        { "label": "Xbox", "set": { "buttons": "xbox" } },
+        { "label": "PlayStation", "set": { "buttons": "playstation" } }
+      ],
+      "defaults": { "buttons": "auto" }
+    },
+    {
+      "id": "hd_font",
+      "label": "HD font",
+      "help": "Game texts redrawn in HD.",
+      "choices": [
+        { "label": "Off", "set": { "hd_font": "false" } },
+        { "label": "On", "set": { "hd_font": "true" } }
+      ],
+      "defaults": { "hd_font": "false" }
+    },
+    {
+      "id": "skip_intro",
+      "label": "Skip logos",
+      "choices": [
+        { "label": "Off", "set": { "skip_intro": "false" } },
+        { "label": "On", "set": { "skip_intro": "true" } }
+      ],
+      "defaults": { "skip_intro": "false" }
+    },
+    {
+      "id": "show_fps",
+      "label": "Show FPS",
+      "choices": [
+        { "label": "Off", "set": { "show_fps": "false" } },
+        { "label": "On", "set": { "show_fps": "true" } }
+      ],
+      "defaults": { "show_fps": "true" }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "slider": { "min": 0, "max": 100, "step": 1, "key": "volume", "format": "%g" },
+      "defaults": { "volume": "100" }
+    },
+    {
+      "id": "msaa",
+      "label": "Anti-aliasing (MSAA)",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "msaa": "1" } },
+        { "label": "2x", "set": { "msaa": "2" } },
+        { "label": "4x", "set": { "msaa": "4" } },
+        { "label": "8x", "set": { "msaa": "8" } }
+      ],
+      "defaults": { "msaa": "1" }
+    },
+    {
+      "id": "texture_filter",
+      "label": "Texture filtering",
+      "advanced": true,
+      "choices": [
+        { "label": "Smooth", "set": { "texture_filter": "smooth" } },
+        { "label": "Original", "set": { "texture_filter": "original" } }
+      ],
+      "defaults": { "texture_filter": "smooth" }
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "help": "Applies on the next start. D3D12 and D3D11 are Windows only.",
+      "advanced": true,
+      "choices": [
+        { "label": "Automatic", "set": { "renderer": "auto" } },
+        { "label": "Direct3D 12", "set": { "renderer": "d3d12" } },
+        { "label": "Direct3D 11 (experimental)", "set": { "renderer": "d3d11" } },
+        { "label": "Vulkan (experimental)", "set": { "renderer": "vulkan" } }
+      ],
+      "defaults": { "renderer": "auto" }
+    },
+    {
+      "id": "music_volume",
+      "label": "Music volume",
+      "advanced": true,
+      "slider": { "min": 0, "max": 100, "step": 1, "key": "music_volume", "format": "%g" },
+      "defaults": { "music_volume": "100" }
+    },
+    {
+      "id": "sfx_volume",
+      "label": "Effects volume",
+      "advanced": true,
+      "slider": { "min": 0, "max": 100, "step": 1, "key": "sfx_volume", "format": "%g" },
+      "defaults": { "sfx_volume": "100" }
+    },
+    {
+      "id": "voice_volume",
+      "label": "Voice volume",
+      "advanced": true,
+      "slider": { "min": 0, "max": 100, "step": 1, "key": "voice_volume", "format": "%g" },
+      "defaults": { "voice_volume": "100" }
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "The emulated memory card (MemoryCardA.raw).", "open": "saves" },
+    { "id": "mods", "label": "Open Mods Folder", "help": "Dolphin texture packs and disc file mods.", "open": "mods" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d12": "12" } },
+    "linux": { "glibc": "2.39", "graphics": { "vulkan": "1.1" } }
+  }
+}

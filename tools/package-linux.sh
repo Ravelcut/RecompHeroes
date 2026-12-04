@@ -8,10 +8,12 @@ BUILD="${SH_BUILD_DIR:-$HOME/shbuild}"
 OUT="$ROOT/dist-linux/SonicHeroes"
 mkdir -p "$OUT"
 # Refresh only our files; game/, saves/, mods/, custom/ in an existing folder are the player's.
-rm -f "$OUT/SonicHeroes" "$OUT/SonicHeroes.pak" "$OUT/Launcher.pak" "$OUT/initial_pipeline_cache.db" "$OUT"/*.txt
+rm -f "$OUT/SonicHeroes" "$OUT/SonicHeroes.pak" "$OUT/Launcher.pak" "$OUT/initial_pipeline_cache.db" "$OUT"/*.txt \
+    "$OUT/recomplauncher.json"
 cp "$BUILD/bin/SonicHeroes" "$OUT/"
 strip --strip-debug "$OUT/SonicHeroes" 2>/dev/null || true
 cp "$ROOT/assets/pipelines/initial_pipeline_cache.db" "$OUT/"
+cp "$ROOT/recomplauncher.json" "$OUT/"  # RecompLauncher (recomplauncher.com) metadata
 python3 -I "$ROOT/tools/make_pak.py" "$OUT/SonicHeroes.pak"
 python3 -I "$ROOT/tools/make_pak.py" "$OUT/Launcher.pak" "$ROOT/assets/launcher"  # installer + update window art and font
 cp "$ROOT/assets/pak/fonts/OFL-Nunito.txt" "$ROOT/assets/pak/fonts/OFL-LiberationSans.txt" "$OUT/"
