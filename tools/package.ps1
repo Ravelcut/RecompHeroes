@@ -109,11 +109,5 @@ Arte del launcher (carpeta launcher\ junto al exe):
 if (Test-Path $zip) { Remove-Item $zip -Force }
 $items = Get-ChildItem $out -File | Where-Object { $_.Extension -in ".exe", ".dll", ".txt", ".pak" -or $_.Name -in "initial_pipeline_cache.db", "recomplauncher.json" }
 Compress-Archive -Path $items.FullName -DestinationPath $zip -CompressionLevel Optimal
-# RecompLauncher picks a release's files by OS and CPU words in the name: the same zip, named for it
-# (the game's own updater keeps downloading SonicHeroes-PC.zip).
-$ver = [regex]::Match((Get-Content (Join-Path $root "CMakeLists.txt") -Raw), 'SH_VERSION="([0-9.]+)"').Groups[1].Value
-$rlzip = Join-Path (Split-Path $zip) "RecompHeroes-$ver-windows-x64.zip"
-Copy-Item $zip $rlzip -Force
 "carpeta: $out"
 "zip:     $zip ({0:N0} MB)" -f ((Get-Item $zip).Length / 1MB)
-"zip RL:  $rlzip"
