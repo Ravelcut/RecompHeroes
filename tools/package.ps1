@@ -65,7 +65,7 @@ Con RecompLauncher es igual: todo en la carpeta del juego (la carpeta recompdata
 
 Partidas de Dolphin: si la tarjeta no tiene partida de Sonic Heroes, en el primer arranque se importa sola
 la de Dolphin (Documentos\Dolphin Emulator\GC; solo una vez). Tambien: copia los .gci o la tarjeta
-MemoryCardA.USA.raw de Dolphin a una carpeta import\ junto al exe y arranca (la tarjeta actual se guarda
+MemoryCardA.USA.raw de Dolphin a una carpeta import\ junto al exe (con RecompLauncher: recompdata\import\) y arranca (la tarjeta actual se guarda
 antes como saves\MemoryCardA.raw.bak-fecha; lo importado se renombra a .importado).
 
 Dos jugadores: con dos mandos, cada uno es un jugador. Teclado + mando: Opciones PC > Interfaz > Teclado =
