@@ -24,12 +24,12 @@
     }
   ],
   "folders": {
-    "game": [{ "path": "{data}/game" }],
-    "logs": [{ "path": "{data}" }],
-    "mods": [{ "path": "{data}/mods" }],
-    "saves": [{ "path": "{data}/saves" }]
+    "game": [{ "path": "{install}/game" }],
+    "logs": [{ "path": "{install}" }],
+    "mods": [{ "path": "{install}/mods" }],
+    "saves": [{ "path": "{install}/saves" }]
   },
-  "saves": ["{data}/saves"],
+  "saves": ["{install}/saves"],
   "settings": [
     {
       "id": "window",
