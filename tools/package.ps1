@@ -1,4 +1,4 @@
-# Builds the shareable folder dist\SonicHeroes (+ dist\SonicHeroes-PC.zip).
+﻿# Builds the shareable folder dist\SonicHeroes (+ dist\SonicHeroes-PC.zip).
 # Contains only the recomp program and its libraries: no game data, no saves, no settings.
 # On first launch SonicHeroes.exe asks for the player's own disc image and exports it to game\.
 $ErrorActionPreference = "Stop"
@@ -6,13 +6,6 @@ $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $root "build\main\bin"
 $out = Join-Path $root "dist\SonicHeroes"
 $zip = Join-Path $root "dist\SonicHeroes-PC.zip"
-
-# Never ship the debug test tools: they live only in debugHeroes.exe, and SonicHeroes.exe must not
-# contain them (their environment variable names are a marker).
-$exeBytes = [System.IO.File]::ReadAllBytes((Join-Path $bin "SonicHeroes.exe"))
-if ([System.Text.Encoding]::ASCII.GetString($exeBytes).Contains("SH_DBG_STAGE")) {
-  throw "build\main\bin\SonicHeroes.exe contains the debug tools: rebuild it without SH_DEBUG_TOOLS"
-}
 
 if (Test-Path $out) {
   # Keep a tester's own game\ / saves\ if this folder was already used; replace only program files.
@@ -23,7 +16,7 @@ if (Test-Path $out) {
 
 $files = "SonicHeroes.exe", "SDL3.dll", "webgpu_dawn.dll", "dxcompiler.dll", "dxil.dll", "libpng16.dll", "zlib1.dll"
 foreach ($f in $files) { Copy-Item (Join-Path $bin $f) $out }
-# Pipeline seed (GX state configs only, made by tools\pipeline_seed_sweep.ps1): compiled in the background
+# Pipeline seed (GX state configs only): compiled in the background
 # at every launch and by the launcher's "--precompile" step, so menus and stages don't wait for shaders.
 Copy-Item (Join-Path $root "assets\pipelines\initial_pipeline_cache.db") $out
 # RecompLauncher (recomplauncher.com): install, settings and saves of this build, read from the zip's top level.
@@ -60,14 +53,24 @@ Uso:
 
 Controles: mando (SDL) o teclado: WASD = stick, J = A, K = B, U = X, I = Y, Enter = Start, Q/E/R = Z/L/R.
 Opciones PC (resolucion, graficos, interfaz, volumenes, idioma): en el menu Options del juego,
-hexagono de las llaves (arriba a la derecha), o F1 / SELECT en cualquier momento.
+hexagono de las llaves (arriba a la derecha), o en la pausa de una fase: Opciones.
 F11 o Alt+Enter = pantalla completa.
 
 Archivos que se crean junto al exe:
-- SonicHeroes.ini: opciones (se puede editar o usar F1 > Guardar).
+- SonicHeroes.ini: opciones (se puede editar o usar Opciones PC > Guardar).
 - saves\MemoryCardA.raw: tarjeta de memoria.
 - SonicHeroes.log: registro. Si algo falla, envia este archivo y di en que nivel y momento paso.
 - renderer_errors.log: errores graficos (solo aparece si los hay). Si existe, envialo tambien junto al SonicHeroes.log.
+Con RecompLauncher es igual: todo en la carpeta del juego (la carpeta recompdata\ es del launcher; el juego no la usa).
+
+Partidas de Dolphin: si la tarjeta no tiene partida de Sonic Heroes, en el primer arranque se importa sola
+la de Dolphin (Documentos\Dolphin Emulator\GC; solo una vez). Tambien: copia los .gci o la tarjeta
+MemoryCardA.USA.raw de Dolphin a una carpeta import\ junto al exe y arranca (la tarjeta actual se guarda
+antes como saves\MemoryCardA.raw.bak-fecha; lo importado se renombra a .importado).
+
+Dos jugadores: con dos mandos, cada uno es un jugador. Teclado + mando: Opciones PC > Interfaz > Teclado =
+Jugador 2 (sin mando conectado el teclado sigue siendo el jugador 1). La pausa de 2 jugadores tambien
+tiene Opciones.
 
 Mods (carpeta mods\ junto al exe, una subcarpeta por mod, tal cual se descomprime de GameBanana):
 - Packs de texturas de Dolphin (archivos tex1_...dds/png, p. ej. Load\Textures\G9SE8P\...): se cargan solos.
@@ -76,7 +79,7 @@ Mods (carpeta mods\ junto al exe, una subcarpeta por mod, tal cual se descomprim
   El codigo del juego (main.dol, *.rel) esta recompilado: los mods que lo cambian no aplican.
 - Codigos Gecko en un .ini de Dolphin ([Gecko], [Gecko_Enabled]): funcionan los que escriben datos;
   los que parchean codigo o insertan ensamblador se desactivan (aparece en SonicHeroes.log).
-- Activar / desactivar: F1 > Mods (sin borrar nada). Los packs de texturas cambian al momento; los que
+- Activar / desactivar: Opciones PC > Mods (sin borrar nada). Los packs de texturas cambian al momento; los que
   cambian archivos del disco o codigos Gecko piden reiniciar el juego (sale un aviso).
   Tambien vale poner "_" delante del nombre de su carpeta. "Usar mods" = No los apaga todos.
 - Si dos mods tocan lo mismo, gana el que va despues por orden alfabetico.

@@ -138,7 +138,47 @@ std::filesystem::path ResourceDir() {
     const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
     return ec ? std::filesystem::current_path() : exe.parent_path();
 }
+// Started by RecompLauncher: RECOMPLAUNCHER set, or a launcher install (see LauncherGameDir).
+bool FromRecompLauncher() {
+    const char* v = std::getenv("RECOMPLAUNCHER");
+    return (v != nullptr && *v != '\0' && std::strcmp(v, "0") != 0) || !LauncherGameDir().empty();
+}
+std::filesystem::path LauncherGameDir() {
+    static const std::filesystem::path dir = [] {
+        std::error_code ec;
+        const std::filesystem::path exe = ResourceDir();
+        const char* d = std::getenv("RECOMPLAUNCHER_DATA");
+        if (d == nullptr || *d == '\0') {
+            // Started by hand inside a launcher install (binary in {install}, or the unpacked AppImage's
+            // {install}/usr/bin): same files.
+            if (std::filesystem::is_directory(exe / "recompdata", ec))
+                return exe;
+            const std::filesystem::path up = exe.parent_path().parent_path();
+            if (exe.filename() == "bin" && exe.parent_path().filename() == "usr" &&
+                std::filesystem::is_directory(up / "recompdata", ec))
+                return up;
+            return std::filesystem::path();
+        }
+        std::filesystem::path p = std::filesystem::absolute(d, ec);  // a relative value: from the start folder
+        if (ec)
+            p = d;
+        if (p.filename().empty())  // trailing separator
+            p = p.parent_path();
+        // {data} = {install}/recompdata: the game's folder when our binary is in it ({install}, or
+        // {install}/usr/bin for the AppImage the launcher unpacks, whose usr/ every update replaces).
+        const std::filesystem::path install = p.parent_path();
+        const auto rel = std::filesystem::weakly_canonical(exe, ec).lexically_relative(
+            std::filesystem::weakly_canonical(install, ec));
+        if (!install.empty() && !rel.empty() && *rel.begin() != "..")
+            return install;
+        std::filesystem::create_directories(p, ec);  // any other layout: everything in {data}
+        return p;
+    }();
+    return dir;
+}
 std::filesystem::path ExeDir() {
+    if (auto d = LauncherGameDir(); !d.empty())
+        return d;
     // AppImage: the runtime mounts the image read-only and sets APPIMAGE to the .AppImage file.
     if (const char* a = std::getenv("APPIMAGE"); a && *a) {
         const auto dir = std::filesystem::path(a).parent_path();
@@ -148,6 +188,8 @@ std::filesystem::path ExeDir() {
     return ResourceDir();
 }
 std::filesystem::path UserDataDir() {
+    if (auto d = LauncherGameDir(); !d.empty())
+        return d / "cache" / "shaders";  // custom_assets' CacheDir is cache/generated beside it
     // Same place SDL_GetPrefPath(nullptr, "Sonic Heroes") uses (aurora's caches).
     if (const char* x = std::getenv("XDG_DATA_HOME"); x && *x)
         return std::filesystem::path(x) / "Sonic Heroes";

@@ -778,16 +778,6 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
                     clearDepthValue, fmt);
 }
 
-struct CapturedDraw {
-  DrawData data;
-  Viewport viewport;
-  ClipRect scissor;
-};
-struct Capture {
-  std::vector<CapturedDraw> draws;
-};
-static Capture* g_capture = nullptr;
-
 // SH_DRAW_TOP=1 (debug): every 120 frames, the frame's biggest draws by vertex count to drawtop.txt
 // (what fills the vertex staging buffer).
 static void draw_top_note(const gxc::DrawPlan& plan) {
@@ -1009,6 +999,22 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
   static const bool s_drawTop = std::getenv("SH_DRAW_TOP") != nullptr;
   if (s_drawTop)
     draw_top_note(plan);
+  // Debug: SH_HIDE_TEX=<hex addr>[,<hex addr>...] skips the draws whose main texture is one of these.
+  static const std::vector<uint32_t> s_hideTex = [] {
+    std::vector<uint32_t> v;
+    for (const char* p = std::getenv("SH_HIDE_TEX"); p != nullptr && *p != '\0';) {
+      char* end = nullptr;
+      v.push_back((uint32_t)std::strtoul(p, &end, 16));
+      p = (end != nullptr && *end == ',') ? end + 1 : nullptr;
+    }
+    return v;
+  }();
+  if (!s_hideTex.empty() && plan.has_texture &&
+      std::find(s_hideTex.begin(), s_hideTex.end(), plan.tex_address) != s_hideTex.end())
+    return true;
+  static const bool s_hideSub = std::getenv("SH_HIDE_SUB") != nullptr;  // debug: skip subtract-blend draws
+  if (s_hideSub && plan.pipeline.blend_subtract != 0)
+    return true;
 
   if (plan.viewport_valid) {
     // Raw XF viewport -> logical viewport, the raw path's own formula
@@ -1268,6 +1274,14 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
             std::fwrite(bgra.data(), 1, bgra.size(), f);
             std::fclose(f);
           }
+          if (level_count > 1u) {  // every level, raw RGBA8 back to back (<name>.lv<N>.rgba)
+            char mpath[560];
+            std::snprintf(mpath, sizeof mpath, "%s.lv%u.rgba", path, level_count);
+            if (FILE* f = std::fopen(mpath, "wb")) {
+              std::fwrite(decoded.data(), 1, decoded.size(), f);
+              std::fclose(f);
+            }
+          }
         }
       }
       uint32_t up_w = width, up_h = height;
@@ -1328,6 +1342,15 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       if (pack.has_value() && *pack) {
         handle = *pack;
         ++gxc::g_pack_texture_hits;
+        // Debug: SH_PACK_LOG=1 lists the guest textures a texture pack replaced (pack_hits.txt), with
+        // the Dolphin hash of the pack file name.
+        static FILE* s_pack_log = std::getenv("SH_PACK_LOG") ? std::fopen("pack_hits.txt", "w") : nullptr;
+        if (s_pack_log != nullptr)
+          std::fprintf(s_pack_log, "%llu addr%08X %ux%u f%u lv%u dolphin %016llx -> %ux%u lv%u\n",
+                       (unsigned long long)g_frameCounter, address, width, height, format, level_count,
+                       (unsigned long long)XXH64(bytes, std::min(gx_level_size(format, width, height), size), 0),
+                       handle->size.width, handle->size.height, handle->mipCount),
+              std::fflush(s_pack_log);
       } else {
         if (pack_family_miss && up_w == width && up_h == height &&
             decoded.size() >= size_t(width) * height * 4u) {
@@ -1655,49 +1678,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       .iCached = geomCached,
   };
   push_draw_command(drawData);
-  if (g_capture != nullptr)
-    g_capture->draws.push_back({drawData, current_viewport(), current_scissor()});
   return true;
-}
-
-// Frame interpolation: the draw commands of one submit, presented again later in the same game
-// frame. Their vertex/index/uniform bytes stay on the GPU (keep_geometry); only the vertex
-// constants of a moving draw are uploaded again.
-Capture* capture_new() { return new Capture(); }
-void capture_free(Capture* c) { delete c; }
-void capture_begin(Capture* c) {
-  c->draws.clear();
-  g_capture = c;
-}
-void capture_end() { g_capture = nullptr; }
-bool capture_empty(const Capture* c) { return c->draws.empty(); }
-void capture_replay(const Capture* c, const gxc::VertexShaderConstants* vs) {
-  Range vsRange{};
-  if (vs != nullptr && !c->draws.empty())
-    vsRange = push_uniform(reinterpret_cast<const uint8_t*>(vs), sizeof(*vs));
-  for (const CapturedDraw& d : c->draws) {
-    set_viewport(d.viewport);
-    set_scissor(d.scissor);
-    DrawData data = d.data;
-    if (vs != nullptr)
-      data.uniformRange = vsRange;
-    push_draw_command(data);
-  }
-}
-void capture_replay_verts(const Capture* c, const gxc::VertexShaderConstants* vs, const float* verts, size_t floats) {
-  if (c->draws.size() != 1u) {
-    capture_replay(c, vs);
-    return;
-  }
-  const CapturedDraw& d = c->draws.front();
-  DrawData data = d.data;
-  if (vs != nullptr)
-    data.uniformRange = push_uniform(reinterpret_cast<const uint8_t*>(vs), sizeof(*vs));
-  data.vertRange = push_verts(reinterpret_cast<const uint8_t*>(verts), floats * sizeof(float), 4);
-  data.vCached = false;
-  set_viewport(d.viewport);
-  set_scissor(d.scissor);
-  push_draw_command(data);
 }
 
 } // namespace aurora::gfx::gxcore

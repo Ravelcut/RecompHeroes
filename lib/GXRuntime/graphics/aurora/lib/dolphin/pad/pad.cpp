@@ -430,6 +430,7 @@ void PADSetPortForIndex(const u32 idx, const u32 port) {
 }
 
 int32_t PADGetIndexForPort(const u32 port) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
   const auto* ctrl = aurora::input::get_controller_for_player(port);
   if (ctrl == nullptr) {
     return -1;
@@ -673,6 +674,7 @@ static void merge_virtual_status(PADStatus& status, const PADStatus& virtualStat
 }
 
 u32 PADRead(PADStatus* status) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
   if (!g_keyboardBindingsLoaded) {
     g_keyboardBindingsLoaded = true;
     load_keyboard_bindings();
@@ -937,6 +939,7 @@ void PADClearAllVirtualStatus() {
 }
 
 void PADControlMotor(const u32 chan, const u32 cmd) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
   const auto controller = aurora::input::get_controller_for_player(chan);
   if (should_use_device_rumble(chan, controller)) {
     u16 low = 0;
@@ -1283,7 +1286,7 @@ constexpr uint32_t k_keyboardMagic = SBIG('KBND');
 constexpr int32_t k_keyboardVersion = 3;
 
 static void load_keyboard_bindings() {
-  const auto filePath = std::filesystem::path{aurora::g_config.userPath} / "keyboard_bindings.dat";
+  const auto filePath = std::filesystem::path{reinterpret_cast<const char8_t*>(aurora::g_config.userPath)} / "keyboard_bindings.dat";
   const auto pathString = fs_path_to_string(filePath);
   SDL_IOStream* file = SDL_IOFromFile(pathString.c_str(), "rb");
   if (file == nullptr) {
@@ -1354,7 +1357,7 @@ static void load_keyboard_bindings() {
 }
 
 static void save_keyboard_bindings() {
-  const auto filePath = std::filesystem::path{aurora::g_config.userPath} / "keyboard_bindings.dat";
+  const auto filePath = std::filesystem::path{reinterpret_cast<const char8_t*>(aurora::g_config.userPath)} / "keyboard_bindings.dat";
   const auto pathString = fs_path_to_string(filePath);
   SDL_IOStream* file = SDL_IOFromFile(pathString.c_str(), "wb");
   if (file == nullptr) {
@@ -1382,7 +1385,7 @@ void __PADWriteDeadZones(SDL_IOStream* file, // NOLINT(*-reserved-identifier)
 }
 
 void PADSerializeMappings() {
-  const std::filesystem::path basePath{aurora::g_config.userPath};
+  const std::filesystem::path basePath{reinterpret_cast<const char8_t*>(aurora::g_config.userPath)};
 
   for (auto& controller : aurora::input::g_GameControllers | std::views::values) {
     EnsureMappingLoaded(&controller);

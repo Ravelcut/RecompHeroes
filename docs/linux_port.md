@@ -17,7 +17,7 @@ Resultado: `~/shbuild/bin/SonicHeroes` (Dawn enlazado estático). Junto al binar
 
 ## Hecho
 - CMake: rama Clang/GCC (`-mavx2 -mfma`, solo tablas de línea; sh_ppc `-w`), libs Windows solo en WIN32,
-  Linux `Threads` + `dl`, rpath `$ORIGIN`, sin `app.rc`; debugHeroes solo Windows.
+  Linux `Threads` + `dl`, rpath `$ORIGIN`, sin `app.rc`.
 - GXRuntime/aurora compilan en Linux (arreglos: `gx_fseek` en dvd.c, `<cmath>` en gxcore.cpp; hilo del
   juego con pila 16 MB por pthread en `aurora_gx_thread.cpp`).
 - Capa `runtime/src/platform.h` (+ `platform_win.cpp` / `platform_posix.cpp`): espacio guest (mmap),
@@ -36,7 +36,6 @@ Resultado: `~/shbuild/bin/SonicHeroes` (Dawn enlazado estático). Junto al binar
 - Fuente HD y iconos de botones PC (GDI+ en Windows): en Linux faltan (stb_truetype); el juego usa su
   fuente e iconos GC. Título "PC Settings" sale del disco (el respaldo con fuente del sistema no existe).
 - Perfilador (`SH_PROFILE`) y `SH_WATCH`: solo Windows (en Linux usar `perf`).
-- debugHeroes en Linux (selector Win32).
 - AppImage (el tar.gz ya sale con `tools/package-linux.sh` -> `dist-linux/SonicHeroes-Linux.tar.gz`, ~40 MB;
   depende de libpng16, libfreetype, zlib, bz2 y brotli del sistema, presentes en escritorios normales).
 - Probar en Linux real con GPU (WSL solo da lavapipe).

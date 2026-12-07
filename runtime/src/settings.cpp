@@ -24,7 +24,6 @@ void VISetFrameBufferScale(float scale);
 void AuroraSetViewportPolicy(int policy);  // 0 fit (keep 4:3), 1 stretch to the window
 void AuroraGetRenderSize(uint32_t* width, uint32_t* height);
 void aurora_set_fps_overlay(bool enabled);
-void dol_aurora_set_frame_rate(int hz);
 void aurora_set_side_bars(float fraction);
 void aurora_set_logo_counter(const volatile std::uint32_t* counter);
 void aurora_set_fullscreen(bool enabled);
@@ -63,11 +62,12 @@ struct AuroraRecompMenu {
     int* subtitle_bg;
     int* subtitle_size;
     bool* nitpick_ring_lod;
-    int* frame_rate;
     bool* pad_led;
     bool* skip_intro;
-    int* custom_team;
     bool* menus_4x3;
+    int* hud_layout;       // replaces the hud_wide choice: 4:3 / 16:10 / 16:9
+    int* keyboard_player;  // 1 or 2
+    bool* two_player_60;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 }
@@ -122,8 +122,9 @@ const char kDefaultIni[] =
     "subtitle_bg = no\n"
     "; subtitle_size: tamano de los subtitulos en % (50 a 100; 100 = como el juego)\n"
     "subtitle_size = 100\n"
-    "; hud_16_9: en 16:9/auto, lleva el HUD a los bordes de la pantalla (false = HUD 4:3 centrado)\n"
-    "hud_16_9 = false\n"
+    "; hud: HUD de los niveles en pantalla panoramica: 4:3 (centrado, como en la consola), 16:10 (a los\n"
+    ";      bordes de un area 16:10, mas cerca del centro) o 16:9 (a los bordes de la ventana)\n"
+    "hud = 4:3\n"
     "; model_shine: brillo de los modelos (reflejos de entorno en los personajes jugables; el resto no cambia)\n"
     "model_shine = true\n"
     "; hud_filter: filtro de iconos, HUD y menus: bilinear (suave), scale2x (escalado 4x pixel-art) u original\n"
@@ -134,9 +135,6 @@ const char kDefaultIni[] =
     "anisotropy = 8\n"
     "; show_fps: contador de FPS arriba a la izquierda\n"
     "show_fps = true\n"
-    "; frame_rate: imagenes por segundo (60 = original; 120/144/165/180/195/240 interpolan entre frames del juego,\n"
-    ";   la logica sigue a 60 Hz; +1 frame de retardo)\n"
-    "frame_rate = 60\n"
     "; pad_led: luz del mando (PS4/PS5 y otros con LED) del color del lider del equipo en las fases\n"
     "; (azul velocidad, amarillo vuelo, rojo potencia) y del equipo en la seleccion de historia\n"
     "pad_led = true\n"
@@ -165,6 +163,9 @@ const char kDefaultIni[] =
     "voice_volume = 100\n"
     "; language: idioma del juego: en, de, fr, es, it o auto (el de Windows)\n"
     "language = auto\n"
+    "; keyboard_player: jugador que maneja el teclado: 1, o 2 (teclado + mando = dos jugadores; el\n"
+    ";                  mando pasa a ser el jugador 1). Con dos mandos, cada uno es un jugador.\n"
+    "keyboard_player = 1\n"
     "; buttons: iconos de botones: auto (segun el mando), gamecube, xbox o playstation\n"
     "buttons = auto\n"
     "; mods: carga la carpeta mods\\ (packs de texturas de Dolphin y archivos del disco)\n"
@@ -176,14 +177,10 @@ const char kDefaultIni[] =
     "; nitpick_ring_lod: los anillos lejanos mantienen el modelo completo\n"
     ";   (el juego los cambia por un modelo de pocos poligonos a partir de cierta distancia)\n"
     "nitpick_ring_lod = false\n"
+    "; two_player_60fps: modo 2 jugadores (pantalla partida) a 60 FPS (el juego: 30)\n"
+    "two_player_60fps = true\n"
     "; skip_intro: al arrancar, sin logos: directo a PULSA START\n"
-    "skip_intro = false\n"
-    "; custom_team_speed / _fly / _power: personaje de cada puesto del equipo en las fases\n"
-    ";   (default = el del equipo; speed: sonic shadow amy espio, fly: tails rouge cream charmy,\n"
-    ";   power: knuckles omega big vector)\n"
-    "custom_team_speed = default\n"
-    "custom_team_fly = default\n"
-    "custom_team_power = default\n";
+    "skip_intro = false\n";
 
 std::string Trim(std::string s) {
     while (!s.empty() && isspace((unsigned char)s.back()))
@@ -197,21 +194,6 @@ std::string Trim(std::string s) {
 bool ParseBool(const std::string& v) { return v == "true" || v == "1" || v == "yes" || v == "on"; }
 
 const char* const kLanguageCodes[] = {"en", "de", "fr", "es", "it"};
-
-// Custom team: ini names of the characters by id (0 so 1 kn 2 ta 3 sh 4 om 5 ro 6 am 7 bi 8 cr 9 es
-// 10 ve 11 be). Slot 0 speed, 1 fly, 2 power; a character only fits its own slot.
-const char* const kCustomSlot[3] = {"speed", "fly", "power"};
-const char* const kCharName[12] = {"sonic", "knuckles", "tails", "shadow", "omega", "rouge",
-                                   "amy",   "big",      "cream", "espio",  "vector", "charmy"};
-int SlotOf(int kind) { return kind % 3 == 0 ? 0 : kind % 3 == 2 ? 1 : 2; }
-int CustomKind(int slot, std::string v) {
-    std::transform(v.begin(), v.end(), v.begin(), ::tolower);
-    for (int k = 0; k < 12; ++k)
-        if (v == kCharName[k] && SlotOf(k) == slot)
-            return k;
-    return -1;
-}
-const char* CustomName(int kind) { return kind >= 0 && kind < 12 ? kCharName[kind] : "default"; }
 
 int SystemLanguage() {
 #ifdef _WIN32
@@ -302,6 +284,9 @@ void SettingsLoad(const std::filesystem::path& path) {
         kv[k] = v;
     }
     in.close();
+    // hud_16_9 (before 0.9.4) became hud: its value carries over instead of hud's default being added.
+    if (auto it = kv.find("hud_16_9"); it != kv.end() && kv.find("hud") == kv.end())
+        kv["hud"] = ParseBool(it->second) ? "16:9" : "4:3";
     AddMissingKeys(path, kv);
     Settings& s = g_settings;
     if (auto it = kv.find("aspect"); it != kv.end()) {
@@ -333,8 +318,6 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.fullscreen = ParseBool(it->second);
     if (auto it = kv.find("show_fps"); it != kv.end())
         s.show_fps = ParseBool(it->second);
-    if (auto it = kv.find("frame_rate"); it != kv.end())
-        s.frame_rate = std::clamp(std::atoi(it->second.c_str()), 60, 360);
     if (auto it = kv.find("texture_filter"); it != kv.end())
         s.texture_smooth = it->second != "original";
     if (auto it = kv.find("anisotropy"); it != kv.end())
@@ -345,8 +328,13 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.hud_filter = it->second == "original" || it->second == "nearest" ? 0 : it->second == "scale2x" ? 2 : 1;
     if (auto it = kv.find("model_shine"); it != kv.end())
         s.model_shine = ParseBool(it->second);
-    if (auto it = kv.find("hud_16_9"); it != kv.end())
-        s.hud_wide = ParseBool(it->second);
+    if (auto it = kv.find("hud_16_9"); it != kv.end())  // before 0.9.4
+        s.hud_layout = ParseBool(it->second) ? 2 : 0;
+    if (auto it = kv.find("hud"); it != kv.end())
+        s.hud_layout = it->second == "16:9" ? 2 : it->second == "16:10" ? 1 : 0;
+    s.hud_wide = s.hud_layout != 0;
+    if (auto it = kv.find("keyboard_player"); it != kv.end())
+        s.keyboard_player = std::atoi(it->second.c_str()) == 2 ? 2 : 1;
     if (auto it = kv.find("pillarbox_2d"); it != kv.end())
         s.pillarbox_2d = ParseBool(it->second);
     if (auto it = kv.find("menus_4_3"); it != kv.end())
@@ -361,13 +349,12 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.nitpick_team_select = ParseBool(it->second);
     if (auto it = kv.find("nitpick_ring_lod"); it != kv.end())
         s.nitpick_ring_lod = ParseBool(it->second);
+    if (auto it = kv.find("two_player_60fps"); it != kv.end())
+        s.two_player_60 = ParseBool(it->second);
     if (auto it = kv.find("skip_intro"); it != kv.end())
         s.skip_intro = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
         s.pad_led = ParseBool(it->second);
-    for (int i = 0; i < 3; ++i)
-        if (auto it = kv.find(std::string("custom_team_") + kCustomSlot[i]); it != kv.end())
-            s.custom_team[i] = CustomKind(i, it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())
         s.clear_cache_on_exit = ParseBool(it->second);
     // Read only, never written back: players' ini files don't get it (custom/ is off in releases).
@@ -450,13 +437,13 @@ void SettingsSave() {
         {"clear_cache_on_exit", s.clear_cache_on_exit ? "true" : "false"},
         {"update_check", s.update_check ? "true" : "false"},
         {"directinput", s.directinput},
-        {"hud_16_9", s.hud_wide ? "true" : "false"},
+        {"hud", std::array<const char*, 3>{"4:3", "16:10", "16:9"}[std::clamp(s.hud_layout, 0, 2)]},
+        {"keyboard_player", std::to_string(CoopIniKeyboardPlayer())},
         {"model_shine", s.model_shine ? "true" : "false"},
         {"hud_filter", s.hud_filter == 0 ? "original" : s.hud_filter == 2 ? "scale2x" : "bilinear"},
         {"texture_filter", s.texture_smooth ? "smooth" : "original"},
         {"anisotropy", std::to_string(s.anisotropy)},
         {"show_fps", s.show_fps ? "true" : "false"},
-        {"frame_rate", std::to_string(s.frame_rate)},
         {"vsync", s.vsync ? "true" : "false"},
         {"volume", std::to_string(s.volume)},
         {"music_volume", std::to_string(s.music_volume)},
@@ -468,11 +455,9 @@ void SettingsSave() {
         {"mods_disabled", s.mods_disabled},
         {"nitpick_team_select", s.nitpick_team_select ? "true" : "false"},
         {"nitpick_ring_lod", s.nitpick_ring_lod ? "true" : "false"},
+        {"two_player_60fps", s.two_player_60 ? "true" : "false"},
         {"skip_intro", s.skip_intro ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
-        {"custom_team_speed", CustomName(s.custom_team[0])},
-        {"custom_team_fly", CustomName(s.custom_team[1])},
-        {"custom_team_power", CustomName(s.custom_team[2])},
     };
     std::vector<std::string> lines;
     std::map<std::string, bool> written;
@@ -504,33 +489,22 @@ void SettingsSave() {
 }
 
 static void MenuApply() {
+    g_settings.hud_wide = g_settings.hud_layout != 0;
     g_settings.aspect = g_menu_aspect == 1 ? Aspect::Wide16x9 : g_menu_aspect == 2 ? Aspect::Auto : Aspect::Standard4x3;
     SettingsApplyRenderer();
 }
 
-// More than 60 FPS (frame interpolation) only inside levels: the title, menus, team select and
-// videos stay at the game's own 60. Called on every REL link/unlink and settings change.
-void ApplyFrameRate() {
-#ifdef SH_DEBUG_TOOLS
-    int hz = g_settings.frame_rate;
-    if (const char* e = std::getenv("SH_INTERP"))  // tests: SH_INTERP=120
-        hz = std::atoi(e);
-#else
-    // Stable release: the game's own 60 only (interpolation above 60 stays in debugHeroes); the
-    // ini's frame_rate is kept, unused.
-    int hz = 60;
-#endif
-    if (!StageLoaded() || MovieLoaded())  // prerendered videos: never interpolated (#95)
-        hz = 60;
-    static int applied = -1;
-    if (hz != applied) {
-        applied = hz;
-        dol_aurora_set_frame_rate(hz);
-    }
-}
-
 void SettingsApplyRenderer() {
-    aurora_set_fullscreen(g_settings.fullscreen);
+    // RecompLauncher Big Picture starts full screen for that run (main.cpp) without touching the ini:
+    // there only a change of the full screen option itself switches mode.
+    static const bool big_picture = [] {
+        const char* m = std::getenv("RECOMPLAUNCHER_MODE");
+        return m != nullptr && std::strcmp(m, "bigpicture") == 0;
+    }();
+    static int applied_fullscreen = -1;
+    if (!big_picture || (applied_fullscreen != -1 && applied_fullscreen != (int)g_settings.fullscreen))
+        aurora_set_fullscreen(g_settings.fullscreen);
+    applied_fullscreen = (int)g_settings.fullscreen;
     static int applied_vsync = -1;
     if (applied_vsync != -1 && applied_vsync != (int)g_settings.vsync)
         aurora_enable_vsync(g_settings.vsync);
@@ -560,8 +534,7 @@ void SettingsApplyRenderer() {
         ++gxruntime::gxcore::g_texture_replace_generation;  // drop cached decodes
     }
     gxruntime::gxcore::g_texture_anisotropy = g_settings.anisotropy;
-    aurora_set_fps_overlay(g_settings.show_fps && !g_dbg_hide_ui);
-    ApplyFrameRate();
+    aurora_set_fps_overlay(g_settings.show_fps);
     static AuroraRecompMenu menu{};
     if (menu.aspect == nullptr) {
         g_menu_aspect = g_settings.aspect == Aspect::Wide16x9 ? 1 : g_settings.aspect == Aspect::Auto ? 2 : 0;
@@ -573,14 +546,9 @@ void SettingsApplyRenderer() {
                 &SettingsSave, &g_settings.mods, &ModsCount, &ModsName, &ModsDesc, &ModsGet, &ModsSet,
                 &ModsNeedRestart, &g_settings.hd_font, &g_settings.renderer,
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,
-#ifdef SH_DEBUG_TOOLS
-                &g_settings.nitpick_ring_lod, &g_settings.frame_rate, &g_settings.pad_led,
-                &g_settings.skip_intro, g_settings.custom_team, &g_settings.menus_4x3};
-#else
-                // Stable release: no FPS and Custom Team options (null: the menu leaves them out).
-                &g_settings.nitpick_ring_lod, nullptr, &g_settings.pad_led,
-                &g_settings.skip_intro, nullptr, &g_settings.menus_4x3};
-#endif
+                &g_settings.nitpick_ring_lod, &g_settings.pad_led,
+                &g_settings.skip_intro, &g_settings.menus_4x3, &g_settings.hud_layout,
+                &g_settings.keyboard_player, &g_settings.two_player_60};
         aurora_set_recomp_menu(&menu);
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
         PcMenuInit();

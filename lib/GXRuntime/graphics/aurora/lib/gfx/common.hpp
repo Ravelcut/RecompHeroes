@@ -182,7 +182,7 @@ namespace aurora::gfx {
 inline constexpr bool UseTextureBuffer = true;
 // Uniforms 24 -> 12 MB, vertices 12 -> 24 MB (same staging RAM): measured peaks per frame were
 // uniforms <= 4 % of 24 MB in every stage, vertices 41-66 % of 12 MB in action stages and 100 % in
-// special stages (~100k vertices, draws dropped; with frame interpolation 0.9.0 aborted, #1).
+// special stages (~100k vertices, draws dropped; 0.9.0 aborted, #1).
 inline constexpr uint64_t UniformBufferSize = 12582912;  // 12mb
 // Vertex/index raised from 3mb/1mb: a full gameplay scene through gxcore --core
 // (Dolphin-ported core, triangle-list expansion) exceeds the menu-scale sizes
@@ -255,14 +255,7 @@ void finish();
 void end_frame(EndFrameCallback callback);
 uint32_t current_frame() noexcept;
 Viewport current_viewport() noexcept;
-bool frame_slot_free() noexcept;
 ClipRect current_scissor() noexcept;
-// Frame interpolation (presents that re-draw the previous present's geometry).
-struct GeometryMark {
-  uint32_t verts = 0, uniforms = 0, indices = 0, storage = 0;
-};
-GeometryMark geometry_mark();
-void keep_geometry(const GeometryMark& mark);
 void render_pass(const wgpu::RenderPassEncoder& pass, uint32_t idx);
 void after_submit() noexcept;
 void gpu_synchronize();
@@ -306,8 +299,6 @@ bool frame_open() noexcept;
 bool queue_geom_cache_copy(const Range& vert, uint32_t vertDst, const Range& idx, uint32_t idxDst) noexcept;
 uint32_t get_sample_count() noexcept;
 void clear_caches() noexcept;
-// Bumped by clear_caches(): bind group ids from before are invalid (frame interpolation captures).
-uint32_t bind_group_generation() noexcept;
 
 namespace tex_palette_conv {
 struct ConvRequest;

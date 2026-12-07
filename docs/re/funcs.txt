@@ -3688,8 +3688,6 @@ D 8042FE20 .sdata2 __GXData
 # runtime sources (SonicHeroesNative)
 R runtime/src/button_icons.cpp Controller button icons: the game's GameCube button art (identified by texture content hash)
 R runtime/src/custom_assets.cpp custom\ folder next to the executable: our own art (PC Settings title and icon, button icons) as
-R runtime/src/debug_tools.cpp Debug tools for testing (never in a release: only built with -DSH_DEBUG_TOOLS=ON, and
-R runtime/src/debug_watch.cpp Debug aid (SH_WATCH=<guest hex address>[,<len 1|2|4>]): hardware write watchpoint on a guest
 R runtime/src/devices.cpp Hardware registers (0xCC000000+): CP, PE, VI/PI, MI, DSP/AI, DI, SI, EXI and the write-gather
 R runtime/src/dsp.cpp DSP interface (0xCC005000): mailboxes, control/status, ARAM and its DMA, and the audio
 R runtime/src/dvd.cpp Disc reads served from the exported game/ directory: disc offsets are mapped back to the

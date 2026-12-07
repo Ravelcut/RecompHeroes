@@ -13,6 +13,7 @@
 #include <aurora/imgui.h>
 #include <dolphin/pad.h>
 #include <imgui.h>
+#include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <atomic>
@@ -42,7 +43,6 @@ int g_cat = 0, g_row = 0;
 std::atomic<uint32_t> g_sounds{0};
 void snd(uint32_t bit) { g_sounds.fetch_or(bit); }
 std::atomic<const AuroraMenuAssets*> g_assets{nullptr};
-std::atomic<bool> g_debug{false};  // debugHeroes.exe: info triangle (Help) and descriptions
 
 // Menu texts follow the game language (pc_menu_text.inc); the Spanish text is the key.
 int g_lang = 0;  // 0 en, 1 de, 2 fr, 3 es, 4 it
@@ -76,32 +76,6 @@ const char* T(const char* es) {
 }
 
 enum class Kind { Toggle, Choice, Slider, Button };  // Button: centred label, opens its own panel
-
-// ---- Custom Team panel (Otros): the Speed / Fly / Power characters, with their faces ----
-// Character ids (the game's team table): 0 so 1 kn 2 ta 3 sh 4 om 5 ro 6 am 7 bi 8 cr 9 es 10 ve 11 be.
-// Each slot takes its own kind of character; -1 = the team's own member.
-constexpr int kCtChoices[3][5] = {{-1, 0, 3, 6, 9}, {-1, 2, 5, 8, 11}, {-1, 1, 4, 7, 10}};
-const char* const kCtSlot[3] = {"SPEED", "FLY", "POWER"};
-const char* const kCtName[12] = {"Sonic", "Knuckles", "Tails", "Shadow", "Omega",  "Rouge",
-                                 "Amy",   "Big",      "Cream", "Espio",  "Vector", "Charmy"};
-bool g_ct = false;  // the panel is up
-int g_ctSlot = 0;
-float g_ctA = 0.f;
-double g_ctKick = -10.0;  // the selected face's bump when it changes
-int g_ctKickDir = 0;
-
-// The next / previous choice of a slot; returns whether it changed.
-bool ct_cycle(int* team, int slot, int dir) {
-  if (team == nullptr)
-    return false;
-  int i = 0;
-  while (i < 5 && kCtChoices[slot][i] != team[slot])
-    ++i;
-  if (i == 5)
-    i = 0;
-  team[slot] = kCtChoices[slot][((i + dir) % 5 + 5) % 5];
-  return true;
-}
 
 struct Opt {
   const char* label;
@@ -165,23 +139,6 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   }
   {
     auto [g, s] = toggle(m.show_fps);
-    if (m.frame_rate != nullptr) {
-      int* fr = m.frame_rate;
-      static const int kRates[] = {60, 120, 144, 165, 180, 195, 240};
-      screen.opts.push_back({T("Fotogramas por segundo"),
-                             T("60: como el original. Más: se dibujan imágenes intermedias entre los fotogramas del "
-                             "juego (la lógica y la física siguen a 60, nada se acelera). Añade un fotograma de retardo "
-                             "y pide más GPU. Ideal con un monitor de esa frecuencia."),
-                             Kind::Choice,
-                             [fr] {
-                               int i = 0;
-                               while (i < 6 && kRates[i] < *fr)
-                                 ++i;
-                               return i;
-                             },
-                             [fr](int v) { *fr = kRates[std::clamp(v, 0, 6)]; },
-                             {T("60 (original)"), "120", "144", "165", "180", "195", "240"}, 0, 0, 1});
-    }
     screen.opts.push_back({T("Contador de FPS"), T("Muestra los fotogramas por segundo arriba a la izquierda."),
                            Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
   }
@@ -266,7 +223,14 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   cats.push_back(std::move(gfx));
 
   Category ui{T("Interfaz / HUD"), "sec_ui", {}};
-  {
+  if (m.hud_layout != nullptr) {
+    auto [g, s] = integer(m.hud_layout);
+    ui.opts.push_back({T("Modo HUD"),
+                       T("16:9: el marcador, los anillos y los iconos del equipo van a los bordes de la pantalla. "
+                       "16:10: a los bordes de un área 16:10, algo más cerca del centro. 4:3: HUD en el área "
+                       "central, como en la consola. Solo en los niveles con aspecto panorámico."),
+                       Kind::Choice, g, s, {"4:3", "16:10", "16:9"}, 0, 0, 1});
+  } else {
     auto [g, s] = toggle(m.hud_wide);
     ui.opts.push_back({T("Modo HUD"),
                        T("16:9: el marcador, los anillos y los iconos del equipo van a los bordes de la pantalla. "
@@ -306,6 +270,14 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                        T("Cambia los botones que muestra el juego por los de tu mando. Automático: según el mando "
                        "conectado."),
                        Kind::Choice, g, s, {T("Automático"), "GameCube", "Xbox", "PlayStation"}, 0, 0, 1});
+  }
+  if (m.keyboard_player != nullptr) {
+    int* kp = m.keyboard_player;
+    ui.opts.push_back({T("Teclado"),
+                       T("Jugador que maneja el teclado. Jugador 2: teclado y mando juegan a la vez (modo 2 "
+                       "jugadores), el mando es el jugador 1. Con dos mandos, cada uno es un jugador."),
+                       Kind::Choice, [kp] { return *kp == 2 ? 1 : 0; }, [kp](int v) { *kp = v == 1 ? 2 : 1; },
+                       {T("Jugador 1"), T("Jugador 2")}, 0, 0, 1});
   }
   cats.push_back(std::move(ui));
 
@@ -355,6 +327,13 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                           "completo a cualquier distancia. Desactivado: como el juego original."),
                           Kind::Toggle, g2, s2, {T("No"), T("Sí")}, 0, 0, 1});
     }
+    if (m.two_player_60 != nullptr) {
+      auto [g5, s5] = toggle(m.two_player_60);
+      nit.opts.push_back({T("2 jugadores a 60 FPS"),
+                          T("En el modo 2 jugadores (pantalla partida) el juego va a 30 FPS. Activado: a 60 FPS, "
+                          "a la misma velocidad de juego. Desactivado: como el juego original."),
+                          Kind::Toggle, g5, s5, {T("No"), T("Sí")}, 0, 0, 1});
+    }
     if (m.pad_led != nullptr) {
       auto [g3, s3] = toggle(m.pad_led);
       nit.opts.push_back({T("Luz del mando por equipo"),
@@ -367,12 +346,6 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
       nit.opts.push_back({T("Saltar logos"),
                           T("Al arrancar, sin los logos: directo a PULSA START. Desactivado: como el juego original."),
                           Kind::Toggle, g4, s4, {T("No"), T("Sí")}, 0, 0, 1});
-    }
-    if (m.custom_team != nullptr) {
-      nit.opts.push_back({"Custom Team",
-                          T("Elige el personaje de cada puesto del equipo (Speed, Fly, Power) en las fases. Por "
-                          "defecto: los del propio equipo."),
-                          Kind::Button, [] { return 0; }, [](int) {}, {}, 0, 0, 1});
     }
     cats.push_back(std::move(nit));
   }
@@ -495,8 +468,6 @@ double g_catTime = -10.0;
 int g_catDir = 0;
 float g_scroll = 0.f, g_scrollTarget = 0.f, g_selY = 0.f;
 bool g_snap = true;  // first frame after opening / a section change: no glide
-bool g_info = false;  // info panel (debugHeroes)
-float g_infoA = 0.f;
 bool g_pad = false;      // the last input came from a gamepad (prompt icons)
 bool g_unblock = false;  // closed: the game gets its pad back once the close keys are up
 int g_kickDir = 0;       // value arrows nudge when a value changes
@@ -1149,6 +1120,8 @@ void test_keys(double now) {
   }
 }
 
+#include "pc_menu_coop.inc"
+
 void open_menu(const AuroraRecompMenu* m) {
   (void)m;
   g_open = true;
@@ -1157,13 +1130,9 @@ void open_menu(const AuroraRecompMenu* m) {
   PADBlockInput(true);  // the game sees a neutral pad while the menu is up
   g_openTime = ImGui::GetTime();
   g_snap = true;
-  g_info = false;
-  g_infoA = 0.f;
   g_catPos = g_catFrom = static_cast<float>(g_catTarget);
   g_catTime = -10.0;
   g_scrollTarget = 0.f;
-  g_ct = false;
-  g_ctA = 0.f;
   g_cap = Cap::Arm;
   g_capFrames = 0;
   ++g_capGen;
@@ -1173,8 +1142,8 @@ void open_menu(const AuroraRecompMenu* m) {
 void finish_close(const AuroraRecompMenu* m) {
   g_open = false;
   g_closing = false;
-  g_info = false;
-  g_ct = false;
+  g_coop = false;
+  g_coopMenu = false;
   g_cap = Cap::Idle;
   g_unblock = true;  // PADBlockInput(false) once the close button is released
   if (m != nullptr && m->save != nullptr)
@@ -1246,7 +1215,8 @@ void draw(const AuroraRecompMenu* mp) {
   // (the pause menu would close too). Its pad comes back once the close keys are up.
   if (!g_open && g_unblock &&
       !down({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
-             ImGuiKey_GamepadBack, ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space})) {
+             ImGuiKey_GamepadBack, ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space, ImGuiKey_GamepadStart,
+             ImGuiKey_KeypadEnter})) {
     g_unblock = false;
     PADBlockInput(false);
   }
@@ -1274,6 +1244,18 @@ void draw(const AuroraRecompMenu* mp) {
 
   if (!g_open) {
     toast(1.f);
+    // 2P mode list: who is who, and the Co-op settings on the east button.
+    coop_panel(dl, m, ds, now);
+    {
+      const AuroraCoopState st = coop_state();
+      bool testOpen = false;
+      coop_test(mp, st, now, &testOpen);
+      const bool press = coop_open_pressed(st);
+      if (st.panel && (press || testOpen) && !g_unblock) {
+        coop_begin(mp, now);
+        return;
+      }
+    }
     if (g_optionsScreen.load()) {
       // Prompt on the game's Options screen, in its capsule style.
       ImFont* font = g_imfont;
@@ -1304,7 +1286,6 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   const float dt = std::clamp(io.DeltaTime, 0.f, 0.1f);
-  const bool debug = g_debug.load();
   // Last device used: its buttons are the ones shown.
   for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
     if (k >= ImGuiKey_MouseLeft && k <= ImGuiKey_MouseWheelY)
@@ -1321,27 +1302,9 @@ void draw(const AuroraRecompMenu* mp) {
   g_cat = wrap_cat(g_catTarget);
   g_row = std::clamp(g_row, 0, static_cast<int>(cats[g_cat].opts.size()) - 1);
   bool changed = false;
-  auto open_ct = [&] {
-    g_ct = true;
-    g_ctSlot = 0;
-    g_info = false;
-    g_confirmArmed = false;  // the press that opened it must not also change a slot
-    snd(2);
-  };
-  auto ct_change = [&](int dir) {
-    if (ct_cycle(m.custom_team, g_ctSlot, dir)) {
-      changed = true;
-      snd(1);
-      g_ctKick = now;
-      g_ctKickDir = dir;
-    }
-  };
   if (g_testPress) {
     g_testPress = false;
-    if (cats[g_cat].opts[g_row].kind == Kind::Button)
-      open_ct();
-    else
-      changed |= change(cats[g_cat].opts[g_row], +1);
+    changed |= change(cats[g_cat].opts[g_row], +1);
   }
   auto switch_cat = [&](int dir) {
     g_catFrom = g_catPos;
@@ -1367,48 +1330,15 @@ void draw(const AuroraRecompMenu* mp) {
   };
 
   // Input: pad, keyboard. Back (west face button, as in the game's menus: GameCube B, PS square),
-  // also east, Esc, Backspace, F1, SELECT; Help (north, I key) only in debugHeroes.
-  if (!g_closing && g_ct) {
-    // Custom Team panel: left / right pick the slot, up / down (A, wheel) its character; Back closes it.
-    if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
-                 ImGuiKey_GamepadBack},
-                false)) {
-      g_ct = false;
-      snd(4);
-    } else {
-      const int slotBefore = g_ctSlot;
-      if (pressed({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, ImGuiKey_A,
-                   ImGuiKey_GamepadL1, ImGuiKey_Q}))
-        g_ctSlot = (g_ctSlot + 2) % 3;
-      if (pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D,
-                   ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_Tab}))
-        g_ctSlot = (g_ctSlot + 1) % 3;
-      if (g_ctSlot != slotBefore)
-        snd(1);
-      if (pressed({ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow, ImGuiKey_W}))
-        ct_change(-1);
-      if (pressed({ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow, ImGuiKey_S}))
-        ct_change(+1);
-      if (io.MouseWheel != 0.f)
-        ct_change(io.MouseWheel > 0.f ? -1 : 1);
-      if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::IsKeyDown(ImGuiKey_Enter) &&
-          !ImGui::IsKeyDown(ImGuiKey_Space))
-        g_confirmArmed = true;
-      if (g_confirmArmed && pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space}, false))
-        ct_change(+1);
-    }
+  // also east, Esc, Backspace, F1, SELECT.
+  if (g_coop) {
+    if (!g_closing)
+      coop_input(mp, now, start_close);
   } else if (!g_closing) {
     if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
                  ImGuiKey_GamepadBack},
                 false)) {
-      if (g_info) {
-        g_info = false;
-        snd(4);
-      } else
-        start_close();
-    } else if (debug && pressed({ImGuiKey_GamepadFaceUp, ImGuiKey_I}, false)) {
-      g_info = !g_info;
-      snd(g_info ? 2 : 4);
+      start_close();
     } else if (pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp}, false)) {
       switch_cat(-1);
     } else if (pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown, ImGuiKey_Tab}, false)) {
@@ -1435,10 +1365,7 @@ void draw(const AuroraRecompMenu* mp) {
           !ImGui::IsKeyDown(ImGuiKey_Space))
         g_confirmArmed = true;
       if (g_confirmArmed && pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space}, false)) {
-        if (o.kind == Kind::Button)
-          open_ct();
-        else
-          change_row(o, +1);
+        change_row(o, +1);
       }
     }
   }
@@ -1462,8 +1389,6 @@ void draw(const AuroraRecompMenu* mp) {
   const float cA = clamp01((tOpen - 0.15f) / 0.2f) * gA;
   const float catE = ease_out(static_cast<float>(now - g_catTime) / 0.22f);
   g_catPos = g_catFrom + (static_cast<float>(g_catTarget) - g_catFrom) * catE;
-  g_infoA = std::clamp(g_infoA + (g_info ? dt : -dt) / 0.12f, 0.f, 1.f);
-  g_ctA = std::clamp(g_ctA + (g_ct ? dt : -dt) / 0.12f, 0.f, 1.f);
   const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(now) * 4.f);
 
   const Layout L = make_layout(m, ds);
@@ -1471,7 +1396,7 @@ void draw(const AuroraRecompMenu* mp) {
   const float s = L.s;
   const ImVec2 mouse = io.MousePos;
   const bool click = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !g_closing;
-  const bool clickMenu = click && !g_ct;  // the Custom Team panel takes the clicks while it is up
+  const bool clickMenu = click;
   const bool moved = io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f;
   auto hover = [&](ImVec2 a, ImVec2 b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
 
@@ -1536,7 +1461,8 @@ void draw(const AuroraRecompMenu* mp) {
   }
   // ---- 4. Title, dropping from the top ----
   {
-    const Tex& t = word("title", T("Opciones PC"));
+    const char* title = T(g_coop ? "Opciones Co-op" : "Opciones PC");
+    const Tex& t = word(g_coop ? "title_coop" : "title", title);
     const float drop = -(L.titleY + L.titleH + 40.f) * (1.f - titleE);
     const float alpha = clamp01(titleE * 1.5f) * gA;
     if (t.state == 2) {
@@ -1548,13 +1474,13 @@ void draw(const AuroraRecompMenu* mp) {
       dl->AddImage(t.id, a, ImVec2(a.x + w, a.y + h), ImVec2(0, 0), ImVec2(1, 1), rgba(255, 255, 255, alpha));
     } else if (t.state == 3) {
       text_outlined(dl, g_imfont, L.titleH * 0.9f * s, P(L.titleX, L.titleY + drop), rgba(255, 255, 255, alpha),
-                    rgba(20, 40, 160, alpha), 3.f * s, T("Opciones PC"));
+                    rgba(20, 40, 160, alpha), 3.f * s, title);
     }
   }
 
   // ---- 5. Section carousel ----
   const int style = prompt_style(m);
-  {
+  if (!g_coop) {
     struct Slot {
       float cx, w, h, y0, r, g, b, wordH, tint, a;
     };
@@ -1638,6 +1564,9 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   // ---- 6. Option rows ----
+  if (g_coop)
+    coop_body(dl, m, L, now, cA);
+  else {
   const float rowE = ease_out(static_cast<float>(now - g_catTime) / 0.22f);
   const float rowsA = cA * rowE;
   const float slide = static_cast<float>(g_catDir) * 90.f * (1.f - rowE);
@@ -1670,13 +1599,11 @@ void draw(const AuroraRecompMenu* mp) {
         continue;
       const bool sel = i == g_row;
       const ImVec2 ra = P(L.nameX - 34.f, top), rb = P(L.sbX0 - 22.f, top + L.pitch);
-      if (!g_closing && !g_ct && hover(ra, rb) && mouse.y >= ca.y && mouse.y < cb.y) {
+      if (!g_closing && hover(ra, rb) && mouse.y >= ca.y && mouse.y < cb.y) {
         if (moved || click)
           g_row = i;
         if (click) {
-          if (opt.kind == Kind::Button)
-            open_ct();
-          else if (opt.kind == Kind::Toggle)
+          if (opt.kind == Kind::Toggle)
             change_row(opt, 1);
           else
             change_row(opt, mouse.x < P(L.valueCX, 0).x ? -1 : 1);
@@ -1783,144 +1710,14 @@ void draw(const AuroraRecompMenu* mp) {
     dl->AddRectFilled(ha, hb, rgba(55, 73, 204, cA));  // square and flat: no rounding, shadow or shine (user)
   }
 
-  // ---- Custom Team panel (Otros): Speed / Fly / Power cards, each with its character's face ----
-  if (g_ctA > 0.f && m.custom_team != nullptr) {
-    const float pa = ease_out(g_ctA) * cA;
-    dl->AddRectFilled(ImVec2(0, 0), ds, rgba(0, 0, 8, 0.55f * pa));  // the menu under it, dimmed
-    const float lift = 18.f * (1.f - ease_out(g_ctA));
-    auto Q = [&](float x, float y) { return P(x, y + lift); };
-    const float cx = L.tabCX, pw = L.narrow ? 1240.f : 1180.f;
-    const float x0 = cx - pw * 0.5f, x1 = cx + pw * 0.5f, y0 = 352.f, y1 = 948.f;
-    const ImVec2 drop(6.f * s, 8.f * s);
-    dl->AddRectFilled(Q(x0, y0) + drop, Q(x1, y1) + drop, rgba(0, 0, 0, 0.4f * pa), 18.f * s);
-    dl->AddRectFilled(Q(x0, y0), Q(x1, y1), rgba(6, 12, 52, 0.95f * pa), 18.f * s);
-    dl->AddRect(Q(x0, y0), Q(x1, y1), rgba(55, 73, 204, pa), 18.f * s, 0, 3.f * s);
-    // Title, in the game's title font.
-    {
-      const char* title = "Custom Team";
-      const float h = L.wordH0 * 1.15f, ty = y0 + 26.f;
-      const Tex& t = word("ct_title", title);
-      if (t.state == 2) {
-        const float w = h * t.w / t.h;
-        const ImVec2 a = Q(cx - w * 0.5f, ty);
-        dl->AddImage(t.id, a, a + ImVec2(w * s, h * s), ImVec2(0, 0), ImVec2(1, 1), rgba(255, 255, 255, pa));
-      } else if (t.state == 3) {
-        const float k = 2.2f * s, tw = text_w(title, k);
-        text_ol(dl, ImVec2(Q(cx, 0).x - tw * 0.5f, Q(0, ty + h * 0.5f).y - mid_off(k)), k, rgba(255, 255, 255, pa),
-                title, rgba(40, 70, 220, pa));
-      }
-    }
-    // The cards: slot name in its formation colour (blue speed, yellow fly, red power), arrows,
-    // the face in a ring, the character's name. Default: the four of the slot, faded.
-    static const int kRole[3][3] = {{70, 150, 255}, {255, 200, 40}, {240, 60, 50}};
-    const float cw = L.narrow ? 360.f : 340.f, gap = 36.f;
-    const float ctop = y0 + 110.f, cbot = ctop + 412.f;
-    const float kick = now - g_ctKick < 0.18 ? 1.f - static_cast<float>(now - g_ctKick) / 0.18f : 0.f;
-    for (int sl = 0; sl < 3; ++sl) {
-      const float ccx = cx + static_cast<float>(sl - 1) * (cw + gap);
-      const ImVec2 a = Q(ccx - cw * 0.5f, ctop), b = Q(ccx + cw * 0.5f, cbot);
-      const bool sel = sl == g_ctSlot;
-      const int* rc = kRole[sl];
-      // The HUD's winged ring (frame_<slot>), its inner circle (x 0.477, y 0.43 of the texture,
-      // 0.53 wide) on the card's centre line; the face over it at 0.8 of the frame, as in the HUD.
-      const float D = 236.f, ft = ctop + 92.f, fcy = ft + 0.43f * D, ri = 0.265f * D;
-      if (!g_closing && g_ct && hover(a, b)) {
-        if ((moved || click) && g_ctSlot != sl) {
-          g_ctSlot = sl;
-          if (click)
-            snd(1);
-        } else if (click) {
-          const float my = (mouse.y - Q(0, 0).y) / s;  // base units
-          ct_change(my < fcy - ri * 0.5f ? -1 : 1);
-        }
-      }
-      dl->AddRectFilled(a + ImVec2(4.f * s, 5.f * s), b + ImVec2(4.f * s, 5.f * s), rgba(0, 0, 0, 0.3f * pa), 16.f * s);
-      dl->AddRectFilled(a, b, rgba(14, 26, 90, (sel ? 0.95f : 0.7f) * pa), 16.f * s);
-      if (sel)
-        dl->AddRect(a, b, rgba(rc[0], rc[1], rc[2], (0.7f + 0.3f * pulse) * pa), 16.f * s, 0, 4.f * s);
-      else
-        dl->AddRect(a, b, rgba(255, 255, 255, 0.18f * pa), 16.f * s, 0, 2.f * s);
-      const float ia = sel ? pa : 0.8f * pa;
-      {
-        const float k = 1.7f * s, tw = text_w(kCtSlot[sl], k);
-        text_ol(dl, ImVec2(Q(ccx, 0).x - tw * 0.5f, Q(0, ctop + 40.f).y - mid_off(k)), k, rgba(255, 255, 255, ia),
-                kCtSlot[sl], rgba(rc[0], rc[1], rc[2], ia));
-      }
-      // Up / down arrows (filled on the selected card), nudged the way it last changed.
-      for (int up = 0; up < 2; ++up) {
-        const float dir = up ? -1.f : 1.f;
-        const float push = sel && g_ctKickDir == (up ? -1 : 1) ? kick * 7.f : 0.f;
-        const float y = (up ? ctop + 78.f : ctop + 346.f) + dir * push;
-        const ImVec2 tip = Q(ccx, y + dir * 11.f), l = Q(ccx - 18.f, y - dir * 11.f), r = Q(ccx + 18.f, y - dir * 11.f);
-        const ImVec2 so(3.f * s, 3.f * s);
-        if (sel) {
-          dl->AddTriangleFilled(tip + so, l + so, r + so, rgba(0, 0, 10, 0.55f * pa));
-          dl->AddTriangleFilled(tip, l, r, rgba(255, 255, 255, pa));
-        } else {
-          dl->AddTriangle(tip, l, r, rgba(255, 255, 255, 0.5f * pa), 2.5f * s);
-        }
-      }
-      // The face in the slot's winged ring (a plain ring of its colour until that loads).
-      const int kind = m.custom_team[sl];
-      const float bump = sel ? 1.f + 0.07f * kick : 1.f;
-      const ImVec2 fc = Q(ccx, fcy);
-      {
-        const Tex& fr = image(("frame_" + std::to_string(sl)).c_str());
-        if (fr.state == 2) {
-          const ImVec2 fa = Q(ccx - 0.477f * D, ft);
-          dl->AddImage(fr.id, fa, fa + ImVec2(D * s, D * s), ImVec2(0, 0), ImVec2(1, 1), rgba(255, 255, 255, ia));
-        } else {
-          dl->AddCircleFilled(fc, ri * 1.2f * s, rgba(0, 0, 12, 0.5f * pa), 64);
-          dl->AddCircle(fc, ri * 1.2f * s, rgba(rc[0], rc[1], rc[2], ia), 64, 6.f * s);
-        }
-      }
-      auto face = [&](int id, ImVec2 c, float half, float alpha) {
-        const Tex& t = image(("face_" + std::to_string(id)).c_str());
-        if (t.state == 2)
-          dl->AddImage(t.id, ImVec2(c.x - half, c.y - half), ImVec2(c.x + half, c.y + half), ImVec2(0, 0), ImVec2(1, 1),
-                       rgba(255, 255, 255, alpha));
-      };
-      if (kind >= 0 && kind < 12) {
-        face(kind, fc, 0.4f * D * bump * s, ia);
-      } else {
-        for (int q = 0; q < 4; ++q) {
-          const float ox = (q & 1) ? 1.f : -1.f, oy = (q & 2) ? 1.f : -1.f;
-          face(kCtChoices[sl][q + 1], fc + ImVec2(ox * ri * 0.5f * s, oy * ri * 0.5f * s), ri * 0.58f * bump * s,
-               0.45f * ia);
-        }
-      }
-      // The character's name.
-      {
-        const char* nm = kind >= 0 && kind < 12 ? kCtName[kind] : T("Por defecto");
-        float k = 1.75f * s;
-        const float room = (cw - 30.f) * s;
-        if (text_w(nm, k) > room)
-          k *= room / text_w(nm, k);
-        const float tw = text_w(nm, k);
-        const ImVec2 tp(Q(ccx, 0).x - tw * 0.5f, Q(0, ctop + 384.f).y - mid_off(k));
-        if (sel)
-          text_ol(dl, tp, k, rgba(255, 255, 255, pa), nm, rgba(255, 205, 40, pa));
-        else
-          text(dl, tp, k, rgba(255, 255, 255, ia), nm);
-      }
-    }
-    {
-      const char* hint = T("Se aplica al empezar una fase. Por defecto: el personaje del propio equipo.");
-      float k = 1.25f * s;
-      const float room = (pw - 60.f) * s;
-      if (text_w(hint, k) > room)
-        k *= room / text_w(hint, k);
-      const float tw = text_w(hint, k);
-      text(dl, ImVec2(Q(cx, 0).x - tw * 0.5f, Q(0, y1 - 34.f).y - mid_off(k)), k, rgba(200, 212, 255, 0.9f * pa), hint);
-    }
+
   }
 
-  // ---- 8. Button prompts: Help (debugHeroes only) and Back, each in a pill ----
+  // ---- 8. Button prompt: Back, in a pill ----
   {
     const ImU32 white = rgba(255, 255, 255, cA), shadow = rgba(0, 0, 10, 0.6f * cA);
     // ~0.7x of the first design (user 2026-11-30: prompts too big).
     const float r = 18.f * s, th = 2.5f * s, so = 2.f * s;
-    const float kLab = 1.35f * s;
     const float ph = 54.f * s, pad = 13.f * s, gap = 10.f * s, ih = 40.f * s;
     const float aw = 35.f * s, ah = 22.f * s, ath = 4.5f * s;
     // Button art (or the outline icon until it loads); returns its width. measure: no drawing.
@@ -1934,55 +1731,29 @@ void draw(const AuroraRecompMenu* mp) {
       }
       return face_icon(dl, ImVec2(), r, style, help, white, th, true);
     };
-    // A pill whose right edge is at xr (screen) and centre at cy: [label or arrow][gap][button].
-    auto pill = [&](float xr, float cy, bool help) {
-      const char* lab = T("Ayuda");
-      const float iw = icon(ImVec2(), help, true);
-      const float cw = help ? text_w(lab, kLab) : aw;
-      const float w = pad + cw + gap + iw + pad;
+    // The back pill: right edge at xr (screen), centre at cy: [arrow][gap][button].
+    auto pill = [&](float xr, float cy) {
+      const float iw = icon(ImVec2(), false, true);
+      const float w = pad + aw + gap + iw + pad;
       const ImVec2 a(xr - w, cy - ph * 0.5f), b(xr, cy + ph * 0.5f);
       dl->AddRectFilled(a, b, rgba(0, 0, 12, 0.45f * cA), ph * 0.5f);
       dl->AddRect(a, b, rgba(255, 255, 255, 0.30f * cA), ph * 0.5f, 0, 2.f * s);
-      icon(ImVec2(b.x - pad - iw * 0.5f, cy), help, false);
-      if (help) {
-        text(dl, ImVec2(a.x + pad, cy - mid_off(kLab)), kLab, white, lab);
-      } else {
-        const ImVec2 aa(a.x + pad, cy - ah * 0.5f);
-        back_arrow(dl, aa + ImVec2(so, so), aw, ah, shadow, ath);
-        back_arrow(dl, aa, aw, ah, white, ath);
-      }
-      if (click && hover(a, b)) {
-        if (g_ct) {  // the Custom Team panel: Back closes it, Help does nothing
-          if (!help) {
-            g_ct = false;
-            snd(4);
-          }
-        } else if (help)
-          g_info = !g_info;
-        else
-          start_close();
-      }
-      return w;
+      icon(ImVec2(b.x - pad - iw * 0.5f, cy), false, false);
+      const ImVec2 aa(a.x + pad, cy - ah * 0.5f);
+      back_arrow(dl, aa + ImVec2(so, so), aw, ah, shadow, ath);
+      back_arrow(dl, aa, aw, ah, white, ath);
+      if (click && hover(a, b))
+        start_close();
     };
-    const float xr = P(L.promptR, 0).x;
-    if (!L.narrow) {
-      pill(xr, P(0, L.backY).y, false);
-      if (debug)
-        pill(xr, P(0, L.helpY).y, true);
-    } else {
-      // 4:3: side by side at the bottom right (second mockup).
-      const float bw = pill(xr, P(0, L.backY).y, false);
-      if (debug)
-        pill(xr - bw - 20.f * s, P(0, L.backY).y, true);
-    }
+    pill(P(L.promptR, 0).x, P(0, L.backY).y);
   }
 
   // ---- Notes: the selected option's note (both games), the mods restart warning ----
-  {
+  if (!g_coop) {
     const Opt& opt = cur.opts[g_row];
-    if (opt.box != nullptr && g_ctA <= 0.f) {
+    if (opt.box != nullptr) {
       const float k = 1.3f * s;
-      const std::vector<std::string> lines = wrap(opt.box, k, (debug && L.narrow ? L.noteW - 250.f : L.noteW) * s);
+      const std::vector<std::string> lines = wrap(opt.box, k, L.noteW * s);
       float y = P(0, 952.f).y;
       for (const std::string& l : lines) {
         text(dl, ImVec2(P(L.nameX, 0).x, y), k, rgba(225, 232, 255, 0.92f * cA), l.c_str());
@@ -1999,44 +1770,6 @@ void draw(const AuroraRecompMenu* mp) {
     }
   }
 
-  // ---- Info panel (debugHeroes): the option's description and a slot for a future clip ----
-  if (debug && g_infoA > 0.f) {
-    const Opt& opt = cur.opts[g_row];
-    const float ia = ease_out(g_infoA) * cA;
-    const float x0 = L.narrow ? 150.f : 600.f, x1 = L.narrow ? 1390.f : 1500.f, y0 = 372.f, y1 = 922.f;
-    const float lift = 18.f * (1.f - ease_out(g_infoA));
-    const ImVec2 a = P(x0, y0 + lift), b = P(x1, y1 + lift);
-    dl->AddRectFilled(a + ImVec2(6.f * s, 8.f * s), b + ImVec2(6.f * s, 8.f * s), rgba(0, 0, 0, 0.4f * ia), 18.f * s);
-    dl->AddRectFilled(a, b, rgba(6, 12, 52, 0.94f * ia), 18.f * s);
-    dl->AddRect(a, b, rgba(55, 73, 204, ia), 18.f * s, 0, 3.f * s);
-    const float clipW = 310.f, clipH = clipW * 9.f / 16.f;
-    const float tx = x0 + 32.f, tw = (x1 - x0) - 64.f - clipW - 30.f;
-    float y = y0 + lift + 30.f;
-    const float kT = 2.1f * s, kD = 1.45f * s;
-    for (const std::string& l : wrap(opt.label, kT, tw * s)) {
-      text(dl, P(tx, y), kT, rgba(255, 236, 140, ia), l.c_str());
-      y += line_h(kT) / s;
-    }
-    y += 10.f;
-    const std::string val = value_text(opt);
-    text(dl, P(tx, y), kD, rgba(160, 200, 255, ia), val.c_str());
-    y += line_h(kD) / s + 12.f;
-    for (const std::string& l : wrap(opt.desc != nullptr ? opt.desc : "", kD, tw * s)) {
-      if (y > y1 - 40.f)
-        break;
-      text(dl, P(tx, y), kD, rgba(235, 240, 255, ia), l.c_str());
-      y += line_h(kD) / s;
-    }
-    // Slot for the future preview clip.
-    const ImVec2 ca = P(x1 - 32.f - clipW, y0 + lift + 34.f), cb = P(x1 - 32.f, y0 + lift + 34.f + clipH);
-    dl->AddRectFilled(ca, cb, rgba(0, 0, 0, 0.45f * ia), 10.f * s);
-    dl->AddRect(ca, cb, rgba(120, 150, 255, 0.7f * ia), 10.f * s, 0, 2.f * s);
-    const char* ph = T("Vista previa (gif / vídeo)");
-    const float kp = 1.2f * s;
-    const float pw = text_w(ph, kp);
-    text(dl, ImVec2((ca.x + cb.x - pw) * 0.5f, (ca.y + cb.y) * 0.5f - mid_off(kp)), kp, rgba(170, 185, 230, ia), ph);
-  }
-
   toast(1.f);
   if (changed && m.apply != nullptr)
     m.apply();
@@ -2048,6 +1781,19 @@ extern "C" {
 void aurora_pcmenu_set_options_screen(bool visible) { aurora::pcmenu::g_optionsScreen = visible; }
 // Open the menu on its first page (the game's PC hexagon). Any thread.
 void aurora_pcmenu_request_open() { aurora::pcmenu::g_requestOpen = true; }
+// 2P panel / Co-op menu (runtime coop.cpp).
+void aurora_coop_set_state(const AuroraCoopState* state) {
+  std::lock_guard lk{aurora::pcmenu::g_coopMutex};
+  aurora::pcmenu::g_coopState = *state;
+}
+bool aurora_coop_take_assign(int32_t* p1, int32_t* p2) {
+  if (!aurora::pcmenu::g_coopAssignReady.exchange(false))
+    return false;
+  *p1 = aurora::pcmenu::g_coopAssign[0];
+  *p2 = aurora::pcmenu::g_coopAssign[1];
+  return true;
+}
+bool aurora_coop_menu_open() { return aurora::pcmenu::g_coopMenu.load(); }
 bool aurora_pcmenu_is_open() { return aurora::pcmenu::g_open; }
 uint32_t aurora_pcmenu_take_sounds() { return aurora::pcmenu::g_sounds.exchange(0); }
 // Short status line shown at the bottom left ("" hides it). Any thread.
@@ -2057,8 +1803,6 @@ void aurora_pcmenu_set_status(const char* text) {
 }
 // The runtime's art for the menu (runtime/src/menu_assets.cpp).
 void aurora_pcmenu_set_assets(const AuroraMenuAssets* assets) { aurora::pcmenu::g_assets = assets; }
-// debugHeroes.exe: the info triangle (Help) and the option descriptions. SonicHeroes.exe never sets it.
-void aurora_pcmenu_set_debug(bool on) { aurora::pcmenu::g_debug = on; }
 // While the menu is up (not fading out): the game's 2D is not drawn in stages (runtime, gxcore).
 bool aurora_pcmenu_hide_game_ui() { return aurora::pcmenu::g_open && !aurora::pcmenu::g_closing; }
 }

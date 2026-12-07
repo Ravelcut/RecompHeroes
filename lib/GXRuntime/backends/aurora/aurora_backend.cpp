@@ -217,6 +217,8 @@ bool dol_aurora_initialize(int argc, char** argv,
         backend_config->app_name != nullptr ? backend_config->app_name
                                             : defaults.app_name;
     config.resourcesPath = backend_config->resources_path;
+    config.userPath = backend_config->user_path;
+    config.cachePath = backend_config->cache_path;
     if (backend_config->icon_rgba8 != nullptr && backend_config->icon_width != 0 &&
         backend_config->icon_height != 0) {
         config.iconRGBA8 = const_cast<void*>(backend_config->icon_rgba8);

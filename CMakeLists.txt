@@ -79,12 +79,12 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         runtime/src/hd_font.cpp
         runtime/src/button_icons.cpp
         runtime/src/pad_led.cpp
-        runtime/src/custom_team.cpp
+        runtime/src/coop.cpp
         runtime/src/skip_intro.cpp
+        runtime/src/save_import.cpp
         runtime/src/updater.cpp
         runtime/src/pc_previews.cpp
         runtime/src/hd_text.cpp
-        runtime/src/debug_watch.cpp
         runtime/src/options_hex.cpp
         runtime/src/pause_options.cpp
         runtime/src/mods.cpp
@@ -108,7 +108,7 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         endif()
         target_include_directories(${name} PRIVATE runtime/include runtime/src)
         # Release version (updater.cpp compares it with the latest GitHub release): bump per release.
-        target_compile_definitions(${name} PRIVATE SH_VERSION="0.9.3")
+        target_compile_definitions(${name} PRIVATE SH_VERSION="0.9.4")
         target_link_libraries(${name} PRIVATE sh_ppc sh_disc GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
         if(WIN32)
             target_link_libraries(${name} PRIVATE winmm comctl32 comdlg32 gdiplus bcrypt dwmapi dbghelp shell32)
@@ -131,29 +131,4 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         endif()
     endfunction()
     sh_game_exe(SonicHeroes)
-    # debugHeroes.exe: the same game plus the testing tools (stage / team picker, dialogue and victory
-    # triggers). A separate target, so SonicHeroes.exe never contains them; never packaged.
-    # Linux: no picker (--team/--stage or SH_DBG_TEAM / SH_DBG_STAGE), F-keys from SDL.
-    option(SH_DEBUG_TOOLS "Also build debugHeroes (testing tools)" ON)
-    if(SH_DEBUG_TOOLS)
-        sh_game_exe(debugHeroes runtime/src/debug_tools.cpp)
-        target_compile_definitions(debugHeroes PRIVATE SH_DEBUG_TOOLS=1)
-    endif()
-    # Previews of the startup windows, never packaged: debugLauncher.exe opens the install launcher
-    # (even with game/ exported) and exits after it; debugUpdate.exe shows the update modal for a
-    # made-up newer version and only reports the choice (no download, no ini change).
-    # Windows only, small: the window code plus stubs (debug_ui.cpp), not the game.
-    if(WIN32)
-        foreach(ui debugLauncher debugUpdate)
-            if(ui STREQUAL "debugUpdate")
-                add_executable(${ui} WIN32 runtime/src/debug_ui.cpp runtime/src/pak.cpp runtime/src/update_window.cpp runtime/res/app.rc)
-                target_compile_definitions(${ui} PRIVATE SH_DEBUG_UPDATE=1 SH_VERSION="0.9.3")
-            else()
-                add_executable(${ui} WIN32 runtime/src/debug_ui.cpp runtime/src/pak.cpp runtime/src/installer.cpp runtime/res/app.rc)
-                target_compile_definitions(${ui} PRIVATE SH_DEBUG_LAUNCHER=1)
-            endif()
-            target_include_directories(${ui} PRIVATE runtime/include runtime/src)
-            target_link_libraries(${ui} PRIVATE sh_disc zstd::libzstd gdiplus dwmapi shell32 comdlg32 bcrypt)
-        endforeach()
-    endif()
 endif()

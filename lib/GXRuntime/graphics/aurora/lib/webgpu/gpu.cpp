@@ -208,7 +208,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 )"sv;
 
 bool g_userVsync = false;   // the user's vsync setting
-bool g_forceVsync = false;  // aurora_force_vsync (frame interpolation)
 
 wgpu::PresentMode best_present_mode(bool vsync) {
   const auto supports = [](const wgpu::PresentMode candidate) {
@@ -964,6 +963,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
         requiredFeatures.push_back(feature);
       }
     }
+    // Tests (issue #4): run the CPU fallbacks that GPUs without these features take.
+    if (std::getenv("SH_GPU_NO_BC") != nullptr) {
+      g_bcTexturesSupported = false;
+    }
+    if (std::getenv("SH_GPU_NO_SWIZZLE") != nullptr) {
+      g_textureComponentSwizzleSupported = false;
+    }
     std::string featureList;
     for (auto featureName : requiredFeatures) {
       featureList += "\n  ";
@@ -1097,7 +1103,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
   }
   auto surfaceFormat = best_surface_format();
   g_userVsync = g_config.vsync;
-  auto presentMode = best_present_mode(g_config.vsync || g_forceVsync);
+  auto presentMode = best_present_mode(g_config.vsync);
   Log.info("Using surface format {}, present mode {}", magic_enum::enum_name(surfaceFormat),
            magic_enum::enum_name(presentMode));
   const auto size = window::get_window_size();
@@ -1228,15 +1234,7 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
 void aurora_enable_vsync(const bool enabled) {
   aurora::webgpu::g_userVsync = enabled;
   aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode =
-      aurora::webgpu::best_present_mode(enabled || aurora::webgpu::g_forceVsync);
+      aurora::webgpu::best_present_mode(enabled);
   aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
 }
 
-void aurora_force_vsync(const bool force) {
-  if (force == aurora::webgpu::g_forceVsync)
-    return;
-  aurora::webgpu::g_forceVsync = force;
-  aurora::webgpu::g_graphicsConfig.surfaceConfiguration.presentMode =
-      aurora::webgpu::best_present_mode(aurora::webgpu::g_userVsync || force);
-  aurora::window::push_custom_event(aurora::window::CustomEvent::RefreshSurface);
-}

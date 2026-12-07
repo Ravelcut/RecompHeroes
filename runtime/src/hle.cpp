@@ -7,7 +7,9 @@ extern "C" {
 #include "gxruntime/platform.h"
 }
 
+#include <algorithm>
 #include <atomic>
+#include <thread>
 #include <cstdlib>
 #include <vector>
 #include <chrono>
@@ -260,36 +262,8 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     sh::SyncGameLanguage();
     sh::ApplyHudMode();  // every frame: the goal / results screen switches the HUD to plain 4:3
     sh::PadLedFrame();
+    sh::CoopFrame();
     sh::SkipIntroFrame();
-    sh::CustomTeamFrame();
-    if (const char* note = dol_aurora_interp_note())  // pace guard decisions (#96)
-        Log("%s", note);
-#ifdef SH_DEBUG_TOOLS
-    sh::DebugToolsFrame(ctx);
-#endif
-    {  // Debug: SH_MEMDUMP_DIR=<dir> SH_MEMDUMP="s1,s2,..." writes MEM1 (24 MB) at those seconds.
-        static const char* dir = std::getenv("SH_MEMDUMP_DIR");
-        static const char* when = std::getenv("SH_MEMDUMP");
-        static const auto t0 = std::chrono::steady_clock::now();
-        static size_t next = 0;
-        if (dir != nullptr && when != nullptr) {
-            std::vector<double> ts;
-            for (const char* c = when; *c;) { ts.push_back(std::atof(c)); while (*c && *c != ',') ++c; if (*c) ++c; }
-            const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            if (next < ts.size() && t >= ts[next]) {
-                char path[512];
-                std::snprintf(path, sizeof path, "%s/mem_%02zu.bin", dir, next);
-                if (FILE* f = std::fopen(path, "wb")) { std::fwrite(base + 0x80000000ull, 1, 24u << 20, f); std::fclose(f); }
-                Log("memdump %zu at %.1fs", next, t);
-                ++next;
-            }
-        }
-    }
-    // Test aid: SH_FULL_BLAST=1 keeps the Team Blast gauge full (float at 0x80303D94; collecting a
-    // ring adds 1.0) so automated runs can capture the gauge-full HUD and its Z prompt.
-    static const bool full = std::getenv("SH_FULL_BLAST") != nullptr;
-    if (full)
-        ppc_st32(base, 0x80303D94u, 0x42C80000u);  // 100.0
     g_present_count++;
     if (dol_platform_available()) {
         dol_platform_present();
@@ -323,6 +297,59 @@ void FrameTrace(const char* what, unsigned arg) {
     const long long ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
     std::fprintf(f, "%.3f %s %u r%lld\n", double(ns - LastRetraceSteadyNs()) * 1e-6, what, arg,
                  LastRetraceSteadyNs() / 1000000);
+}
+
+// 2P at 60 FPS (two_player_60, Otros; off = the console game). Split screen: the game manager
+// (fn_8001AB48) runs one world tick per viewport each frame (+0x264 = 2: 2 ChkController/PADRead)
+// and asks for each frame to stay 2 retraces (fn_801AD5E0(2)): 60 ticks/s shown at 30 FPS. On:
+// one retrace per frame and the tick loop stops after its first tick: 60 ticks/s at 60 FPS, the
+// same game speed. fn_800215A8 is called right after the loop's remaining count (+0x268) drops.
+void hook_fn_801AD5E0(PPCContext& ctx, uint8_t*) {
+    if (sh::g_settings.two_player_60 && ctx.r[3] == 2u)
+        ctx.r[3] = 1u;
+}
+void hook_fn_800215A8(PPCContext& ctx, uint8_t*) {
+    constexpr uint32_t kTickLoopRet = 0x8001AE9Cu;  // fn_8001AB48, after the count's decrement
+    if (!sh::g_settings.two_player_60 || ctx.lr != kTickLoopRet)
+        return;
+    const uint32_t mgr = ctx.r[25];  // game manager (0x8029C310)
+    if (mgr < 0x80000000u || mgr >= 0x817FFF00u || sh::Read32(mgr + 0x264u) < 2u)
+        return;
+    if ((int32_t)sh::Read32(mgr + 0x268u) <= 0)
+        return;
+    // Once per frame (first tick done, one left). Below 60 FPS the game must not slow down: real time
+    // is accumulated and the second tick runs whenever two ticks' worth has passed (the original's
+    // two ticks per frame), so a slow PC shows fewer frames at the same game speed.
+    using clock = std::chrono::steady_clock;
+    constexpr double kTick = 1.0 / 59.94;
+    static clock::time_point s_last{};
+    static double s_acc = 0.0;
+    const clock::time_point now = clock::now();
+    double dt = s_last == clock::time_point{} ? kTick : std::chrono::duration<double>(now - s_last).count();
+    s_last = now;
+    if (dt > 0.1)
+        dt = kTick;  // pause, loading, a hitch: no catch-up burst
+    s_acc = std::min(s_acc + dt, 3.0 * kTick);
+    const bool two = s_acc >= 1.5 * kTick;
+    if (two) {
+        s_acc -= 2.0 * kTick;  // keep the game's second tick this frame
+    } else {
+        s_acc -= kTick;
+        sh::Write32(mgr + 0x268u, 0u);
+    }
+    s_acc = std::max(s_acc, -kTick);
+    // Tests: SH_2P_SLOW_MS=<ms> makes every split-screen frame that much slower (a weak PC);
+    // SH_TICK_LOG=1 logs world ticks and frames per second (ticks must stay ~60 at any frame rate).
+    static const bool s_log = std::getenv("SH_TICK_LOG") != nullptr;
+    if (s_log) {
+        static clock::time_point s_t0 = now;
+        static unsigned s_world = 0, s_frames = 0;
+        s_world += two ? 2u : 1u, ++s_frames;
+        if (now - s_t0 >= std::chrono::seconds(1)) {
+            sh::Log("2P a 60: %u ticks de mundo/s, %u frames/s", s_world, s_frames);
+            s_t0 = now, s_world = s_frames = 0;
+        }
+    }
 }
 
 void hook_GXDrawDone(PPCContext&, uint8_t*) {
@@ -374,59 +401,16 @@ void wrap_memset(PPCContext& ctx, uint8_t* base) {
 // RenderWare draw-sync check (fn_801B2894(token) -> 1 once GXReadDrawSync has passed the token): its
 // callers spin on it before reusing memory the GPU may still read. Not passed yet: wait for the
 // render thread (IdleForGpu) before the caller asks again.
+// Two callers only look once and go on: the skin / morph instancer (fn_802267A4, return 0x802268B4)
+// builds a fresh vertex buffer when the GPU still reads the old one, and the retrace handler
+// (0x801ABB00) frees a frame-buffer slot on a later retrace. Sleeping there cost up to 0.25 ms per
+// animated model per viewport: in 2P with both teams in view the game frame went past 16.7 ms (#146).
 PPC_EXTERN_FUNC(sub_801B2894_orig);
 void wrap_fn_801B2894(PPCContext& ctx, uint8_t* base) {
+    const uint32_t ret = uint32_t(ctx.lr);
     sub_801B2894_orig(ctx, base);
-    if (ctx.r[3] == 0 && dol_aurora_gx_threaded())
+    if (ctx.r[3] == 0 && ret != 0x802268B4u && ret != 0x801ABB00u && dol_aurora_gx_threaded())
         sh::IdleForGpu();
-}
-
-// Team member by role (fn_8009319C(team, role) -> member index or -1): the game looks the member up
-// by the character its team type should have there (table 0x8024EE9C, 3 kinds per team type) and
-// the callers index team+0x114 with the result unchecked. A custom team (other characters, #91)
-// had no match, so the end of a Team Blast read team+0x110 as a member and crashed. When the
-// lookup fails, the member of the same type (+0x9B4: 0 speed, 1 fly, 2 power) is returned; the
-// game's own teams always match first, so nothing changes for them.
-PPC_EXTERN_FUNC(sub_8009319C_orig);
-void wrap_fn_8009319C(PPCContext& ctx, uint8_t* base) {
-    const uint32_t team = uint32_t(ctx.r[3]), role = uint32_t(ctx.r[4]);
-    sub_8009319C_orig(ctx, base);
-    if (int32_t(ctx.r[3]) >= 0 || role > 12u)
-        return;
-    const uint32_t target = ppc_ld32(base, 0x8024F27Cu + role * 4u);  // role -> slot (jump table)
-    const int slot = target == 0x800931BCu ? 0 : target == 0x800931C4u ? 1 : target == 0x800931CCu ? 2 : -1;
-    const uint32_t type = ppc_ld32(base, team + 0x34u);
-    if (slot < 0 || type > 3u)
-        return;
-    const int kind = int8_t(ppc_ld8(base, 0x8024EE9Cu + type * 3u + uint32_t(slot)));
-    if (kind < 0)
-        return;
-    static const uint32_t kTypeOfKind[3] = {0u, 2u, 1u};  // kind % 3: speed, power, fly
-    const uint32_t want = kTypeOfKind[kind % 3];
-    const int count = int8_t(ppc_ld8(base, team + 0x39u));
-    for (int i = 0; i < count && i < 3; ++i) {
-        const uint32_t p = ppc_ld32(base, team + 0x114u + uint32_t(i) * 4u);
-        if (p != 0 && ppc_ld32(base, p + 0x9B4u) == want) {
-            ctx.r[3] = uint32_t(i);
-            return;
-        }
-    }
-}
-
-// MODESWITCH::SetModeSwitch (config/recomp.ini [wrap]): debugHeroes' movie player (#95).
-PPC_EXTERN_FUNC(sub_8001F4E8_orig);
-void wrap_SetModeSwitch__10MODESWITCHF15MODESWITCH_ENUMi(PPCContext& ctx, uint8_t* base) {
-#ifdef SH_DEBUG_TOOLS
-    sh::DebugModeSwitch(ctx);
-#endif
-    sub_8001F4E8_orig(ctx, base);
-}
-
-// Stage HUD load (game_disp<team><language>.one, config/recomp.ini [wrap]): a custom team's faces.
-PPC_EXTERN_FUNC(sub_800C731C_orig);
-void wrap_fn_800C731C(PPCContext& ctx, uint8_t* base) {
-    sub_800C731C_orig(ctx, base);
-    sh::CustomTeamHudLoaded();
 }
 
 // Playable character display (speed / flying / power type, config/recomp.ini [wrap]): everything

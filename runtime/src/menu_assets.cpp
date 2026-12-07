@@ -327,32 +327,23 @@ std::vector<uint8_t> Upscale4(const std::vector<uint8_t>& src, uint32_t w, uint3
     return out;
 }
 
-// A texture of the stage HUD on the player's disc (game_disp<team>.one), 4x larger.
-bool LoadHud(int team, const char* name, Img& im) {
-    static const char* const kTeam[4] = {"", "D", "R", "C"};
-    const std::string t = kTeam[team];
-    const auto one = disc::ReadAll(g_game_dir / "files" / ("game_disp" + t + ".one"));
+// For the 2P panel and the Co-op menu. "coop_<n>p_<L>": the 2P team select's player arrow (red 1J /
+// blue 2J, team_bar1p_001 / team_bar2p_001 of advertise/<L>/adv_2p.one), L the language folder
+// (E, F, G, I, S): its word "1P" / "1J" is in the game's language.
+bool LoadCoop(const std::string& name, Img& im) {
+    if (name.size() != 9 || (name[5] != '1' && name[5] != '2'))
+        return false;
+    const char lang[2] = {name[8], 0};
+    const auto one = disc::ReadAll(g_game_dir / "files" / "advertise" / lang / "adv_2p.one");
     std::vector<uint8_t> txd;
     disc::Tex tex;
-    if (one.empty() || !disc::OneFile(one, ("GAME_DISP" + t + ".TXD").c_str(), txd) ||
-        !disc::TxdTexture(txd, name, tex) || tex.w == 0 || tex.h == 0)
+    const std::string tn = std::string("team_bar") + name[5] + "p_001";
+    if (one.empty() || !disc::OneFile(one, "ADV_2P.TXD", txd) || !disc::TxdTexture(txd, tn.c_str(), tex) ||
+        tex.w == 0 || tex.h == 0)
         return false;
     im.rgba = Upscale4(tex.rgba, tex.w, tex.h);
     im.w = tex.w * 4, im.h = tex.h * 4;
     return true;
-}
-
-// For the Custom Team menu. "face_<id>": a character's formation-change face (fchg_017 / 015 / 013
-// = speed / fly / power of its team's HUD); ids 0 so 1 kn 2 ta 3 sh 4 om 5 ro 6 am 7 bi 8 cr 9 es
-// 10 ve 11 be (team = id / 3). "frame_<slot>": the HUD's winged ring around the face, 0 speed
-// (blue, fchg_011), 1 fly (yellow, fchg_009), 2 power (red, fchg_007); the same in every team.
-bool LoadFace(int kind, Img& im) {
-    static const char* const kTex[3] = {"fchg_017", "fchg_013", "fchg_015"};  // by id % 3: speed, power, fly
-    return kind >= 0 && kind < 12 && LoadHud(kind / 3, kTex[kind % 3], im);
-}
-bool LoadFrame(int slot, Img& im) {
-    static const char* const kTex[3] = {"fchg_011", "fchg_009", "fchg_007"};
-    return slot >= 0 && slot < 3 && LoadHud(0, kTex[slot], im);
 }
 
 const char* FileOf(const std::string& name) {
@@ -377,8 +368,8 @@ Img& GetImage(const std::string& name) {
     std::string file = FileOf(name) != nullptr ? FileOf(name) : "";
     if (file.empty() && name.rfind("btn_", 0) == 0)
         file = "buttons/" + name + ".png";
-    if (name.rfind("face_", 0) == 0 || name.rfind("frame_", 0) == 0) {
-        im.ok = name[1] == 'a' ? LoadFace(std::atoi(name.c_str() + 5), im) : LoadFrame(std::atoi(name.c_str() + 6), im);
+    if (name.rfind("coop_", 0) == 0) {
+        im.ok = LoadCoop(name, im);
         if (im.ok)
             BleedFar(im.rgba, im.w, im.h, 4);
     } else if (!file.empty()) {

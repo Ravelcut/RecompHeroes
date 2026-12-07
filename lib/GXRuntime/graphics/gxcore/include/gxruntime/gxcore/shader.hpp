@@ -509,9 +509,6 @@ struct DrawPlan {
   // Options screen PC hexagon (kOpt* roles): mapped NDC geometry of this 2D draw.
   std::uint8_t opt_role = 0;
   std::uint8_t sub_pass = 0;  // subtitle font sheet (background option on): 1 shadow pass, 2 letters
-  // Glyph of a text sheet on a flat plane near the camera (subtitles, hints: z LEQUAL, so not the HUD
-  // path): frame interpolation never blends it (#96).
-  bool flat_text = false;
   float opt_xs = 1.f, opt_left = 0.f, opt_w = 0.f, opt_h = 0.f, opt_cx = 0.f, opt_cy = 0.f;
   bool scissor_valid = false;
   std::int32_t scissor[4]{};

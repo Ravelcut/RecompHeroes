@@ -88,7 +88,7 @@ void ApplySetAt(const std::string& changes) {
         else if (k == "vsync")
             g.vsync = i != 0;
         else if (k == "hud")
-            g.hud_wide = i != 0;
+            g.hud_layout = i, g.hud_wide = i != 0;
         else if (k == "hudf")
             g.hud_filter = i;
         else if (k == "tex")
@@ -109,6 +109,8 @@ void ApplySetAt(const std::string& changes) {
             g.nitpick_team_select = i != 0;
         else if (k == "ringlod")
             g.nitpick_ring_lod = i != 0;
+        else if (k == "fps2p")
+            g.two_player_60 = i != 0;
         else if (k == "subbg")
             g.subtitle_bg = i;
         else if (k == "subsize")
@@ -119,8 +121,6 @@ void ApplySetAt(const std::string& changes) {
 }
 
 }  // namespace
-
-bool g_dbg_hide_ui = false;
 
 void PcMenuInit() {
     gxc::g_watch_hash[0] = kOptionsHex[0];
@@ -138,10 +138,9 @@ void PcMenuFrame() {
         if (gxc::g_watch_seen[i] != 0 && gxc::g_hud_frame - gxc::g_watch_seen[i] <= 3)
             options = true;
     aurora_pcmenu_set_options_screen(false);  // the PC hexagon is the entry there now
-    DebugWatchFrame(options && !gxc::g_stage_active);
     // PC menu up in a stage: the game's 2D (pause box, HUD) is left out of the frames, so the
     // menu's blurred backdrop is the scene alone. On the Options screen everything is 2D: kept.
-    gxc::g_hide_ui_2d = (aurora_pcmenu_hide_game_ui() && gxc::g_stage_active) || g_dbg_hide_ui;
+    gxc::g_hide_ui_2d = aurora_pcmenu_hide_game_ui() && gxc::g_stage_active;
 
     if (g_setat_next < g_setat.size() && aurora_burst_elapsed() >= g_setat[g_setat_next].t)
         ApplySetAt(g_setat[g_setat_next++].changes);  // re-enters PcMenuFrame through SettingsUpdateFrame

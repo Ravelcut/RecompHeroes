@@ -36,11 +36,12 @@ extern "C" struct AuroraRecompMenu {
   int* subtitle_bg;           // band behind the subtitles: 0 none, 1 translucent, 2 black
   int* subtitle_size;         // subtitle size, percent (50..100)
   bool* nitpick_ring_lod;     // Nitpick: rings keep the full model far away (no low-poly ring)
-  int* frame_rate;            // presents per second: 60 original, more = frame interpolation
   bool* pad_led;              // controller light bar in the team's colours
   bool* skip_intro;           // Otros: boot past the logos and PRESS START, the save loaded, to the main menu
-  int* custom_team;           // Otros: [3] speed / fly / power character (0 so .. 11 be), -1 = the team's own
   bool* menus_4x3;            // 16:9: menus (outside levels) in 4:3 with side bars; pillarbox_2d = videos
+  int* hud_layout;            // HUD mode 0 4:3, 1 16:10, 2 16:9 (replaces the hud_wide choice); null = hud_wide
+  int* keyboard_player;       // keyboard on player 1 or 2; null = hidden
+  bool* two_player_60;        // Otros: 2P split screen at 60 FPS; null = hidden
 };
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with
@@ -71,6 +72,19 @@ extern "C" struct AuroraMenuAssets {
   bool (*word)(int lang, const char* id, const char* utf8, AuroraMenuImage* out);
   // The subtitle font; hd: the HD font setting's redraw (Nunito) when available.
   bool (*font)(bool hd, AuroraMenuFont* out);
+};
+
+// 2P panel / Co-op menu: the devices, published every frame by the game runtime (runtime/src/coop.cpp;
+// layout shared with it). Controllers by connection order.
+extern "C" struct AuroraCoopState {
+  bool panel;            // the game's 2P mode list is on screen
+  int32_t pads;          // connected controllers (up to 4)
+  uint32_t pad_id[4];    // SDL joystick instance id
+  int32_t pad_port[4];   // port it drives, -1 none
+  int32_t pad_type[4];   // PADControllerType
+  int32_t kb_port;       // port the keyboard drives, -1 none
+  int32_t start_key;     // SDL scancodes of the keyboard's START and GameCube X (0: unknown)
+  int32_t x_key;
 };
 
 struct ImFont;

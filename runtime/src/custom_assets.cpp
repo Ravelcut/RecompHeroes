@@ -39,14 +39,10 @@ bool IgnoreCustom() {
 }
 
 // custom/ (art over the pak) is a developer tool: a custom/ left by an older build hid the updated
-// pak art after updates. The release exe ignores it unless the ini says use_custom_folder = true;
-// debugHeroes always reads it.
+// pak art after updates. The release exe ignores it unless the ini says use_custom_folder = true.
 bool UseCustom() {
     if (IgnoreCustom())
         return false;
-#ifdef SH_DEBUG_TOOLS
-    return true;
-#else
     static bool logged = false;
     if (!g_settings.use_custom_folder && !logged) {
         logged = true;
@@ -55,7 +51,6 @@ bool UseCustom() {
             Log("custom: carpeta ignorada (obsoleta en la release; use_custom_folder = true en el ini para usarla)");
     }
     return g_settings.use_custom_folder;
-#endif
 }
 
 #ifndef SH_VERSION
@@ -85,7 +80,10 @@ void MoveOldGenerated() {
 // version changes: an update never keeps files made by an older build.
 std::filesystem::path CacheDir() {
     static const std::filesystem::path dir = [] {
-        const auto c = plat::ExeDir() / "cache";
+        // RecompLauncher: {data}/cache/generated, beside aurora's shader caches in {data}/cache/shaders
+        // (UserDataDir): this folder is emptied on every new version.
+        const auto c = plat::LauncherGameDir().empty() ? plat::ExeDir() / "cache"
+                                                       : plat::LauncherGameDir() / "cache" / "generated";
         const auto stamp = c / "version.txt";
         std::string have;
         {

@@ -98,6 +98,16 @@ int ResolveStyle(int setting) {
     case PAD_TYPE_PS4:
     case PAD_TYPE_PS5:
         return 3;
+    case PAD_TYPE_UNKNOWN: {
+        // No known pad yet: the controller RecompLauncher saw (RECOMPLAUNCHER_PAD), else GameCube.
+        static const int launcher_pad = [] {
+            const char* p = std::getenv("RECOMPLAUNCHER_PAD");
+            if (p == nullptr)
+                return 1;
+            return std::strcmp(p, "xbox") == 0 ? 2 : std::strcmp(p, "playstation") == 0 ? 3 : 1;
+        }();
+        return launcher_pad;
+    }
     default:
         return 1;
     }

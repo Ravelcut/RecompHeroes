@@ -3,15 +3,24 @@
   "format": 1,
   "name": "Sonic Heroes Recompiled",
   "repo": "projectarchangelrecomped/RecompHeroes",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Sonic Heroes disc image of the USA release (GameCube, G9SE8P).",
+      "help": "ISO, RVZ, GCM, CISO, GCZ or WIA. It's read once to set the game up; nothing from it ships with the recomp.",
+      "formats": [{ "type": "file", "extensions": ["iso", "rvz", "gcm", "ciso", "gcz", "wia"] }],
+      "check": { "ids": ["G9SE8P"] }
+    }
+  ],
   "start": {
-    "program": ["SonicHeroes.exe", "SonicHeroes"]
+    "program": ["SonicHeroes.exe", "SonicHeroes-x86_64.AppImage", "SonicHeroes"],
+    "args": ["--disc", "{input:game}"]
   },
   "config": [
     {
       "id": "main",
       "format": "ini",
-      "file": [{ "path": "{install}/SonicHeroes.ini" }],
-      "always": { "update_check": "false" }
+      "file": [{ "path": "{install}/SonicHeroes.ini" }]
     }
   ],
   "folders": {

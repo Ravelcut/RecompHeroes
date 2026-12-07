@@ -13,7 +13,8 @@
 // and the taller box are built at startup from the pause menu's own textures on the player's disc
 // (game_disp<lang>.one): the letters are cut from the game's pre-rendered words (Continue,
 // Restart, Quit in the five languages) and set side by side, so the word uses the game's font and
-// shading. Nothing of the disc is shipped. The 2-player pause menu is left as it is.
+// shading. Nothing of the disc is shipped. The 2-player pause menu (split screen, game_disp2) uses
+// the same art and the same cursor function: it gets the Options line too.
 
 #include <algorithm>
 #include <cstdint>
@@ -451,8 +452,8 @@ bool Dir(PPCContext& ctx, uint8_t* base, uint32_t rec, uint32_t mask) {
 uint8_t Read8(uint32_t ea) { return sh::g_base[ea]; }
 bool IsRam(uint32_t ea) { return ea >= 0x80000000u && ea < 0x81800000u - 0x40u; }
 
-// Texel addresses of the box art and of the Quit word in the loaded HUD dictionary; false when
-// they are not there or it is the 2-player one (its textures are named *2p*).
+// Texel addresses of the box art and of the Quit word in the loaded HUD dictionary (1-player
+// game_disp or 2-player game_disp2: same pause textures); false when they are not there.
 bool FindTextures(uint32_t& head, uint32_t& quit) {
     head = quit = 0;
     const uint32_t dict = sh::Read32(kTxdDict);
@@ -466,8 +467,6 @@ bool FindTextures(uint32_t& head, uint32_t& quit) {
         for (int i = 0; i < 32; ++i)
             name[i] = char(Read8(tex + 0x10u + i));
         name[32] = 0;
-        if (std::strstr(name, "2p") != nullptr)
-            return false;
         const uint32_t raster = sh::Read32(tex);
         if (!IsRam(raster))
             continue;

@@ -785,6 +785,21 @@ const AuroraEvent* aurora_update() { return aurora::update(); }
 bool aurora_begin_frame() { return aurora::begin_frame(); }
 void aurora_end_frame() { aurora::end_frame(); }
 AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
+const char* aurora_get_gpu_info() {
+  static std::string info;
+  const auto str = [](wgpu::StringView v) {
+    if (v.data == nullptr)
+      return std::string("?");
+    return v.length == WGPU_STRLEN ? std::string(v.data) : std::string(v.data, v.length);
+  };
+  const auto& a = aurora::webgpu::g_adapterInfo;
+  info = str(a.device) + " (" + std::string(magic_enum::enum_name(a.adapterType)) + ", vendor " +
+         std::to_string(a.vendorID) + ") | " + str(a.description) + " | " +
+         std::string(magic_enum::enum_name(aurora::webgpu::g_graphicsConfig.surfaceConfiguration.format)) +
+         " | BC " + (aurora::webgpu::g_bcTexturesSupported ? "si" : "no") + ", swizzle " +
+         (aurora::webgpu::g_textureComponentSwizzleSupported ? "si" : "no");
+  return info.c_str();
+}
 const AuroraBackend* aurora_get_available_backends(size_t* count) {
   if (count != nullptr) {
     *count = aurora::PreferredBackendOrder.size();

@@ -39,14 +39,15 @@ void IdleForGpu();  // game thread waiting on the render thread (draw-sync token
 // Deliver an exception (4 external, 8 decrementer) through the guest OS handler table.
 void DeliverException(PPCContext& ctx, uint32_t exc, uint32_t resume_pc);
 void FuncTableInit();
+// machine.cpp: a REL function reached only through indirect calls runs func instead (vaddr: its
+// recompiled 0x9000xxxx address). Before the game starts.
+void SetRelOverride(uint32_t vaddr, PPCFunc* func);
 PPCFunc* LookupFunc(uint32_t address);
 void CallGuest(PPCContext& ctx, uint32_t address);
 const char* SymbolName(uint32_t address);
 
 // ---- threads.cpp ----
 void ThreadsInit();
-void DebugWatchInit();                // SH_WATCH (debug): hardware write watch on a guest address
-void DebugWatchFrame(bool options);
 void OptionsHexInit();                // PC hexagon art for the game's Options screen
 void PauseOptionsInit();              // pause menu Options line art (pause_options.cpp)
 void hle_OSSaveContextImpl(PPCContext& ctx);
@@ -65,25 +66,27 @@ void BindContextToCurrentFiber(uint32_t guest_context);
 
 // ---- devices.cpp ----
 void SetMemoryCardPath(const std::filesystem::path& path);  // before DevicesInit
+// ---- save_import.cpp ---- Dolphin saves (import/ folder, Dolphin's folders) into the card, before DevicesInit.
+void ImportDolphinSaves(const std::filesystem::path& card, bool search_dolphin = true);
 void MemoryCardFlush();
 void ApplyHudMode();
 bool StageLoaded();    // machine.cpp: a level (stageNND REL) is linked
-void ApplyFrameRate();  // settings.cpp: frame_rate (interpolation) inside levels only, 60 elsewhere
 void ApplyRingLod();
 // pad_led.cpp: controller light bar colour (pad_led), every frame.
 void PadLedFrame();
-// custom_team.cpp: HUD faces of the characters in a custom team (after the HUD loads, then per frame).
-void CustomTeamHudLoaded();
-void CustomTeamFrame();
-// custom_team.cpp: debugHeroes' Speed / Fly / Power pick (ids, -1 = the team's own); wins over the
-// Otros > Custom Team setting while any is set.
-void CustomTeamOverride(const int kinds[3]);
-// custom_team.cpp: debugHeroes' Super team (L1): Sonic / Tails / Knuckles built as on stage 24.
-extern bool g_dbg_super;
+// pad_led.cpp: keyboard bindings on the port of keyboard_player (game thread, before PADRead).
+void ApplyKeyboardPlayer();
+int KeyboardPort();  // pad_led.cpp: port the keyboard drives (0 or 1)
+// coop.cpp: 2P menu panel (who is who) and the Co-op settings menu (aurora pc_menu.cpp).
+void CoopInit();        // before the game starts
+void CoopFrame();       // every frame (GXCopyDisp)
+void CoopApplyPending();  // game thread, before PADRead: a new player / device assignment
+int CoopIniKeyboardPlayer();  // keyboard_player to save (the Co-op menu's choice is not saved)
 void SkipIntroFrame();  // skip_intro.cpp: boot to the main menu (option / SH_SKIP_INTRO), every frame
 uint16_t SkipIntroButtons();  // skip_intro.cpp: pad-1 buttons it presses (devices.cpp)
 void PadLedNoteStory(uint32_t task);  // story select task (ADV_STORY) ran this frame  // machine.cpp: ring low-poly distance of the linked stage REL (nitpick_ring_lod)
 bool MovieLoaded();
+bool RelLoaded(const char* name);  // machine.cpp: that REL module is linked (not stale)
 void ButtonIconsUpdate();  // button_icons.cpp: apply style (and auto-detect)  // HUD-at-edges only while a level (stage REL) is loaded  // write pending card changes now (exit)
 void DevicesInit();
 void DevicesUpdate(uint64_t now_tb);  // fire due timed events
@@ -110,6 +113,7 @@ bool DvdRead(uint64_t disc_offset, void* out, uint32_t length);
 // ---- dsp.cpp ----
 void DspInit();
 constexpr uint32_t kAramHostBase = 0x01000000u;  // host-only ARAM above the real 16 MB
+constexpr uint32_t kAramHostSize = 0x00200000u;
 uint8_t* AramPtr(uint32_t addr, uint32_t len);
 uint16_t DspRead16(uint32_t offset);
 void DspWrite16(uint32_t offset, uint16_t value);
@@ -121,7 +125,9 @@ bool DspInterruptPending();
 void StartProfiler(const char* tag = "game");  // SH_PROFILE=start:duration; SH_PROFILE_THREAD=game|render
 
 // ---- installer.cpp ----
-bool RunInstaller(const std::filesystem::path& game_dir);  // false: user cancelled
+// false: user cancelled. disc (--disc, RecompLauncher Easy Setup): the image is picked already and
+// the export starts at once (a wrong image shows its error and waits for another one).
+bool RunInstaller(const std::filesystem::path& game_dir, const std::filesystem::path& disc = {});
 #ifndef _WIN32
 void EnsureLinuxShortcuts();  // menu entry + icon with the logo (installer_posix.cpp, #85 Linux)
 #endif
@@ -134,7 +140,10 @@ struct Settings {
     unsigned window_width = 0, window_height = 0;
     bool fullscreen = false;
     bool vsync = false;
-    bool hud_wide = false;
+    bool hud_wide = false;     // HUD anchored outside the 4:3 area (hud_layout != 0)
+    int hud_layout = 0;        // HUD in levels: 0 = 4:3 (console), 1 = 16:10 area, 2 = 16:9 (window edges)
+    int keyboard_player = 1;   // keyboard controls player 1 or 2 (2: keyboard + pad = two players)
+    bool two_player_60 = true;   // Otros: split screen (2P) at 60 FPS; off = the game's 30
     int music_volume = 100;    // per-category volumes 0..100 (times the master volume)
     int sfx_volume = 100;
     int voice_volume = 100;
@@ -154,10 +163,7 @@ struct Settings {
     bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
     bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
     bool show_fps = true;      // FPS counter, top-left
-    int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
     bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select
-    // Custom team (Otros): speed / fly / power character in stages (0 so .. 11 be), -1 = the team's own.
-    int custom_team[3] = {-1, -1, -1};
     int hud_filter = 1;         // HUD/menu art: 0 original, 1 bilinear, 2 scale2x 4x upscale
     bool texture_smooth = true;  // bilinear/trilinear instead of the game's point sampling
     unsigned anisotropy = 8;
@@ -175,7 +181,6 @@ void SettingsSave();
 // SonicHeroes.exe at startup: a newer release on GitHub? Asks; on yes downloads it, starts the
 // update (applied once this process has closed) and returns true: the caller exits (updater.cpp).
 bool UpdateCheck(const std::filesystem::path& exe_dir);
-void UpdatePreview();  // debugUpdate.exe: the modal only, for a made-up newer version
 // Windows update window (update_window.cpp): version shown, its release page (link), apply runs on a
 // worker thread after Yes (0 ok, 1 download, 2 damaged, 3 apply). 0 updated, 1 no, 2 never ask.
 // preview: the language choice is not saved.
@@ -183,16 +188,7 @@ using UpdateApply = std::function<int()>;
 int UpdateWindow(const std::string& version, const std::string& page_url, UpdateApply apply, bool preview);
 // Keeps the game language on the launcher / ini one (options_hex.cpp); called every frame.
 void SyncGameLanguage();
-// Debug test tools (debug_tools.cpp, only with -DSH_DEBUG_TOOLS=ON); called every frame.
-void DebugToolsFrame(PPCContext& ctx);
 void NoteGameBeat();
-// MODESWITCH::SetModeSwitch wrap: the movie player turns a mode change into the next video (#95).
-void DebugModeSwitch(PPCContext& ctx);
-// debugHeroes F10 (or SH_DBG_HIDE_UI=1): the game's 2D (HUD, stage title card) and the FPS counter hidden.
-extern bool g_dbg_hide_ui;
-// debugHeroes.exe start: --team N --stage N on the command line, else the picker window.
-// Returns false when the player closed it (do not start the game).
-bool DebugToolsStart();           // write current settings back to SonicHeroes.ini
 void SettingsUpdateFrame();    // once per presented frame
 void PerfGameFrame();          // perf.log: game thread frame (GXCopyDisp)
 void PerfPresent();            // perf.log: presented frame (render thread)

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <bit>
 #include <cstring>
 #include <algorithm>
 #include <chrono>
@@ -25,7 +26,6 @@ int g_ui_filter = 1;  // HUD/menu art: 0 game sampling, 1 bilinear, 2 scale2x 4x
 bool g_stage_active = false;
 bool g_hud_force_4x3 = false;
 bool g_hide_ui_2d = false;
-bool g_interp_no_merge_3d = false;
 std::uint32_t g_hud_frame = 0;  // presented frames (HUD text-line grouping)
 std::uint64_t g_watch_hash[kWatchMax] = {};
 std::uint32_t g_watch_seen[kWatchMax] = {};
@@ -34,6 +34,19 @@ std::uint32_t g_opt_alive_frame = 0;
 bool g_opt_pc_selected = false;
 PauseOpt g_pause_opt;
 namespace {
+// PE pixel format (BP 0x43 bits 0-2): only RGBA6_Z24 (1) keeps alpha in the EFB (Dolphin
+// EFBHasAlphaChannel). Never written = GXInit's RGB8_Z24.
+bool efb_format_has_alpha(bool zcontrol_valid, std::uint32_t zcontrol) {
+  return zcontrol_valid && (zcontrol & 7u) == 1u;
+}
+// Whether our EFB stores alpha writes and clears (see efb_format_has_alpha for the hardware rule).
+bool efb_has_alpha(bool zcontrol_valid, std::uint32_t zcontrol) {
+  // Off by default (0.9.4): the shipped pipeline seed (assets/pipelines) and players' caches hold the
+  // alpha-kept states, and the Dolphin rule fixed nothing visible (issue #4). SH_EFB_NO_ALPHA=1 = Dolphin
+  // rule (tests); making it the default needs a new seed and GXCorePipelineConfigVersion bump.
+  static const bool dolphin = std::getenv("SH_EFB_NO_ALPHA") != nullptr;
+  return !dolphin || efb_format_has_alpha(zcontrol_valid, zcontrol);
+}
 // Options PC hexagon textures, GX RGBA8 (4x4 tiles: 32 bytes AR then 32 bytes GB per tile).
 struct OptTex {
   std::vector<std::uint8_t> gx;
@@ -135,12 +148,13 @@ void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std:
 }
 float g_perspective_min_width = 600.f;
 bool g_hud_widescreen = false;
+// Aspect (width / height) of the area the widescreen HUD is anchored to; 0 = the whole window.
+// 1.6 (HUD 16:10): on a wider window the HUD stays a little closer to the centre.
+float g_hud_area = 0.f;
 std::uint32_t g_world_draw_count = 0;
 std::uint32_t g_movie_draw_count = 0;
 std::uint32_t g_still_draw_count = 0;
 std::uint32_t g_logo_draw_count = 0;
-bool g_sub_watch = false;
-std::uint32_t g_sub_changes = 0;
 std::uint64_t g_total_draws = 0;
 std::uint64_t g_total_vertices = 0;
 bool g_prof_on = std::getenv("SH_DECODE_PROF") != nullptr;
@@ -1118,7 +1132,7 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     // passes, a shadow (blend dst * (1 - src colour), src colour = letter; drawn offset) and the
     // letters (src * src alpha + dst * (1 - src colour)). Both are tagged: the sink holds them back
     // and draws a band under them first (GxCoreSink::flush_held_sub).
-    if ((g_subtitle_bg > 0 || g_subtitle_scale < 0.999f || g_sub_watch) && draw.texture.width == 256u &&
+    if ((g_subtitle_bg > 0 || g_subtitle_scale < 0.999f) && draw.texture.width == 256u &&
         draw.texture.height == 256u && draw.texture.format == 9u) {
       const std::uint32_t cm = bp_valid_[0x41] ? bp_regs_[0x41] : 0u;
       if (bits(cm, 1, 0) != 0u && bits(cm, 1, 11) == 0u && bits(cm, 3, 5) == 3u)
@@ -1145,6 +1159,19 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
   pipe.src_factor = static_cast<std::uint8_t>(bits(cmode0, 3, 8));
   pipe.color_update = static_cast<std::uint8_t>(bits(cmode0, 1, 3));
   pipe.alpha_update = static_cast<std::uint8_t>(bits(cmode0, 1, 4));
+  // EFB without alpha (PE pixel format, BP 0x43 bits 0-2, other than RGBA6_Z24; the game runs RGB8_Z24):
+  // a DSTALPHA blend reads 1 (Dolphin RenderState). Our EFB keeps an alpha channel that the draws write,
+  // so the Lost Jungle rain (rain Disp state 2: INVDSTALPHA / SRCCLR) drew its texture wherever a shadow
+  // (SUBTRACT, alpha too) had lowered alpha: light rectangles under enemies (issue #4). Only draws using
+  // DSTALPHA change key; alpha writes stay (shipped pipeline seed) unless SH_EFB_NO_ALPHA.
+  if (!efb_format_has_alpha(bp_valid_[0x43], bp_regs_[0x43])) {
+    if (pipe.src_factor == 6u || pipe.src_factor == 7u)  // DSTALPHA = 1 / INVDSTALPHA = 0
+      pipe.src_factor = pipe.src_factor == 6u ? 1u : 0u;
+    if (pipe.dst_factor == 6u || pipe.dst_factor == 7u)
+      pipe.dst_factor = pipe.dst_factor == 6u ? 1u : 0u;
+  }
+  if (!efb_has_alpha(bp_valid_[0x43], bp_regs_[0x43]))
+    pipe.alpha_update = 0u;
   if (bits(cmode0, 1, 1) != 0u)
     ++counters.logic_op_ignored;
 
@@ -1817,24 +1844,6 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     // close to the camera (all vertices at one view z, z func ALWAYS): mapped like 2D above.
     // With g_hud_widescreen (in levels), elements in the left/right third that do not touch
     // an edge are anchored to the window edges instead of the 4:3 area.
-    // Text sheet glyphs (C4/C8 square 256/512) on one flat plane close to the camera: the subtitles
-    // of the in-engine cutscenes and the hints use z LEQUAL (the HUD path below needs ALWAYS) and were
-    // blended as 3D by frame interpolation, their letters jumbled in the in-between images (#96).
-    if ((draw.texture.format == 8u || draw.texture.format == 9u) && draw.texture.width == draw.texture.height &&
-        (draw.texture.width == 256u || draw.texture.width == 512u) && plan.vertex_count <= 64u) {
-      float z0 = 1e9f, z1 = -1e9f;
-      for (std::uint32_t v = 0; v < plan.vertex_count; ++v) {
-        const float* vx = plan.vertices.data() + static_cast<std::size_t>(v) * kVertexFloats;
-        std::uint32_t row = 0;
-        std::memcpy(&row, vx + 3, sizeof row);
-        if (row > 60u)
-          continue;
-        const float* m2 = c.transformmatrices[row + 2u];
-        const float pz = m2[0] * vx[0] + m2[1] * vx[1] + m2[2] * vx[2] + m2[3];
-        z0 = std::min(z0, pz), z1 = std::max(z1, pz);
-      }
-      plan.flat_text = z0 <= z1 && z1 - z0 < 1e-3f && z1 > -16.f;
-    }
     float x_shift = 0.f;
     float ui_scale = 1.f, ui_shift = 0.f, hud_ndc[4] = {0.f, 0.f, 0.f, 0.f};
     int edge_fill = 0;  // -1 / +1 / 2: extend this quad to the left / right / both window edges
@@ -2063,9 +2072,11 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
             t_title_art = 2;
           }
         } else if (g_hud_widescreen && touch_l != touch_r) {
-          x_shift = touch_l ? -(1.f - xs) : 1.f - xs;
+          const float edge = g_hud_area > 0.f ? std::min(1.f, xs * g_hud_area * 0.75f) : 1.f;
+          x_shift = touch_l ? -(edge - xs) : edge - xs;
         } else if (g_hud_widescreen && !touches && (center < -0.3f || center > 0.3f)) {
-          x_shift = center < 0.f ? -(1.f - xs) : 1.f - xs;
+          const float edge = g_hud_area > 0.f ? std::min(1.f, xs * g_hud_area * 0.75f) : 1.f;
+          x_shift = center < 0.f ? -(edge - xs) : edge - xs;
         } else {
           float a = xs, b = 0.f;
           wide_2d_map(xs, ndc_min, ndc_max, &a, &b);
@@ -2472,7 +2483,13 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
   static const bool s_tev_dump = s_tev_dump_env != nullptr;
   static const bool s_tev_dump_player = s_tev_dump && std::strcmp(s_tev_dump_env, "player") == 0;
   static const bool s_tev_dump_sub = s_tev_dump && std::strcmp(s_tev_dump_env, "sub") == 0;  // 256x256 font sheets
-  if (s_tev_dump && (!s_tev_dump_player || player_draw) &&
+  // SH_TEV_DUMP=tex:<hex address>: only draws binding that guest texture (blend/alpha compare in the key).
+  static const std::uint32_t s_tev_dump_tex =
+      s_tev_dump && std::strncmp(s_tev_dump_env, "tex:", 4) == 0 ? (std::uint32_t)std::strtoul(s_tev_dump_env + 4, nullptr, 16) : 0u;
+  bool tev_tex_hit = s_tev_dump_tex == 0u || plan.tex_address == s_tev_dump_tex;
+  for (std::uint32_t t = 0; t < 8u && !tev_tex_hit; ++t)
+    tev_tex_hit = (plan.texmap_mask & (1u << t)) && plan.textures[t].address == s_tev_dump_tex;
+  if (s_tev_dump && tev_tex_hit && (!s_tev_dump_player || player_draw) &&
       (!s_tev_dump_sub || (plan.tex_width == 256u && plan.tex_height == 256u))) {
     std::uint64_t h = 1469598103934665603ull;
     auto mix = [&](const void* p, std::size_t n) {
@@ -2483,8 +2500,11 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     mix(&plan.tex_format, sizeof plan.tex_format);
     mix(&plan.texmap_mask, sizeof plan.texmap_mask);
     mix(key.tex_gens, sizeof(TexGenKey) * key.num_tex_gens);
-    if (s_tev_dump_sub)
-      mix(&bp_regs_[0x41], sizeof bp_regs_[0x41]);  // the shadow and letter passes differ only there
+    static const bool s_tev_dump_blend = s_tev_dump && std::strcmp(s_tev_dump_env, "blend") == 0;
+    if (s_tev_dump_sub || s_tev_dump_tex != 0u || s_tev_dump_blend) {
+      mix(&bp_regs_[0x41], sizeof bp_regs_[0x41]);
+      mix(&bp_regs_[0xF3], sizeof bp_regs_[0xF3]);
+    }  // the shadow and letter passes differ only there
     if (plan.tex_width == 640u && plan.has_tlut && plan.tlut_data != nullptr) {
       mix(&plan.pixel_constants, sizeof plan.pixel_constants);
       mix(plan.tlut_data, 32);
@@ -2505,10 +2525,12 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     if (!seen && s_dumped < 512) {
       s_seen[s_dumped++] = h;
       if (FILE* f = std::fopen("tevdump.txt", "a")) {
-        std::fprintf(f, "draw stages=%u texgens=%u mask=%X textured=%u fmt%u %ux%u blend=%08X acmp=%08X player%d\n",
+        std::fprintf(f, "draw stages=%u texgens=%u mask=%X textured=%u fmt%u %ux%u blend=%08X acmp=%08X player%d zmode=%08X cmode1=%08X addr%08X zc=%08X tm0=%08X tm1=%08X fog=%06X,%06X,%06X,%06X,%06X\n",
                      key.num_tev_stages, key.num_tex_gens, plan.texmap_mask,
                      (unsigned)key.textured, plan.tex_format, plan.tex_width, plan.tex_height,
-                     bp_regs_[0x41], bp_regs_[0xF3], (int)player_draw);
+                     bp_regs_[0x41], bp_regs_[0xF3], (int)player_draw, bp_regs_[0x40], bp_regs_[0x42],
+                     plan.tex_address, bp_regs_[0x43], bp_regs_[0x80], bp_regs_[0x84], bp_regs_[0xEE],
+                     bp_regs_[0xEF], bp_regs_[0xF0], bp_regs_[0xF1], bp_regs_[0xF2]);
         for (std::uint32_t n = 0; n < key.num_tev_stages; ++n) {
           const TevStageKey& t = key.tev_stages[n];
           std::fprintf(f,
@@ -3123,7 +3145,7 @@ void GxCoreSink::on_consumed_draw(const ar::ConsumedDraw& draw,
     }
   }
   const bool mergeable = !s_no_merge && plan.ok && plan.opt_role == kOptNone && plan.sub_pass == 0u &&
-                         t_title_art == 0 && !(g_hide_ui_2d && plan.ui_2d) && (plan.ui_2d || !g_interp_no_merge_3d) &&
+                         t_title_art == 0 && !(g_hide_ui_2d && plan.ui_2d) &&
                          plan.vertices.size() == std::size_t(plan.vertex_count) * kVertexFloats;
   if (mergeable && self->merge_held_ && !self->held_title_ && self->held_sub_.empty() &&
       self->merge_.vertex_count + plan.vertex_count <= 0xFFFEu && same_plan_state(self->merge_, plan)) {
@@ -3303,7 +3325,6 @@ bool build_sub_band(const std::vector<DrawPlan>& held, DrawPlan& band) {
   }
   band = *tpl;
   band.sub_pass = 0u;
-  band.flat_text = true;  // screen-space band: never blended by frame interpolation
   // Untextured: the band must not resolve (and cache) the glyph sheet with the letters' palette.
   band.has_texture = false, band.tex_data = nullptr, band.tex_available = 0u;
   band.has_tlut = false, band.tlut_data = nullptr, band.tlut_available = 0u;
@@ -3424,26 +3445,6 @@ void scale_sub_run(std::vector<DrawPlan>& held) {
 void GxCoreSink::flush_held_sub() {
   if (held_sub_.empty())
     return;
-  if (g_sub_watch) {  // debugHeroes: signature of this frame's subtitle runs (glyphs and placement)
-    static std::uint32_t s_frame = ~0u, s_acc = 0u, s_prev = 0u;
-    if (s_frame != g_hud_frame) {
-      if (s_acc != s_prev)
-        s_prev = s_acc, ++g_sub_changes;
-      s_acc = 0u, s_frame = g_hud_frame;
-    }
-    std::uint32_t h = 2166136261u;
-    auto mix = [&h](const void* data, std::size_t n) {
-      const auto* b = static_cast<const std::uint8_t*>(data);
-      for (std::size_t i = 0; i < n; ++i)
-        h = (h ^ b[i]) * 16777619u;
-    };
-    for (const DrawPlan& p : held_sub_) {
-      mix(&p.tex_address, sizeof p.tex_address);
-      mix(p.vertices.data(), p.vertices.size() * sizeof(float));
-      mix(p.constants.transformmatrices, sizeof(float) * 4u * 3u);
-    }
-    s_acc = s_acc * 131u + h;
-  }
   if (plan_observer_ != nullptr) {
     if (g_subtitle_scale < 0.999f)
       scale_sub_run(held_sub_);
@@ -3489,6 +3490,7 @@ bool GxCoreSink::submit_packet(const ar::RenderPacket& packet) {
     const bool zmode_seen = live_state_.bp_valid(0x40u);
     const std::uint32_t cmode0 = live_state_.bp(0x41u);
     const std::uint32_t zmode = live_state_.bp(0x40u);
+    const bool efb_alpha = efb_has_alpha(live_state_.bp_valid(0x43u), live_state_.bp(0x43u));
     const EfbCopyCommand cmd{
         .dest_address = r.address,
         .byte_size = r.size,
@@ -3501,10 +3503,11 @@ bool GxCoreSink::submit_packet(const ar::RenderPacket& packet) {
         .clear_r = (c0 >> 0u) & 0xFFu,
         .clear_g = (c1 >> 8u) & 0xFFu,
         .clear_b = (c1 >> 0u) & 0xFFu,
-        .clear_a = (c0 >> 8u) & 0xFFu,
+        // EFB without alpha: a clear writes alpha 1 (Dolphin ClearEFB), the value copies and DSTALPHA see.
+        .clear_a = efb_alpha ? (c0 >> 8u) & 0xFFu : 0xFFu,
         .clear_z = cz & 0xFFFFFFu,
         .color_update = !cmode0_seen || ((cmode0 >> 3u) & 1u) != 0u,
-        .alpha_update = !cmode0_seen || ((cmode0 >> 4u) & 1u) != 0u,
+        .alpha_update = !efb_alpha || !cmode0_seen || ((cmode0 >> 4u) & 1u) != 0u,
         .depth_update = !zmode_seen || ((zmode >> 4u) & 1u) != 0u,
     };
     copy_observer_(cmd, copy_observer_user_);

@@ -67,6 +67,17 @@ constexpr int kCapTop = 4, kBaseline = 20;   // game letters: cap top row, first
 constexpr float kAccept = 0.20f;             // max recognition distance
 constexpr int kAw = 6, kAh = 3;              // accent feature size
 
+// Accented letters never shrink under the game's own: its sheets draw E, A, O under the accent 15 rows
+// of the 18 of H (the accent goes up into the rows its quads cut) and e, a, o not shrunk at all. Under
+// that, the accent's top is cut instead (it was: "É" as small as the lowercase, 0.76 of H).
+float AccentFloor(int code) {
+    const bool upper = (code >= 0xC0 && code <= 0xDE && code != 0xD7) || code == 0x152 || code == 0x160 ||
+                       code == 0x17D || code == 0x178;
+    const bool lower = (code >= 0xDF && code <= 0xFF && code != 0xF7) || code == 0x153 || code == 0x161 ||
+                       code == 0x17E;
+    return upper ? 15.f / 18.f : lower ? 1.f : 0.f;
+}
+
 // Shape cues the 12x16 average blurs: how open the right side is at mid height (C, G, e against
 // O, Q, o) and the mark above the letter (é è ê ë, dots), sampled on its own box and sorted by
 // its shape (the game's thick acute is closer to Arial's circumflex than to its thin acute in
@@ -647,6 +658,8 @@ const std::vector<uint8_t>& Draw(int code, int x0, int x1, int capTop = kCapTop,
         float k = 1.f;
         if (top < topLim)
             k = (base - topLim) / (base - top);
+        if (code >= 0x80)
+            k = std::max(k, std::min(1.f, AccentFloor(code)));
         Matrix mx;
         mx.Translate(cx, base);
         const float kx = code < 0x80 ? 1.f : k;
@@ -733,6 +746,8 @@ const std::vector<uint8_t>& Draw(int code, int x0, int x1, int capTop = kCapTop,
         float k = 1.f;
         if (top < topLim)
             k = (base - topLim) / (base - top);
+        if (code >= 0x80)
+            k = std::max(k, std::min(1.f, AccentFloor(code)));
         const float kx = code < 0x80 ? 1.f : k;
         const float mx = scale * sx * kx, my = scale * k, ox = b.x + b.w * 0.5f;
         float bottom = base;

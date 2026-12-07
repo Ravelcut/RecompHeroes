@@ -3,7 +3,7 @@
 #include "runtime.h"
 
 #include "ppc_symbols.h"
-namespace gxruntime::gxcore { extern std::uint64_t g_total_draws, g_total_vertices; extern bool g_hud_widescreen; extern bool g_stage_active; extern bool g_hud_force_4x3; }
+namespace gxruntime::gxcore { extern std::uint64_t g_total_draws, g_total_vertices; extern bool g_hud_widescreen; extern float g_hud_area; extern bool g_stage_active; extern bool g_hud_force_4x3; }
 
 #include "platform.h"
 
@@ -43,6 +43,15 @@ struct ActiveRel {
 };
 std::vector<ActiveRel> g_active_rels;
 
+// Native replacements of REL functions reached only through indirect calls (vtables), by their
+// recompiled address (0x9000xxxx): no recompiler [wrap] needed. Set at init, before the game runs.
+struct RelOverride {
+    uint32_t vaddr;
+    PPCFunc* func;
+};
+RelOverride g_rel_overrides[4];
+int g_rel_override_count = 0;
+
 PPCFunc* LookupRel(uint32_t address) {
     // Linked modules first; unlinked ones stay callable until overwritten (as on hardware,
     // where late callbacks into an unlinked module still run its code).
@@ -62,7 +71,12 @@ PPCFunc* LookupRel(uint32_t address) {
             else
                 hi = mid;
         }
-        return (lo != r.module->funcs + r.count && lo->address == v) ? lo->func : nullptr;
+        if (lo == r.module->funcs + r.count || lo->address != v)
+            return nullptr;
+        for (int i = 0; i < g_rel_override_count; i++)
+            if (g_rel_overrides[i].vaddr == v)
+                return g_rel_overrides[i].func;
+        return lo->func;
     }
     return nullptr;
 }
@@ -102,6 +116,11 @@ void MachineInit() {
     g_spr[287] = 0x00083214u;  // PVR: Gekko
     g_ctx.msr = 0x00002032u;   // FP, IR, DR
     plat::StartThread("timer", TimerThread, nullptr);
+}
+
+void SetRelOverride(uint32_t vaddr, PPCFunc* func) {
+    if (g_rel_override_count < 4)
+        g_rel_overrides[g_rel_override_count++] = {vaddr, func};
 }
 
 void FuncTableInit() {
@@ -182,7 +201,6 @@ void RelLinked(uint32_t header, uint32_t bss) {
         PerfRel("link", m->name);
         ApplyHudMode();
         ApplyRingLod();
-        ApplyFrameRate();
         return;
     }
     Fatal("OSLink: module id %u (code size %X) was not recompiled", id, sizes[2]);
@@ -196,7 +214,6 @@ void RelUnlinked(uint32_t header) {
             PerfRel("unlink", r.module->name);
         }
     ApplyHudMode();
-    ApplyFrameRate();
 }
 
 // A level is running while one of the stageNND modules is linked; menus, team select, videos and
@@ -204,6 +221,13 @@ void RelUnlinked(uint32_t header) {
 bool StageLoaded() {
     for (const ActiveRel& r : g_active_rels)
         if (!r.stale && std::strncmp(r.module->name, "stage", 5) == 0)
+            return true;
+    return false;
+}
+
+bool RelLoaded(const char* name) {
+    for (const ActiveRel& r : g_active_rels)
+        if (!r.stale && std::strcmp(r.module->name, name) == 0)
             return true;
     return false;
 }
@@ -224,8 +248,13 @@ void ApplyHudMode() {
     const uint32_t ms = Read32(0x8042C180u);
     const uint32_t action = Read32(0x8029C31Cu);
     const bool results = ms != 0u && Read32(ms + 0x38u) == 2u && action >= 12u && action <= 0x11u;
-    gxruntime::gxcore::g_hud_widescreen = g_settings.hud_wide && gxruntime::gxcore::g_stage_active && !results;
-    gxruntime::gxcore::g_hud_force_4x3 = results;
+    // Split screen (2P: MODESWITCH +0x1E set): each viewport's HUD is built for its 4:3 half and
+    // falls apart when anchored to the window edges: plain 4:3 there whatever the HUD mode.
+    const bool split = ms >= 0x80000000u && ms < 0x817FFFE0u && ppc_ld8(g_base, ms + 0x1Eu) != 0u;
+    gxruntime::gxcore::g_hud_widescreen =
+        g_settings.hud_layout != 0 && gxruntime::gxcore::g_stage_active && !results && !split;
+    gxruntime::gxcore::g_hud_area = g_settings.hud_layout == 1 ? 1.6f : 0.f;  // 16:10 area, or the window
+    gxruntime::gxcore::g_hud_force_4x3 = results || (split && gxruntime::gxcore::g_stage_active);
 }
 
 // Rings (TObjRing::Disp and the set-ring groups' Disp, in every stage REL) draw OBJ_RINGL.DFF, a

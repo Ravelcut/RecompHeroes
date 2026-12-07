@@ -62,6 +62,7 @@ void NoteGameBeat() {
     g_game_beat.fetch_add(1, std::memory_order_relaxed);
 }
 extern "C" int aurora_get_backend(void);
+extern "C" const char* aurora_get_gpu_info(void);
 
 namespace {
 
@@ -474,6 +475,21 @@ void StartHangWatchdog() {
     }).detach();
 }
 
+// Guest call chain at a crash: PPC EABI back chain from r1 (frame +0 = caller's frame, caller's
+// frame +4 = saved LR). Only meaningful for the main guest thread (g_ctx).
+void LogGuestStack() {
+    uint32_t sp = g_ctx.r[1];
+    for (int i = 0; i < 16; ++i) {
+        if (sp < 0x80000000u || sp >= 0x81800000u || (sp & 3u) != 0u)
+            break;
+        const uint32_t next = Read32(sp);
+        if (next <= sp || next >= 0x81800000u)
+            break;
+        Log("  guest #%d %s", i, SymbolName(Read32(next + 4u)));
+        sp = next;
+    }
+}
+
 #ifndef _WIN32
 // SIGSEGV & co.: log where (host and guest address) and the stack, then let the default action run.
 void CrashSignal(int sig, siginfo_t* info, void*) {
@@ -481,6 +497,7 @@ void CrashSignal(int sig, siginfo_t* info, void*) {
     Log("CRASH: senal %d, acceso %llX (guest %08llX); lr=%s r1=%08X", sig, (unsigned long long)addr,
         (unsigned long long)(addr - (uint64_t)(uintptr_t)g_base), SymbolName(g_ctx.lr), g_ctx.r[1]);
     LogStack();
+    LogGuestStack();
     if (g_log)
         std::fflush(g_log);
     signal(sig, SIG_DFL);
@@ -505,6 +522,7 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS* info) {
     Log("CRASH: code %08lX at %p, access %llX (guest %08llX); lr=%s r1=%08X", rec->ExceptionCode,
         rec->ExceptionAddress, (unsigned long long)(rec->NumberParameters >= 2 ? rec->ExceptionInformation[1] : 0),
         (unsigned long long)guest, SymbolName(g_ctx.lr), g_ctx.r[1]);
+    LogGuestStack();
     if (g_log)
         std::fflush(g_log);
     return EXCEPTION_CONTINUE_SEARCH;
@@ -556,7 +574,18 @@ static int RunGame();
 
 // Aurora's static main library expects this symbol; the Windows entry point below is used.
 static int RunGameImpl();
+static std::filesystem::path g_start_dir;  // working folder at launch (relative --disc paths)
 static int RunGame() {
+    {
+        std::error_code ec;
+        g_start_dir = std::filesystem::current_path(ec);
+    }
+    // RecompLauncher: files opened by a relative name (renderer_errors.log and the opt-in debug logs)
+    // land in the game's folder, never in usr/bin, whatever folder the launcher starts in.
+    if (const std::filesystem::path d = plat::LauncherGameDir(); !d.empty()) {
+        std::error_code ec;
+        std::filesystem::current_path(d, ec);
+    }
     try {
         return RunGameImpl();
     } catch (const std::exception& e) {
@@ -584,10 +613,10 @@ void sh::ClearCachesOnExit() {
         for (const char* ext : {"", "-wal", "-shm"})
             std::filesystem::remove(dir / (std::string(base) + ext), ec);
 #else
-    const wchar_t* appdata = _wgetenv(L"APPDATA");
-    if (appdata == nullptr)
+    const std::filesystem::path cache = plat::UserDataDir();  // RecompLauncher: {data}/cache/shaders
+    if (cache.empty())
         return;
-    const std::wstring dir = std::wstring(appdata) + L"\\Sonic Heroes\\";
+    const std::wstring dir = cache.wstring() + L"\\";
     std::wstring cmd = L"cmd.exe /c ping -n 3 127.0.0.1 >nul & del /f /q \"" + dir + L"pipeline_cache.db*\" \"" +
                        dir + L"dawn_cache.db*\"";
     STARTUPINFOW si{};
@@ -632,6 +661,25 @@ static void LinuxWindowIdentity(AuroraBackendConfig& cfg) {
 // the pipeline thread compile the bundled seed list (initial_pipeline_cache.db) into the GPU
 // shader cache, prints "done total" progress lines on stdout and exits. The first real launch
 // then loads the compiled shaders instead of building them while the menus wait.
+// RecompLauncher: pad mappings and the shader caches go in the game's folder too (cache/shaders),
+// with everything else the game writes (plat::ExeDir). Otherwise aurora's own places.
+static void LauncherPaths(AuroraBackendConfig& cfg) {
+    static std::string user, cache;
+    const std::filesystem::path data = plat::LauncherGameDir();
+    if (data.empty())
+        return;
+    auto utf8 = [](const std::filesystem::path& p) {
+        const auto s = p.u8string();
+        return std::string(s.begin(), s.end());
+    };
+    std::error_code ec;
+    std::filesystem::create_directories(plat::UserDataDir(), ec);
+    user = utf8(data);
+    cache = utf8(plat::UserDataDir());
+    cfg.user_path = user.c_str();
+    cfg.cache_path = cache.c_str();
+}
+
 static int RunPrecompile() {
     SettingsLoad(ExeDir() / "SonicHeroes.ini");
     AuroraBackendConfig cfg{};
@@ -641,6 +689,7 @@ static int RunPrecompile() {
     cfg.vsync = false;
     cfg.start_fullscreen = false;
     cfg.msaa = g_settings.msaa;  // same MSAA variants the game will ask for
+    LauncherPaths(cfg);
 #ifndef _WIN32
     static const std::string res_dir = plat::ResourceDir().string();  // the seed list (AppImage: inside)
     cfg.resources_path = res_dir.c_str();
@@ -702,11 +751,7 @@ static int RunGameImpl() {
         g_log = plat::Fopen(exe_dir / "precompile.log", "w");
         return RunPrecompile();
     }
-#ifdef SH_DEBUG_TOOLS
-    g_log = plat::Fopen(exe_dir / "debugHeroes.log", "w");  // own log: can run beside the game
-#else
     g_log = plat::Fopen(exe_dir / "SonicHeroes.log", "w");
-#endif
     InstallCrashHandlers();
     std::signal(SIGABRT, OnAbort);
     std::set_terminate(OnTerminate);
@@ -717,44 +762,32 @@ static int RunGameImpl() {
 
     std::filesystem::path game = exe_dir / "game";
     bool show_launcher = false;  // --launcher: preview the launcher art
-    bool update_preview = false;  // --update-preview: the update window alone (debugUpdate on Linux)
+    // --disc <image>: the player's disc image. Not installed yet: the setup window opens with it
+    // and exports it at once, then the game starts. Installed: ignored (game/ is already there).
+    std::filesystem::path disc;
     for (size_t i = 1; i < args.size(); i++) {
         const std::string& a = args[i];
         if (a == "--launcher" || a == "--LAUNCHER")
             show_launcher = true;
-        else if (a == "--update-preview")
-            update_preview = true;
-        else if (a.size() >= 2 && a[0] == '-' && a[1] == '-') {
-            // other --flags take a value (debugHeroes: --team N / --stage N)
+        else if (a == "--disc" && i + 1 < args.size()) {
+            disc = plat::PathFromUtf8(args[++i]);  // RecompLauncher Easy Setup: {input:game}
+            if (disc.is_relative() && !g_start_dir.empty())
+                disc = g_start_dir / disc;
+        } else if (a.size() >= 2 && a[0] == '-' && a[1] == '-') {
+            // other --flags take a value
             if (i + 1 < args.size() && !args[i + 1].empty() && args[i + 1][0] != '-')
                 i++;
         } else
             game = plat::PathFromUtf8(a);
     }
     SettingsLoad(exe_dir / "SonicHeroes.ini");
-#if defined(SH_DEBUG_LAUNCHER)
-    RunInstaller(game);  // debugLauncher.exe: the launcher only
-    return 0;
-#elif defined(SH_DEBUG_UPDATE)
-    UpdatePreview();  // debugUpdate.exe: the update modal only
-    return 0;
-#endif
-    if (update_preview) {
-        UpdatePreview();
-        return 0;
-    }
-#ifndef SH_DEBUG_TOOLS
     if (UpdateCheck(exe_dir))  // updating: this process closes, the update starts the new one
         return 0;
-#endif
     if (show_launcher || !std::filesystem::exists(game / "sys" / "main.dol")) {
-        if (!RunInstaller(game) && !std::filesystem::exists(game / "sys" / "main.dol"))
+        if (!RunInstaller(game, show_launcher ? std::filesystem::path() : disc) &&
+            !std::filesystem::exists(game / "sys" / "main.dol"))
             return 0;
     }
-#ifdef SH_DEBUG_TOOLS
-    if (!DebugToolsStart())  // debugHeroes.exe: team / stage picker
-        return 0;
-#endif
 
     std::vector<uint8_t> dol;
     if (!ReadFileBytes(game / "sys" / "main.dol", &dol))
@@ -766,6 +799,7 @@ static int RunGameImpl() {
         Fatal("Can't reserve guest memory");
     MachineInit();
     FuncTableInit();
+    CoopInit();
     ThreadsInit();
     if (!LoadDol(dol))
         Fatal("main.dol is malformed");
@@ -797,8 +831,13 @@ static int RunGameImpl() {
     // unless the user forces classic vsync.
     cfg.vsync = g_settings.vsync;
     cfg.start_fullscreen = g_settings.fullscreen;
+    // Play pressed in RecompLauncher's Big Picture mode (a controller, the couch): full screen for
+    // this run; the ini keeps the player's own choice.
+    if (const char* mode = std::getenv("RECOMPLAUNCHER_MODE"); mode != nullptr && std::strcmp(mode, "bigpicture") == 0)
+        cfg.start_fullscreen = true;
     cfg.msaa = g_settings.msaa;
     cfg.backend = g_settings.renderer;
+    LauncherPaths(cfg);
 #ifndef _WIN32
     static const std::string res_dir = plat::ResourceDir().string();  // AppImage: inside the image
     cfg.resources_path = res_dir.c_str();
@@ -807,9 +846,7 @@ static int RunGameImpl() {
     cfg.graphics_logging = plat::HasEnv("SH_GFX_LOG");
 #ifndef _WIN32
     LinuxWindowIdentity(cfg);
-#ifndef SH_DEBUG_TOOLS
-    EnsureLinuxShortcuts();  // not debugHeroes: the entries point at the game
-#endif
+    EnsureLinuxShortcuts();  // the entries point at the game
 #endif
     char arg0[] = "SonicHeroes";
     char* argv[] = {arg0, nullptr};
@@ -819,6 +856,7 @@ static int RunGameImpl() {
         static const char* const kNames[] = {"auto", "d3d11", "d3d12", "metal", "vulkan", "opengl", "opengles", "webgpu", "null"};
         const int b = aurora_get_backend();
         Log("renderer: %s (pedido %s)", b >= 0 && b < 9 ? kNames[b] : "?", kNames[g_settings.renderer & 7]);
+        Log("gpu: %s", aurora_get_gpu_info());  // for bug reports (issue #4: driver-specific artifacts)
     }
     ModsMenuInit(exe_dir / "mods");
     if (g_settings.mods) {
@@ -831,7 +869,11 @@ static int RunGameImpl() {
 
     // SH_CARD=<file>: another memory card image (tests: an empty card shows the format dialogs).
     const char* card = std::getenv("SH_CARD");
-    SetMemoryCardPath(card != nullptr && *card ? std::filesystem::path(card) : ExeDir() / "saves" / "MemoryCardA.raw");
+    const bool custom_card = card != nullptr && *card;
+    const std::filesystem::path card_path = custom_card ? std::filesystem::path(card) : ExeDir() / "saves" / "MemoryCardA.raw";
+    // Saves from Dolphin: import/ always; Dolphin's own folders only for the default card (SH_DOLPHIN_DIR: tests).
+    ImportDolphinSaves(card_path, !custom_card);
+    SetMemoryCardPath(card_path);
     DevicesInit();
     Log("booting %08X", PPC_CONFIG_ENTRY);
     // Threaded GX (default): the game runs on its own thread and only queues GX FIFO bytes;

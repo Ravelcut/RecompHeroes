@@ -47,7 +47,7 @@ Grep: `grep -n "STORYMANAGE" docs/re/funcs.txt`, address→unit: find `@unit a-b
 - +0x3C stageConnect[] (queue). +0x23C teams[4] (u32; P1 0x8029C54C; -1 none; 0 Sonic 1 Dark 2 Rose 3 Chaotix).
 - InitStageAndTeamInfo 0x8001938C (r3=Action), SetStageConnect 0x8001936C (r3,idx,stage),
   SetTeam 0x8001934C (r3,player,team), SetPlayMode 0x800191F8 (r3,playMode,gameRule).
-- Direct start (debugHeroes BootIntoStage): Init; SetStageConnect(0,stage); SetTeam(0,team); SetPlayMode(0,0);
+- Direct start (boot into a stage): Init; SetStageConnect(0,stage); SetTeam(0,team); SetPlayMode(0,0);
   modeswitch 0x27/0x18/0x28 = 0; EasySelect+4 = 5 while mode is 0/1/4. Verified: any team on any stage.
 - Spawn: subInit fn_8001C484 loop → team ctor fn_8009DFE0(Malloc(0x280),1,player,team,player,0/1,*(r13-0x6C58));
   team objects lbl_80303DC8[4]. Stage 23 forces team 2, 24 forces team 0. SetStory 0x80138C78.
@@ -74,10 +74,43 @@ Grep: `grep -n "STORYMANAGE" docs/re/funcs.txt`, address→unit: find `@unit a-b
 - 42 in-engine events (team: event/stage): 0: 3/4 5/6 7/8 13/12 15/14, post 2/16 6/18 8/19 14/21 16/22; 1: 101/2 103/4
   105/6 107/8 113/12 115/14, post 102/16 106/18 108/19 114/21 116/22; 2: 203/4 ... post 202/16 ... (as team 0 +200);
   3: 301/2 303/4 305/6 307/36 313/12 315/14, post 302/16 306/18 308/19 314/21 316/22. CGI (sfd) events: 0 4 9 12 17
-  (+100/200/300 per team), 400-404. debugHeroes `--event all|N` plays them (debug_tools.cpp EventPlayer).
+  (+100/200/300 per team), 400-404.
+
+## Objects / heap / player teardown (RE 2026-12-03)
+- TObject (decomp src/game/Task.cpp): +4 u16 flags (1 kill: parent's ExecChild deletes it, 2 re-exec, 4 skip exec,
+  8 pause, 0x10 skip disp, 0x20 destructing), +8 prev (head: = tail), +0xC next (tail: 0), +0x10 parent, +0x14 first
+  child, +0x18 vtable. ~TObject: DeleteChild, unlink only if parent != 0, --count 0x8042C124. Heap THeapCtrl *0x8042C148.
+- Game heap alloc/free pair: fn_80012994(size) / fn_800126C8(p) (heap at r13-0x6CB4). fn_8020C2D8 = RwFree (engine +0x138).
+- Player slot tables (fn_8003EE58 register, fn_8003EDA8 release, idx = byte +0x760): 0x802AD070 object, 0x802AD090
+  +0x6F0 action, 0x802AD0B0 +0x720 motion, 0x802AD0D0 +0x760 record. All embedded in the player, nothing allocated.
+- Playable character dtor fn_80081B88 (vt 0x8024D420; r3 obj, r4 delete flag). ONLY if obj+0x6F0 == 0x802AD090[slot]:
+  fn_8003EDA8(slot) (anim states 0x10, still animates), team +0x268/26C/270 = 0 (win/super/boss TMB cameras), kind 0:
+  A68..A80 = 0, EffBall orig clumps 3/4 = 0, destroys +0xA90 (Super sparkle); fn_8003F678 (model set +0x5D8: entries
+  {kind[3], ptr} until '\n': UVB fn_8011B7CC, TMB RwFree, else fn_80150958 clump destroy; delete[] table),
+  +0x8E0 = 0, fn_8003F308, fn_801A46D0(+0x5D4 TXD destroy). Always: EffWink +0xAE8, EffBall +0xA2C, EffShadow +0x9EC,
+  base dtor_8003FFB8 (dtor_800F1618 on anim players +0x91C/+0x8AC, C_COLLI +0x28, TObject), free.
+- fn_8003F308(player): anim table 0x802AD280 (0x307 x 0x10 {id, user mask, anim, ARAM handle}) - clears bit
+  1<<(+0x761) from every entry; users 0 -> fn_800D075C(handle), fn_800126C8(anim+0x10 keyframes), fn_8020C2D8(anim).
+  Two entries sharing one anim would free it twice.
+- Anim player (embedded, +0x8AC / +0x91C), dtor_800F1618: +0x38 hierarchy (cleared only), +0x3C/+0x40 blend
+  hierarchies RpHAnimHierarchyDestroy sub_8013EEE0, +0x30 defs (0x18 B: s16 anim id, s16 mode, s16 next, f32 start/end/
+  speed/blend), 14 cache slots s16 +0x44 (-1 free) + age bytes +0x60; frees table[id].anim+0x10 when resident.
+- Anim player update sub_800F2224: state s16 +0 (0 = init): takes hierarchy +0x38 and CREATES blend hierarchies +0x3C/+0x40 with sub_8013F12C (RpHAnimHierarchyCreate*) unconditionally (old ones leak: ~7 KB each = struct 0x10+nodes*16, matrices nodes*64+64, interpolator). Re-init to state 0 needs them destroyed first (+0x14 = 0, sub_8013EEE0).
+- Game heap free list walk: head *0x8042C0AC, block +4 next free, +8/+0xC address neighbours, +0x10 size, data at +0x20; allocations carved from a free block's END.
+
+## Player render (RE 2026-12-03)
+- RW atomic: +0x18 geometry (numMaterials geom+0x24), +0x2C world bounding sphere, +0x48 renderCallBack, +0x60
+  render frame, +0x64 world sector list. Clump +8 = atomic linklist (atomic = link - 0x40).
+- XF 0x104F (reserved) = player tag (sh::GxTagPlayer): draws of the playable characters (model shine).
+- Player anim cache vs shared headers: the cache (14 def slots, sub_800F1970 upload / sub_800F1084 collect)
+  frees keyframes per animation HEADER (+0x10). Two table ids on one header: evicting one def frees the
+  other's playing keyframes -> fn_8020C72C (RtAnimInterpolatorSetCurrentAnim: interp+0 = anim, copies
+  interpInfo, keyFrameApply callback per node from anim+0x10) reads 0 -> crash (lr fn_8020C72C+0xA8,
+  caller fn_800F2224+0xBEC = chained def path, +0x10 next def != -1 -> +0xE). Never share headers.
+- Sonic rail grinding: defs 0x46 (id 35), 0x47 (id 39), 0x48 (id 40); 0x4F seen on rail too. Sonic's 39
+  resident in MEM1 at Rail Canyon start had prevs that are not plain absolute pointers: read it from ARAM.
+- Crash log (runtime main.cpp LogGuestStack): PPC back chain from r1, saved LR at caller frame +4.
 
 ## Runtime-side map (SonicHeroesNative)
-- Debug tools only in `debugHeroes.exe` (CMake target, `runtime/src/debug_tools.cpp` + `debug_picker.inc`):
-  picker or `--team N --stage N`; F5 clear, F6/F7/F8 hint lines; env SH_DBG_HINTS=all, SH_DBG_SHOTS=dir,
-  SH_DBG_CLEAR_FRAMES=n, SH_DBG_LOG=1. Guest calls from hooks: `Call(ctx, fn, r3, r4, r5)` (saves ctx).
+- Guest calls from hooks: `Call(ctx, fn, r3, r4, r5)` (saves ctx).
 - `R` lines at end of funcs.txt = one-line purpose of each runtime source.

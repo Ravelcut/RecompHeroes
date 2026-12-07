@@ -41,11 +41,23 @@ unsigned long ThreadId();
 // Files and environment. Paths are std::filesystem; strings are UTF-8.
 // ExeDir: where the game keeps its files (game/, saves/, mods/, custom/, the ini, logs): next to the
 // executable, or next to the .AppImage file when run from an AppImage (its own folder is read-only).
+// Started by RecompLauncher: the game's folder ({install}, the parent of RECOMPLAUNCHER_DATA =
+// {install}/recompdata), laid out as a manual install; updates unpack over it and keep what the game
+// wrote (an unpacked AppImage's program is in {install}/usr/bin, replaced by every update).
 // ResourceDir: our read-only files shipped with the executable (SonicHeroes.pak, Launcher.pak,
 // initial_pipeline_cache.db): the executable's folder (inside the AppImage when run from one).
 std::filesystem::path ExeDir();
 std::filesystem::path ResourceDir();
-std::filesystem::path UserDataDir();  // per-user cache dir: %APPDATA%\Sonic Heroes, ~/.local/share/Sonic Heroes
+// Per-user cache dir: %APPDATA%\Sonic Heroes, ~/.local/share/Sonic Heroes; RecompLauncher: cache/shaders
+// in the game's folder (nothing outside it).
+std::filesystem::path UserDataDir();
+// RecompLauncher (recomplauncher.com) started this process (RECOMPLAUNCHER=1): it installs and
+// updates the game, so the game's own updater stays off. Nothing is written to the ini: started
+// by hand later, the game checks for updates again.
+bool FromRecompLauncher();
+// RecompLauncher install: the game's folder ({install}); RECOMPLAUNCHER_DATA itself (made if missing)
+// when the binary isn't inside its parent. Empty: not a launcher install. recompdata stays the launcher's.
+std::filesystem::path LauncherGameDir();
 FILE* Fopen(const std::filesystem::path& p, const char* mode);
 bool HasEnv(const char* name);
 std::filesystem::path PathFromUtf8(const std::string& s);

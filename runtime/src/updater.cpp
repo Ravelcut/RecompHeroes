@@ -1,4 +1,4 @@
-// Update check at startup (SonicHeroes only, not debugHeroes): asks GitHub for the latest release
+// Update check at startup: asks GitHub for the latest release
 // (3 s at most, silent when offline). Newer than SH_VERSION: a modal Yes / No / Don't ask again.
 // Yes: the package for this platform is downloaded next to the exe, checked against the release's
 // SHA-256, and a small script applies it once this process has closed (extracts over the folder,
@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -215,7 +216,7 @@ const char* AssetName() {
 }
 
 // The update script runs once this process has gone: package over the folder, then the new exe.
-bool StartApply(const std::filesystem::path& dir, const std::filesystem::path& pkg) {
+bool StartApply(const std::filesystem::path& dir, const std::filesystem::path& pkg, const char* exe) {
 #ifdef _WIN32
     const unsigned long pid = GetCurrentProcessId();
     wchar_t tmp[MAX_PATH];
@@ -228,7 +229,7 @@ bool StartApply(const std::filesystem::path& dir, const std::filesystem::path& p
       << ":w\r\ntasklist /fi \"PID eq " << p << "\" /nh | find \"" << p << "\" >nul && (timeout /t 1 /nobreak >nul & goto w)\r\n"
       << "tar -xf " << Q(pkg) << " -C " << Q(dir) << "\r\n"
       << "if not errorlevel 1 del " << Q(pkg) << "\r\n"
-      << "start \"\" " << Q(dir / "SonicHeroes.exe") << "\r\n"
+      << "start \"\" " << Q(dir / (std::string(exe) + ".exe")) << "\r\n"
       << "(goto) 2>nul & del \"%~f0\"\r\n";
     f.close();
     std::wstring cmd = L"\"" + System32(L"cmd.exe") + L"\" /c \"" + script.wstring() + L"\"";
@@ -247,7 +248,9 @@ bool StartApply(const std::filesystem::path& dir, const std::filesystem::path& p
         const std::filesystem::path self = img;
         sh += "chmod +x " + Q(pkg) + " && mv -f " + Q(pkg) + " " + Q(self) + "; exec " + Q(self);
     } else {
-        sh += "tar -xzf " + Q(pkg) + " -C " + Q(dir) + " --strip-components=1 && rm -f " + Q(pkg) + "; exec " + Q(dir / "SonicHeroes");
+        // --strip-components=1: up to 0.9.3 the tar held a SonicHeroes/ folder, from 0.9.4 on its files
+        // are at the top under ./ (tools/package-linux.sh); both lose just that first part.
+        sh += "tar -xzf " + Q(pkg) + " -C " + Q(dir) + " --strip-components=1 && rm -f " + Q(pkg) + "; exec " + Q(dir / exe);
     }
     const pid_t child = fork();
     if (child < 0) return false;
@@ -262,11 +265,13 @@ bool StartApply(const std::filesystem::path& dir, const std::filesystem::path& p
 
 // Downloads the package, checks its SHA-256 and starts the script that applies it once this process
 // has closed. 0 ok, 1 download failed, 2 damaged, 3 could not start the update.
-int ApplyUpdate(const std::filesystem::path& exe_dir, const std::string& url, const std::string& digest) {
-    const std::filesystem::path pkg = exe_dir / (std::string(AssetName()) + ".download");
+// `auth`: extra curl arguments. `exe`: started once applied.
+int ApplyUpdate(const std::filesystem::path& exe_dir, const std::string& url, const std::string& digest,
+                const char* asset = nullptr, const std::string& auth = {}, const char* exe = "SonicHeroes") {
+    const std::filesystem::path pkg = exe_dir / (std::string(asset != nullptr ? asset : AssetName()) + ".download");
     std::error_code ec;
     std::filesystem::remove(pkg, ec);
-    if (Curl("-fsSL --retry 2 -A SonicHeroesRecomp -o " + Q(pkg) + " \"" + url + "\"", nullptr) != 0) {
+    if (Curl("-fsSL --retry 2 -A SonicHeroesRecomp " + auth + " -o " + Q(pkg) + " \"" + url + "\"", nullptr) != 0) {
         std::filesystem::remove(pkg, ec);
         return 1;
     }
@@ -274,8 +279,9 @@ int ApplyUpdate(const std::filesystem::path& exe_dir, const std::string& url, co
         std::filesystem::remove(pkg, ec);
         return 2;
     }
-    return StartApply(exe_dir, pkg) ? 0 : 3;
+    return StartApply(exe_dir, pkg, exe) ? 0 : 3;
 }
+
 
 std::string ReleasePage(const std::string& tag) {
     return "https://github.com/projectarchangelrecomped/RecompHeroes/releases/tag/" + tag;
@@ -284,22 +290,10 @@ std::string Shown(const std::string& tag) { return tag.size() > 1 && (tag[0] == 
 
 }  // namespace
 
-void UpdatePreview() {
-    const std::vector<int> v = Version(SH_VERSION);
-    const std::string next = std::to_string(v[0]) + "." + std::to_string(v[1]) + "." + std::to_string(v[2] + 1);
-    static const char* names[] = {"Sí / Yes", "No", "No preguntar de nuevo / Don't ask again"};
-    // The real window; Yes only pretends (2 s of "downloading"), the language is not saved.
-    const int c = UpdateWindow(next, "https://github.com/projectarchangelrecomped/RecompHeroes/releases/latest",
-                               [] { plat::SleepMs(2000); return std::getenv("SH_PREVIEW_FAIL") ? 1 : 0; }, true);
-    if (std::getenv("SH_UPDATE_SHOT") != nullptr)
-        return;  // offscreen render only
-    const std::string msg = std::string("Preview: elegido \"") + names[c >= 0 && c <= 2 ? c : 1] +
-                            "\".\nNo se descarga nada ni se cambia el ini.";
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "debugUpdate", msg.c_str(), nullptr);
-}
-
 bool UpdateCheck(const std::filesystem::path& exe_dir) {
-    if (!g_settings.update_check || plat::HasEnv("SH_NO_UPDATE"))
+    // RecompLauncher installs and updates the game itself: no check while it started us. The ini
+    // is not touched, so the game started by hand still checks.
+    if (!g_settings.update_check || plat::HasEnv("SH_NO_UPDATE") || plat::FromRecompLauncher())
         return false;
     std::string json;
     if (Curl("-fsSL --max-time 3 -H \"Accept: application/vnd.github+json\" -A SonicHeroesRecomp " + std::string(kLatestApi), &json) != 0)
@@ -334,5 +328,6 @@ bool UpdateCheck(const std::filesystem::path& exe_dir) {
     }
     return choice == 0;
 }
+
 
 }  // namespace sh

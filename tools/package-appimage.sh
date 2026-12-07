@@ -52,6 +52,9 @@ chmod +x "$APPDIR/AppRun"
 cp "$ROOT/tools/linux/sonicheroes.desktop" "$APPDIR/"
 cp "$ROOT/tools/linux/sonicheroes.png" "$APPDIR/"
 ln -sf sonicheroes.png "$APPDIR/.DirIcon"
+# RecompLauncher reads /recomplauncher.json from the image (it unpacks the AppImage and starts AppRun
+# with RECOMPLAUNCHER_DATA: the game writes there, not in usr/bin).
+cp "$ROOT/recomplauncher.json" "$APPDIR/"
 
 rm -f "$OUT"
 # --appimage-extract-and-run: no FUSE needed to run appimagetool itself (WSL, containers).

@@ -95,13 +95,47 @@ void TimerResolution1ms() {
 }
 unsigned long ThreadId() { return GetCurrentThreadId(); }
 
-std::filesystem::path ExeDir() {
+// Started by RecompLauncher: RECOMPLAUNCHER set, or a launcher install (see LauncherGameDir).
+bool FromRecompLauncher() {
+    const wchar_t* v = _wgetenv(L"RECOMPLAUNCHER");
+    return (v != nullptr && *v != L'\0' && std::wcscmp(v, L"0") != 0) || !LauncherGameDir().empty();
+}
+std::filesystem::path LauncherGameDir() {
+    static const std::filesystem::path dir = [] {
+        std::error_code ec;
+        const std::filesystem::path exe = ResourceDir();
+        const wchar_t* d = _wgetenv(L"RECOMPLAUNCHER_DATA");
+        if (d == nullptr || *d == L'\0')  // the exe started by hand inside a launcher install: same files
+            return std::filesystem::is_directory(exe / L"recompdata", ec) ? exe : std::filesystem::path();
+        std::filesystem::path p = std::filesystem::absolute(d, ec);  // a relative value: from the start folder
+        if (ec)
+            p = d;
+        if (p.filename().empty())  // trailing separator
+            p = p.parent_path();
+        // {data} = {install}/recompdata: the game's folder when our exe is in it (the usual case).
+        const std::filesystem::path install = p.parent_path();
+        const auto rel = std::filesystem::weakly_canonical(exe, ec).lexically_relative(
+            std::filesystem::weakly_canonical(install, ec));
+        if (!install.empty() && !rel.empty() && *rel.begin() != L"..")
+            return install;
+        std::filesystem::create_directories(p, ec);  // any other layout: everything in {data}
+        return p;
+    }();
+    return dir;
+}
+std::filesystem::path ResourceDir() {
     wchar_t buf[MAX_PATH * 4];
     GetModuleFileNameW(nullptr, buf, (DWORD)std::size(buf));
     return std::filesystem::path(buf).parent_path();
 }
-std::filesystem::path ResourceDir() { return ExeDir(); }
+std::filesystem::path ExeDir() {
+    if (auto d = LauncherGameDir(); !d.empty())
+        return d;
+    return ResourceDir();
+}
 std::filesystem::path UserDataDir() {
+    if (auto d = LauncherGameDir(); !d.empty())
+        return d / "cache" / "shaders";  // custom_assets' CacheDir is cache/generated beside it
     const wchar_t* appdata = _wgetenv(L"APPDATA");
     if (appdata == nullptr)
         return {};

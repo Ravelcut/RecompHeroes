@@ -58,7 +58,7 @@ static std::string pass_label(std::string_view kind) {
 
 constexpr uint64_t StagingBufferSize = UniformBufferSize + VertexBufferSize + IndexBufferSize + StorageBufferSize +
                                        (UseTextureBuffer ? TextureUploadSize : 0);
-constexpr size_t FrameSlotCount = 3;  // 3: one always free for a game frame while interpolation queues an in-between one
+constexpr size_t FrameSlotCount = 3;
 constexpr size_t StagingBufferCount = FrameSlotCount + 2;  // 5 x 76 MB, as with 2 frame slots
 
 struct StagingHighWater {
@@ -663,8 +663,8 @@ gx::DrawData* get_last_draw_command() {
 }
 
 // Set when a push found a frame staging buffer full (the buffers are GPU-mapped, they can't grow):
-// the draw being built is dropped instead of aborting the game (issue #1, special stages with
-// frame interpolation filled the vertex buffer).
+// the draw being built is dropped instead of aborting the game (issue #1, special stages filled
+// the vertex buffer).
 static bool g_pushOverflow = false;
 
 static void push_draw_command(ShaderDrawCommand data) {
@@ -796,17 +796,11 @@ uint32_t get_sample_count() noexcept {
   return current_render_passes()[g_currentRenderPass].msaaSamples;
 }
 
-std::atomic<uint32_t> g_bindGroupGeneration{0};
-
 void clear_caches() noexcept {
   g_offscreenCache.clear();
   std::lock_guard lock{g_bindGroupCacheMutex};
   g_cachedBindGroups.clear();
-  // Frame interpolation replays captured draws by bind group id: those ids are gone now.
-  g_bindGroupGeneration.fetch_add(1, std::memory_order_acq_rel);
 }
-
-uint32_t bind_group_generation() noexcept { return g_bindGroupGeneration.load(std::memory_order_acquire); }
 
 static OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
   OffscreenCacheKey key{width, height};
@@ -1220,16 +1214,14 @@ static bool wait_for_staging_buffer(size_t slot) {
   }
 }
 
-// Frame interpolation queues in-between frames: 3 frame slots. Without it, 2 in flight as before
-// v0.8 (the third slot let the renderer run a frame further ahead of the display: 60 FPS felt
-// choppier than v0.7, #70).
-bool g_deepFrameQueue = false;
+// 2 frames in flight (a third one let the renderer run a frame further ahead of the display: 60 FPS
+// felt choppier than v0.7, #70).
 
 static size_t acquire_frame_slot() {
   ZoneScopedN("Acquire frame slot");
   const auto waitStart = PresentClock::now();
   while (true) {
-    if (!g_deepFrameQueue && g_frameSlots.free_count() < FrameSlotCount - 1) {
+    if (g_frameSlots.free_count() < FrameSlotCount - 1) {
       wait_for_gpu_progress(std::chrono::microseconds{100});
       continue;
     }
@@ -1258,14 +1250,11 @@ static std::optional<size_t> acquire_mapped_staging_buffer() {
 }
 
 uint64_t g_frameCounter = 0;
-// Frame interpolation presents one game frame several times: its textures keep their texel hashes.
-bool g_texHashHold = false;
 uint64_t g_texHashFrame = 0;
 bool begin_frame() {
   ZoneScoped;
   ++g_frameCounter;
-  if (!g_texHashHold)
-    g_texHashFrame = g_frameCounter;
+  g_texHashFrame = g_frameCounter;
   // pace_frame_start();
   const size_t frameSlot = acquire_frame_slot();
   const auto stagingSlot = acquire_mapped_staging_buffer();
@@ -1420,36 +1409,7 @@ void end_frame(EndFrameCallback callback) {
 uint32_t current_frame() noexcept { return g_frameIndex; }
 
 Viewport current_viewport() noexcept { return g_cachedViewport; }
-// A frame can begin without waiting for the GPU / render worker to free a slot.
-// Frame interpolation: an in-between present only while a frame slot and a staging buffer stay free
-// for the next game frame's present (taking the last one made it wait on the GPU, the game's fences
-// came late and it missed a retrace: a hitch about once a second at 240 Hz).
-bool frame_slot_free() noexcept {
-  return g_frameSlots.free_count() >= 2 && g_stagingSlots.free_count() >= 2;
-}
 ClipRect current_scissor() noexcept { return g_cachedScissor; }
-
-// Frame interpolation: how much vertex / uniform / index / storage data the frame holds so far.
-GeometryMark geometry_mark() {
-  const auto& f = current_frame_packet();
-  return {static_cast<uint32_t>(f.verts.size()), static_cast<uint32_t>(f.uniforms.size()),
-          static_cast<uint32_t>(f.indices.size()), static_cast<uint32_t>(f.storage.size())};
-}
-
-// Right after begin_frame: the previous present's first bytes (up to the mark) are still in the GPU
-// buffers at the same offsets; this frame starts after them and does not copy them again.
-void keep_geometry(const GeometryMark& m) {
-  auto& f = current_frame_packet();
-  const auto keep = [](ByteBuffer& b, uint32_t n, uint32_t& copied) {
-    if (b.size() < n)
-      b.skip(n - b.size());
-    copied = std::max(copied, n);
-  };
-  keep(f.verts, m.verts, f.copied.verts);
-  keep(f.uniforms, m.uniforms, f.copied.uniforms);
-  keep(f.indices, m.indices, f.copied.indices);
-  keep(f.storage, m.storage, f.copied.storage);
-}
 
 static void expire_cached_bind_groups() {
   std::lock_guard lock{g_bindGroupCacheMutex};

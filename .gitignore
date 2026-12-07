@@ -30,3 +30,5 @@ SonicHeroes.ini
 saves/
 !/CMakeLists.txt
 /dist-linux/
+/MUSIC/
+/SFX/

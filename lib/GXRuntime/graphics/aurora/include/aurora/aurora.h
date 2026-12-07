@@ -138,6 +138,8 @@ void aurora_set_background_input(bool value);
 void aurora_set_resampler(AuroraSampler sampler);
 
 AuroraBackend aurora_get_backend();
+// "device (type, vendor) | driver | surface format | BC/swizzle" of the GPU in use; empty before initialization.
+const char* aurora_get_gpu_info();
 const AuroraBackend* aurora_get_available_backends(size_t* count);
 
 #ifdef __cplusplus

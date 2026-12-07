@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mutex>
 #include <string>
 #include "dolphin/pad.h" // For PADDeaZones and PADButtonMapping
 #include "SDL3/SDL_gamepad.h"
@@ -62,6 +63,9 @@ void initialize() noexcept;
 void directinput_probe_poll() noexcept;  // Windows: DirectInput auto mode (#85), each event poll
 void persist_controller_for_player(uint32_t player, const GameController* controller) noexcept;
 extern absl::flat_hash_map<Uint32, GameController> g_GameControllers;
+// Held while g_GameControllers changes (SDL events) and while the game thread reads pads (PADRead and
+// friends): unplugging a controller mid-game used to free it under a running PADRead.
+extern std::recursive_mutex g_GameControllersMutex;
 
 void set_mouse_scroll(float scrollX, float scrollY) noexcept;
 void get_mouse_scroll(float* scrollX, float* scrollY) noexcept;

@@ -33,6 +33,7 @@ using namespace std::string_view_literals;
 namespace aurora::input {
 Module Log("aurora::input");
 absl::flat_hash_map<Uint32, GameController> g_GameControllers;
+std::recursive_mutex g_GameControllersMutex;
 
 namespace {
 constexpr uint32_t kPortPreferencesMagic = SBIG('CPRT');
@@ -209,10 +210,11 @@ void ensure_port_preferences_loaded() {
     return;
   }
 
+  // Sonic Heroes: controller ports only last the session (the 2P Co-op menu moves controllers
+  // between players; every run starts with the default order again). The file keeps the rumble
+  // intensity; ports saved by older builds are read and ignored.
   std::array<PortPreference, PAD_MAX_CONTROLLERS> preferences;
-  if (read_port_preferences_file(preferences)) {
-    g_portPreferences = std::move(preferences);
-  }
+  read_port_preferences_file(preferences);
   g_portPreferencesLoaded = true;
 }
 
@@ -234,9 +236,9 @@ void save_port_preferences() {
   }
 
   bool ok = write_value(file, kPortPreferencesMagic) && write_value(file, kPortPreferencesVersion);
-  for (const auto& preference : g_portPreferences) {
-    const auto state = static_cast<uint8_t>(preference.state);
-    ok = ok && write_value(file, state) && write_identity(file, preference.identity);
+  for (size_t i = 0; i < g_portPreferences.size(); ++i) {
+    const PortPreference unset{};  // ports are not saved (ensure_port_preferences_loaded)
+    ok = ok && write_value(file, static_cast<uint8_t>(unset.state)) && write_identity(file, unset.identity);
   }
   ok = ok && write_value(file, g_devicePreference.rumbleIntensityLow) &&
        write_value(file, g_devicePreference.rumbleIntensityHigh);
@@ -384,6 +386,7 @@ Sint32 get_instance_for_player(uint32_t player) noexcept {
 }
 
 SDL_JoystickID add_controller(SDL_JoystickID which) noexcept {
+  std::lock_guard lock{g_GameControllersMutex};
   auto* ctrl = SDL_OpenGamepad(which);
   if (ctrl != nullptr) {
     GameController controller;
@@ -417,6 +420,7 @@ SDL_JoystickID add_controller(SDL_JoystickID which) noexcept {
 }
 
 void remove_controller(Uint32 instance) noexcept {
+  std::lock_guard lock{g_GameControllersMutex};
   if (auto it = g_GameControllers.find(instance); it != g_GameControllers.end()) {
     Log.info("Removed controller '{}' (instance {})",
              SDL_GetGamepadName(it->second.m_controller) != nullptr ? SDL_GetGamepadName(it->second.m_controller)

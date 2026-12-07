@@ -26,10 +26,6 @@ extern std::uint32_t g_world_draw_count;
 extern std::uint32_t g_movie_draw_count;
 extern std::uint32_t g_still_draw_count;  // full-screen 1024x512 C8 stills ("Try another story!")
 extern std::uint32_t g_logo_draw_count;   // full-screen 640x480 stills (boot logos): always 4:3
-// debugHeroes event player: g_sub_watch on = g_sub_changes counts frames whose subtitle runs differ
-// from the previous frame's (a new line on screen).
-extern bool g_sub_watch;
-extern std::uint32_t g_sub_changes;
 // Running totals of consumed draws / vertices (render thread writes; readers sample).
 extern std::uint64_t g_total_draws;
 extern std::uint64_t g_total_vertices;
@@ -54,13 +50,8 @@ extern bool g_hud_force_4x3;
 // PC options menu open in a stage: the game's 2D draws (pause box, HUD) are dropped, so the
 // frame the menu reads back for its blurred backdrop shows only the scene (set by the runtime).
 extern bool g_hide_ui_2d;
-// Frame interpolation on (> 60 FPS, set by the backend each frame): 3D draws are not merged. It
-// pairs every draw with the same draw of the previous game frame; a merge that groups pieces
-// differently from one frame to the next (animated models) left them unpaired, drawn unblended
-// beside blended neighbours: cracks between pieces and one-frame flicker.
-extern bool g_interp_no_merge_3d;
 // Two draws that can be drawn as one (same state and constants, vertices concatenated, indices
-// rebased): the interpolation merges after pairing (aurora_interp.cpp).
+// rebased).
 struct DrawPlan;
 bool plans_mergeable(const DrawPlan& a, const DrawPlan& b);
 // Smooth (4x edge-directed upscale) the low-resolution textures of 2D/HUD draws.

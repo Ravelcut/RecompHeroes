@@ -353,6 +353,7 @@ struct Launcher {
     float LY(int py) const { return (py - oy) / scale; }
     int lang = 0;
     bool installed = false;
+    fs::path preset_image;  // --disc
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
 
     // Disc selection.
@@ -1215,6 +1216,8 @@ struct Launcher {
             set((HANDLE)-4);  // per-monitor v2 (no-op if already set)
         lang = (std::clamp)(g_settings.language, 0, kLangCount - 1);
         LoadArt(ExeDirectory() / "launcher");
+        if (!preset_image.empty())
+            image = preset_image;
         SetDiscStatus();
         if (Shot())
             return false;
@@ -1244,6 +1247,8 @@ struct Launcher {
         ShowWindow(wnd, SW_SHOW);
         SetForegroundWindow(wnd);
         SetTimer(wnd, kTimerFrame, 16, nullptr);
+        if (!preset_image.empty())
+            Prepare();  // no-op unless it's the right disc
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             TranslateMessage(&msg);
@@ -1263,7 +1268,7 @@ struct Launcher {
 
 }  // namespace
 
-bool RunInstaller(const fs::path& game_dir) {
+bool RunInstaller(const fs::path& game_dir, const fs::path& disc) {
     GdiplusStartupInput input;
     ULONG_PTR token = 0;
     if (GdiplusStartup(&token, &input, nullptr) != Ok)
@@ -1272,6 +1277,7 @@ bool RunInstaller(const fs::path& game_dir) {
     {
         Launcher launcher;
         launcher.game_dir = game_dir;
+        launcher.preset_image = disc;
         installed = launcher.Run();
     }  // artwork (GDI+ objects) released before shutdown
     GdiplusShutdown(token);

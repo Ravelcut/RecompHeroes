@@ -75,18 +75,6 @@ void copy_efb_to_texture(const gxruntime::gxcore::EfbCopyCommand& cmd);
 // format to RGBA8, S13 A3), viewport state, and a queued draw command on the
 // current pass. False = plan not drawable.
 bool submit_draw_plan(const gxruntime::gxcore::DrawPlan& plan);
-// Frame interpolation: record the draw commands of the following submits, replay them later.
-struct Capture;
-Capture* capture_new();
-void capture_free(Capture* c);
-void capture_begin(Capture* c);
-void capture_end();
-bool capture_empty(const Capture* c);
-// vs: other vertex constants for these draws (null: the recorded ones).
-void capture_replay(const Capture* c, const gxruntime::gxcore::VertexShaderConstants* vs);
-// The same with other vertex bytes (same layout and count): meshes the game skins on the CPU.
-void capture_replay_verts(const Capture* c, const gxruntime::gxcore::VertexShaderConstants* vs, const float* verts,
-                          size_t floats);
 // Drop the texture cache + reset its stats (start of a replay run).
 void reset_texture_cache();
 

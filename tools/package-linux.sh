@@ -25,10 +25,17 @@ Primera vez: ejecuta ./SonicHeroes y elige tu imagen de disco de Sonic Heroes US
 Los datos se copian a game/ junto al ejecutable. No se incluye nada del juego.
 
 Requisitos: CPU con AVX2, GPU con Vulkan (Mesa o driver propietario), SDL usa X11 o Wayland.
-Ajustes: SonicHeroes.ini (se crea al arrancar) o F1 dentro del juego.
+Ajustes: SonicHeroes.ini (se crea al arrancar) u Opciones PC (menu Options del juego o pausa > Opciones).
 Partidas: saves/. Caché de shaders: ~/.local/share/Sonic Heroes/.
+Con RecompLauncher es igual: ajustes, partidas, mods y caché en la carpeta del juego (recompdata/ es del launcher).
+Partidas de Dolphin: si la tarjeta no tiene partida de Sonic Heroes se importa sola la de Dolphin
+(~/.local/share/dolphin-emu/GC o ~/.dolphin-emu/GC). También: copia los .gci o MemoryCardA.USA.raw a una
+carpeta import/ junto al ejecutable (en la carpeta del juego con el launcher) y arranca.
+Dos jugadores: con dos mandos, cada uno es un jugador; teclado + mando: Opciones PC > Interfaz > Teclado = Jugador 2.
 EOF
-tar -C "$ROOT/dist-linux" -czf "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz" \
-    SonicHeroes/SonicHeroes SonicHeroes/SonicHeroes.pak SonicHeroes/Launcher.pak SonicHeroes/initial_pipeline_cache.db \
-    SonicHeroes/OFL-Nunito.txt SonicHeroes/OFL-LiberationSans.txt SonicHeroes/LEEME.txt
+# Flat like the Windows zip (RecompLauncher), every entry under ./: the in-game updater (0.9.3 on,
+# updater.cpp) extracts with --strip-components=1, which only drops that ./.
+tar -C "$OUT" -czf "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz" \
+    ./SonicHeroes ./SonicHeroes.pak ./Launcher.pak ./initial_pipeline_cache.db \
+    ./OFL-Nunito.txt ./OFL-LiberationSans.txt ./LEEME.txt ./recomplauncher.json
 ls -la "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz"

@@ -92,19 +92,32 @@ uint8_t g_si_io[128];
 
 bool SiControllerPresent(uint32_t ch) { return ch == 0 || dol_platform_available(); }
 
+// Ports with a controller (or keyboard bindings) behind them. PADRead's return value is the rumble
+// mask (only port 0), not this: used as the connection mask it kept ports 2-4 empty, so a second
+// pad never reached the game (2P mode).
+uint32_t ConnectedMask(const DolPadState pads[4]) {
+    uint32_t m = 1u;  // port 0 always: the game asks for a controller at boot
+    for (uint32_t ch = 1; ch < 4; ch++)
+        if (pads[ch].error == 0)
+            m |= 1u << ch;
+    return m;
+}
+
 // Test automation: SH_AUTOINPUT="13:S;15:S;19:A;24:A,R" presses pad-1 buttons at the given
 // seconds after launch for ~150 ms (A B X Y S=start Z L R U D <=left >=right), no host input needed.
-uint16_t AutoInputButtons() {
+// SH_AUTOINPUT2: same for pad 2 (only while port 2 has a controller, e.g. keyboard_player = 2).
+uint16_t AutoInputButtons(int port = 0) {
     struct Step {
         double t;
         uint16_t buttons;
     };
-    static std::vector<Step> steps;
-    static bool parsed = false;
+    static std::vector<Step> all_steps[2];
+    static bool all_parsed[2] = {};
     static const auto t0 = std::chrono::steady_clock::now();
-    if (!parsed) {
-        parsed = true;
-        if (const char* spec = std::getenv("SH_AUTOINPUT")) {
+    std::vector<Step>& steps = all_steps[port & 1];
+    if (!all_parsed[port & 1]) {
+        all_parsed[port & 1] = true;
+        if (const char* spec = std::getenv(port ? "SH_AUTOINPUT2" : "SH_AUTOINPUT")) {
             std::string all(spec);
             size_t pos = 0;
             while (pos < all.size()) {
@@ -151,17 +164,19 @@ uint16_t AutoInputButtons() {
 // Test automation: SH_AUTOSTICK="20:60:0:100;..." holds pad-1's main stick at (x, y) from second 20
 // to 60 after launch (x/y -127..127, up = +y). Used by the pipeline seed sweep to walk stages.
 // Optional 5th/6th fields hold the C stick (camera): "20:60:0:0:100:0".
-static bool AutoStick(int& x, int& y, int& cx, int& cy) {
+// SH_AUTOSTICK2: same for pad 2 (only while port 2 has a controller).
+static bool AutoStick(int& x, int& y, int& cx, int& cy, int port = 0) {
     struct Hold {
         double from, to;
         int x, y, cx, cy;
     };
-    static std::vector<Hold> holds;
-    static bool parsed = false;
+    static std::vector<Hold> all_holds[2];
+    static bool all_parsed[2] = {};
     static const auto t0 = std::chrono::steady_clock::now();
-    if (!parsed) {
-        parsed = true;
-        if (const char* spec = std::getenv("SH_AUTOSTICK")) {
+    std::vector<Hold>& holds = all_holds[port & 1];
+    if (!all_parsed[port & 1]) {
+        all_parsed[port & 1] = true;
+        if (const char* spec = std::getenv(port ? "SH_AUTOSTICK2" : "SH_AUTOSTICK")) {
             const char* p = spec;
             while (*p) {
                 Hold h{};
@@ -189,10 +204,55 @@ static bool AutoStick(int& x, int& y, int& cx, int& cy) {
     return false;
 }
 
+// Ports with a controller, from the last latch (SiTransfer answers type queries from it: no extra
+// host pad read per SI command).
+static uint32_t g_connected_mask = 1u;
+// Ports whose SI input buffer holds this retrace's latch. The real SI polls twice per field
+// (SIPOLL Y = 2), so a second PADRead later in the frame finds fresh data (RDST). In 2P the game
+// (30 FPS) calls PADRead twice ~1 ms apart: on the GC the slow CPU spaced them past the next poll;
+// here the second one found RDST clear -> PAD_ERR_TRANSFER with zeroed buttons, and every held
+// button turned into a new press each frame (jump repeating). A status read re-arms RDST for a
+// latched port whose data the game already took (same data, as a poll in between would give).
+static uint32_t g_si_latched = 0;
+// SH_PAD_TRACE=1: logs the game's PADStatus (button/err of ports 1-2, DOL 0x8029C1D4) when it
+// changes, and how many times the game read each port's SI buffer since the last retrace.
+static uint32_t g_si_reads[4] = {};
+static void PadTrace() {
+    static const bool on = std::getenv("SH_PAD_TRACE") != nullptr;
+    if (!on || g_base == nullptr)
+        return;
+    static uint32_t last[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}, last_reads = 0xFFFFFFFFu;
+    const uint8_t* st = g_base + 0x8029C1D4u;
+    uint32_t cur[2];
+    for (int ch = 0; ch < 2; ch++)
+        cur[ch] = (uint32_t)st[ch * 12] << 24 | (uint32_t)st[ch * 12 + 1] << 16 | st[ch * 12 + 10];
+    const uint32_t reads = g_si_reads[0] | g_si_reads[1] << 8 | g_connected_mask << 16;
+    if (cur[0] != last[0] || cur[1] != last[1] || reads != last_reads)
+        Log("padtrace: p1 btn %04X err %d | p2 btn %04X err %d | si reads %u/%u conn %X", cur[0] >> 16,
+            (int)(int8_t)cur[0], cur[1] >> 16, (int)(int8_t)cur[1], g_si_reads[0], g_si_reads[1], g_connected_mask);
+    last[0] = cur[0]; last[1] = cur[1]; last_reads = reads;
+    g_si_reads[0] = g_si_reads[1] = g_si_reads[2] = g_si_reads[3] = 0;
+}
+
 void SiLatchPads() {
+    PadTrace();
     DolPadState pads[4] = {};
-    const uint32_t connected = dol_platform_available() ? dol_platform_pad_read(pads) : 1u;
+    uint32_t connected = 1u;
+    if (dol_platform_available()) {
+        ApplyKeyboardPlayer();
+        dol_platform_pad_read(pads);
+        connected = ConnectedMask(pads);
+    }
+    g_connected_mask = connected;
+    g_si_latched = 0;
     pads[0].button |= AutoInputButtons() | SkipIntroButtons();
+    if (connected & 2u) {
+        pads[1].button |= AutoInputButtons(1);
+        if (int sx = 0, sy = 0, cx = 0, cy = 0; AutoStick(sx, sy, cx, cy, 1)) {
+            pads[1].stick_x = static_cast<decltype(pads[1].stick_x)>(sx);
+            pads[1].stick_y = static_cast<decltype(pads[1].stick_y)>(sy);
+        }
+    }
     if (int sx = 0, sy = 0, cx = 0, cy = 0; AutoStick(sx, sy, cx, cy)) {
         pads[0].stick_x = static_cast<decltype(pads[0].stick_x)>(sx);
         pads[0].stick_y = static_cast<decltype(pads[0].stick_y)>(sy);
@@ -217,6 +277,7 @@ void SiLatchPads() {
                         ((uint32_t)(uint8_t)(p.substick_y + 128) << 16) |
                         ((uint32_t)p.trigger_left << 8) | p.trigger_right;
         g_si_status |= 0x20u << (24 - 8 * ch);  // RDST
+        g_si_latched |= 1u << ch;
     }
 }
 
@@ -242,10 +303,8 @@ void SiTransfer() {
     uint8_t resp[16] = {};
     uint32_t resp_len = 0;
     bool present = SiControllerPresent(ch);
-    if (ch != 0) {
-        DolPadState pads[4] = {};
-        present = dol_platform_available() && (dol_platform_pad_read(pads) & (1u << ch));
-    }
+    if (ch != 0)
+        present = dol_platform_available() && (g_connected_mask & (1u << ch)) != 0;
     if (present) {
         switch (cmd) {
         case 0x00:
@@ -283,6 +342,7 @@ uint32_t SiRead(uint32_t off) {
         const uint32_t ch = off / 0xC, r = off % 0xC;
         if (r == 0) return g_si_out[ch];
         if (r == 4) {
+            g_si_reads[ch]++;
             g_si_status &= ~(0x20u << (24 - 8 * ch));
             UpdateSi();
             return g_si_in_h[ch];
@@ -292,7 +352,13 @@ uint32_t SiRead(uint32_t off) {
     switch (off) {
     case 0x30: return g_si_poll;
     case 0x34: return g_si_comcsr;
-    case 0x38: return g_si_status;
+    case 0x38:
+        // Re-arm consumed latches (see g_si_latched). Not with RDST interrupts on: those would refire.
+        if (!(g_si_comcsr & 0x08000000u))
+            for (uint32_t ch = 0; ch < 4; ch++)
+                if ((g_si_latched & (1u << ch)) && (g_si_poll & (0x80u >> ch)))
+                    g_si_status |= 0x20u << (24 - 8 * ch);
+        return g_si_status;
     case 0x3C: return g_si_exilk;
     }
     if (off >= 0x80 && off < 0x100) {

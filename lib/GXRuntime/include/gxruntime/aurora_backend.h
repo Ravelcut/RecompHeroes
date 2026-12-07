@@ -23,6 +23,8 @@ typedef struct AuroraBackendConfig {
     unsigned msaa;
     int backend;  // AuroraBackend (0 = auto); falls back to the default order if it fails
     const char* resources_path;  // read-only files (initial_pipeline_cache.db); null = working directory
+    const char* user_path;   // pad mappings, key bindings; null = SDL_GetPrefPath(app_name)
+    const char* cache_path;  // shader / pipeline caches; null = SDL_GetPrefPath(app_name)
     const void* icon_rgba8;  // window icon, RGBA8 icon_width x icon_height (null = none)
     unsigned icon_width;
     unsigned icon_height;
@@ -48,8 +50,6 @@ void dol_aurora_set_present_callback(void (*callback)(void));
 /* steady_clock time (ns) of the VI retrace the current game frame started at: presents are paced
    from it at 60 FPS (aurora_gx_thread.cpp pace_present). Called on the game thread. */
 void dol_aurora_set_retrace_source(long long (*source)(void));
-// Frame interpolation pace guard: its latest decision (once), nullptr when none.
-const char* dol_aurora_interp_note(void);
 /* Present pacing at 60 FPS (non-zero: on). The runtime turns it on with vsync off. */
 void dol_aurora_set_present_pacing(int on);
 

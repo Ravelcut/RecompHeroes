@@ -88,7 +88,6 @@ void ThreadsInit() {
     if (!g_main_fiber.handle)
         Fatal("ConvertThreadToFiber failed");
     g_current = &g_main_fiber;
-    DebugWatchInit();
 }
 
 void BindContextToCurrentFiber(uint32_t gc) { g_owner[Norm(gc)] = g_current; }

@@ -213,6 +213,42 @@ bool DvdPrepare(const std::filesystem::path& game_dir, const std::filesystem::pa
 
 const std::vector<uint8_t>& DvdFst() { return g_fst; }
 
+namespace {
+// The menus' files (advertise\<language>\*.one, advertise\*.one, the 2P menu's mte_gcn.mtd and
+// null.dff) read once in the background a few seconds after start: the first time a menu opens
+// them, the open no longer waits on a cold disk / the antivirus scan (entering 2P: a 15 ms open
+// inside a 35-75 ms load frame). Only the OS cache keeps them; nothing is held here.
+void PrefetchMenus() {
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        static const char* const kLang[5] = {"E", "G", "F", "S", "I"};  // 0 en, 1 de, 2 fr, 3 es, 4 it
+        const std::filesystem::path files = g_game_dir / "files";
+        std::vector<std::filesystem::path> list;
+        std::error_code ec;
+        for (const auto& dir : {files / "advertise" / kLang[std::clamp(g_settings.language, 0, 4)], files / "advertise"})
+            for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+                if (e.is_regular_file(ec) && e.path().extension() == ".one")
+                    list.push_back(e.path());
+        list.push_back(files / "mte_gcn.mtd");
+        list.push_back(files / "null.dff");
+        std::vector<char> buf(1u << 20);
+        size_t total = 0;
+        const double t0 = PerfSeconds();
+        for (const auto& p : list) {
+            std::ifstream f(p, std::ios::binary);
+            while (f.read(buf.data(), std::streamsize(buf.size())) || f.gcount() > 0) {
+                total += size_t(f.gcount());
+                if (!f)
+                    break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        Log("dvd: menus precargados (%zu archivos, %zu KB, %.0f ms)", list.size(), total / 1024u,
+            (PerfSeconds() - t0) * 1000.0);
+    }).detach();
+}
+}  // namespace
+
 bool DvdInit(const std::filesystem::path& game_dir) {
     g_game_dir = game_dir;
     g_files.clear();
@@ -270,6 +306,7 @@ bool DvdInit(const std::filesystem::path& game_dir) {
     std::sort(g_files.begin(), g_files.end(),
               [](const DiscFile& a, const DiscFile& b) { return a.offset < b.offset; });
     Log("disc: %zu files mapped", g_files.size());
+    PrefetchMenus();
     return true;
 }
 

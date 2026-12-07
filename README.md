@@ -64,7 +64,7 @@ All of the game's PowerPC code (`main.dol` plus its 18 REL modules) is translate
 - Available in English, German, French, Spanish and Italian. Supports full screen.
 
 ### PC Settings menu
-- Built into the game's own **Options** screen. Also opens anytime with **F1** or **Select**.
+- Built into the game's own **Options** screen and the in-stage pause menu (1 and 2 players).
 - **Display:** internal resolution (native or a multiple of 640×480), MSAA, anisotropic filtering, V-Sync, full screen, window size and frame rate.
 - **Interface:** HUD filtering, button icon style (GameCube / Xbox / PlayStation), 2D pillarboxing.
 - **Sound:** per-category volumes.
@@ -83,6 +83,8 @@ All of the game's PowerPC code (`main.dol` plus its 18 REL modules) is translate
 
 ### Other improvements
 - Emulated memory card (`saves/MemoryCardA.raw`), written in the background so saving never stutters.
+- Dolphin saves: while the memory card has no Sonic Heroes save, a save found in Dolphin's folders is imported automatically (once); or drop `.gci` files / a `MemoryCardA.USA.raw` card into an `import/` folder next to the exe (the game's folder with RecompLauncher) (the card is backed up first).
+- Two players: a second controller is player 2; keyboard + controller works too (PC options > Interface > Keyboard = Player 2).
 - High-level emulation of the DSP's AX audio microcode (ADPCM / PCM, envelopes, looping, stereo mix).
 - Keyboard and controller support (SDL3).
 
@@ -94,7 +96,6 @@ All of the game's PowerPC code (`main.dol` plus its 18 REL modules) is translate
 | A / B / X / Y | `J` / `K` / `U` / `I` | Face buttons |
 | Z / L / R | `Q` / `E` / `R` | Triggers / shoulders |
 | Start | `Enter` | Start |
-| PC Settings | `F1` | Select / Back |
 | Full screen | `F11` or `Alt` + `Enter` | |
 
 ## FAQ

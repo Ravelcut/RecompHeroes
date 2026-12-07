@@ -250,6 +250,7 @@ struct Launcher {
 
     // Disc selection.
     fs::path image;
+    fs::path preset_image;  // --disc
     bool disc_ok = false;
     std::string disc_status;
     int status_kind = 0;  // 0 hint, 1 ok, 2 error
@@ -979,6 +980,8 @@ struct Launcher {
 
     bool Run() {
         lang = std::clamp(g_settings.language, 0, kLangCount - 1);
+        if (!preset_image.empty())
+            image = preset_image;
         SetDiscStatus();
         std::vector<uint8_t> ttf;
         LauncherPakFile("Nunito-SemiBold.ttf", ttf);
@@ -1010,6 +1013,8 @@ struct Launcher {
         Paint();
         SDL_ShowWindow(c.Window());
         SDL_RaiseWindow(c.Window());
+        if (!preset_image.empty())
+            Prepare();  // no-op unless it's the right disc
         while (running) {
             SDL_Event e;
             if (SDL_WaitEventTimeout(&e, 16)) {
@@ -1080,7 +1085,8 @@ bool WriteIfDifferent(const fs::path& p, const std::string& text, bool exec) {
 }  // namespace
 
 void EnsureLinuxShortcuts() {
-    if (plat::HasEnv("SH_NO_SHORTCUTS"))
+    // RecompLauncher has its own library entry, and writes nothing outside the game's folder.
+    if (plat::HasEnv("SH_NO_SHORTCUTS") || plat::FromRecompLauncher())
         return;
     const char* home = std::getenv("HOME");
     if (home == nullptr || *home == '\0')
@@ -1116,9 +1122,10 @@ void EnsureLinuxShortcuts() {
             (plat::ExeDir() / "Sonic Heroes.desktop").c_str());
 }
 
-bool RunInstaller(const fs::path& game_dir) {
+bool RunInstaller(const fs::path& game_dir, const fs::path& disc) {
     Launcher launcher;
     launcher.game_dir = game_dir;
+    launcher.preset_image = disc;
     return launcher.Run();
 }
 
