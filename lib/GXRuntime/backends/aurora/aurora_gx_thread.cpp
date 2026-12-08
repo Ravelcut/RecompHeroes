@@ -27,6 +27,29 @@
 
 extern "C" void aurora_backend_present_impl(void);
 
+namespace {
+// Sleeps until t with sub-millisecond precision: a high-resolution waitable timer on Windows (the system
+// waits round to ~1 ms there), sleep_until elsewhere (already precise).
+void precise_sleep_until(std::chrono::steady_clock::time_point t) {
+#if defined(_WIN32)
+    static thread_local HANDLE s_timer =
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    const auto left = t - std::chrono::steady_clock::now();
+    if (left <= std::chrono::steady_clock::duration::zero())
+        return;
+    if (s_timer != nullptr) {
+        LARGE_INTEGER due;
+        due.QuadPart = -static_cast<LONGLONG>(std::chrono::duration_cast<std::chrono::nanoseconds>(left).count() / 100);
+        if (due.QuadPart < 0 && SetWaitableTimerEx(s_timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
+            WaitForSingleObject(s_timer, INFINITE);
+            return;
+        }
+    }
+#endif
+    std::this_thread::sleep_until(t);
+}
+}  // namespace
+
 namespace gx_aurora {
 namespace {
 
@@ -591,7 +614,24 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
                 return v != nullptr ? std::atoi(v) : 0;
             }();
             const auto spin = std::chrono::microseconds(s_spin_us);
-            if (s_spin_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
+            // SH_INTERP_PRECISE (1 por defecto, 0 = no): con interpolación, la espera del sistema va a pasos de
+            // ~1 ms en Windows y el tick salía hasta ~1 ms tarde (desviación del intervalo ~0,7 ms a 240). Se espera
+            // a la variable de condición hasta 1,5 ms antes del tick y el resto con un temporizador de alta
+            // resolución, sin girar (no quita CPU a los demás hilos). Datos de FIFO que lleguen en ese último
+            // tramo esperan al tick (como mucho 1,5 ms).
+            static const int s_precise_us = [] {  // lead in µs (0 = off)
+                const char* v = std::getenv("SH_INTERP_PRECISE");
+                return v != nullptr ? std::atoi(v) : 600;
+            }();
+            if (s_spin_us <= 0 && s_precise_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
+                const auto kLead = std::chrono::microseconds(s_precise_us);
+                g_ready_cv.wait_until(lk, wake - kLead, [] { return !g_ready.empty() || g_game_done; });
+                if (g_ready.empty() && !g_game_done && std::chrono::steady_clock::now() < wake) {
+                    lk.unlock();
+                    precise_sleep_until(wake);
+                    lk.lock();
+                }
+            } else if (s_spin_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
                 g_ready_cv.wait_until(lk, wake - spin, [] { return !g_ready.empty() || g_game_done; });
                 while (g_ready.empty() && !g_game_done && std::chrono::steady_clock::now() < wake) {
                     lk.unlock();
