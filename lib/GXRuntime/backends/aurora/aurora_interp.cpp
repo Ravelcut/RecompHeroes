@@ -18,6 +18,8 @@
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
 
+extern "C" unsigned long long aurora_thread_cycles();
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -183,6 +185,7 @@ float g_snap_dist = 200.f;  // view-space jump (game units) drawn without blendi
 std::uint64_t g_frames = 0, g_paired = 0, g_eligible = 0, g_presents = 0, g_skipped_full = 0;
 // interp.log: render-thread time in first presents / in-between presents, and in-between skips.
 double g_first_ms = 0, g_again_ms = 0, g_first_max = 0, g_again_max = 0;
+unsigned long long g_acyc[2] = {}, g_acyc_n[2] = {};  // SH_WCYC: ciclos de draw_again por paridad
 std::uint64_t g_first_n = 0, g_again_n = 0, g_skip_slot = 0, g_snap_n = 0, g_jump_n = 0;
 std::uint64_t g_repeat_n = 0;  // presents repeating a frame already at alpha 1 (no vsync, interp.log)
 std::uint64_t g_cut_n = 0;  // frames replaced before shown at alpha 1 (presents behind, interp.log)
@@ -1061,6 +1064,12 @@ void pair_frames() {
             g_skip_stale = g_skip_empty = g_skip_begin = 0;
             g_first_ms = g_again_ms = g_first_max = g_again_max = 0;
             g_first_n = g_again_n = g_skip_slot = g_skipped_full = g_snap_n = g_jump_n = 0;
+            if (g_acyc_n[0] + g_acyc_n[1] != 0) {  // SH_WCYC: ciclos del hilo render por present intermedio
+                std::fprintf(s_f, "    again kcyc: par 0 %.1f x%llu | par 1 %.1f x%llu\n",
+                             g_acyc_n[0] ? g_acyc[0] / 1000.0 / double(g_acyc_n[0]) : 0.0, g_acyc_n[0],
+                             g_acyc_n[1] ? g_acyc[1] / 1000.0 / double(g_acyc_n[1]) : 0.0, g_acyc_n[1]);
+                g_acyc[0] = g_acyc[1] = g_acyc_n[0] = g_acyc_n[1] = 0;
+            }
             std::fflush(s_f);
         }
     }
@@ -2005,7 +2014,14 @@ void pump() {
         g_first_max = std::max(g_first_max, ms);
         ++g_first_n;
     } else {
+        static const bool s_wcyc = std::getenv("SH_WCYC") != nullptr;
+        const unsigned par = static_cast<unsigned>(g_presents & 1u);
+        const unsigned long long c0 = s_wcyc ? aurora_thread_cycles() : 0;
         draw_again(alpha);
+        if (s_wcyc) {
+            g_acyc[par] += aurora_thread_cycles() - c0;
+            ++g_acyc_n[par];
+        }
         const double ms = ms_between(now, Clock::now());
         g_again_ms += ms;
         g_again_max = std::max(g_again_max, ms);

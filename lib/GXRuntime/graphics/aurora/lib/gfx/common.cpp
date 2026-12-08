@@ -65,8 +65,11 @@ static std::string pass_label(std::string_view kind) {
 
 constexpr uint64_t StagingBufferSize = UniformBufferSize + VertexBufferSize + IndexBufferSize + StorageBufferSize +
                                        (UseTextureBuffer ? TextureUploadSize : 0);
-constexpr size_t FrameSlotCount = 3;  // 3: one always free for a game frame while interpolation queues an in-between one
-constexpr size_t StagingBufferCount = FrameSlotCount + 2;  // 5 x 76 MB, as with 2 frame slots
+// 4: without interpolation a frame still waits until at most one is in use (as with 3). With it, an
+// in-between present still leaves one free for the game frame, and up to three can be in flight
+// (SH_INTERP_DEPTH, frame_slot_free).
+constexpr size_t FrameSlotCount = 4;
+constexpr size_t StagingBufferCount = 5;  // 5 x 76 MB, as with 2 and 3 frame slots
 
 struct StagingHighWater {
   uint32_t verts = 0;
@@ -1501,8 +1504,16 @@ Viewport current_viewport() noexcept { return g_cachedViewport; }
 // Frame interpolation: an in-between present only while a frame slot and a staging buffer stay free
 // for the next game frame's present (taking the last one made it wait on the GPU, the game's fences
 // came late and it missed a retrace: a hitch about once a second at 240 Hz).
+// SH_INTERP_DEPTH (1 por defecto): dos presents intermedios en cola como mucho (el hilo render prepara uno
+// mientras el worker y el hilo de envío llevan los dos anteriores); 0 = uno, como con 3 slots; 2 = uno u
+// otro según la paridad del present (verificación). Los presents de los frames de juego no cambian.
 bool frame_slot_free() noexcept {
-  return g_frameSlots.free_count() >= 2 && g_stagingSlots.free_count() >= 2;
+  static const int s_depth = [] {
+    const char* v = std::getenv("SH_INTERP_DEPTH");
+    return v != nullptr ? std::atoi(v) : 1;
+  }();
+  const bool two = s_depth == 1 || (s_depth == 2 && (g_frameIndex & 1u) != 0);
+  return g_frameSlots.free_count() >= (two ? 2u : 3u) && g_stagingSlots.free_count() >= 2;
 }
 ClipRect current_scissor() noexcept { return g_cachedScissor; }
 

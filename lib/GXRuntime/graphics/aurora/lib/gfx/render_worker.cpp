@@ -465,6 +465,9 @@ bool is_idle() noexcept { return g_pendingItems.load(std::memory_order_acquire) 
 
 } // namespace aurora::gfx::render_worker
 
+// Ciclos de CPU del hilo que llama (SH_WCYC; aurora_interp mide draw_again por paridad).
+extern "C" unsigned long long aurora_thread_cycles() { return aurora::gfx::render_worker::thread_cycles(); }
+
 // OS thread id of the render worker (Windows; 0 elsewhere): the sampling profiler (SH_PROF ...:worker).
 extern "C" unsigned long aurora_render_worker_tid() {
   return aurora::gfx::render_worker::g_workerOsTid.load(std::memory_order_relaxed);
