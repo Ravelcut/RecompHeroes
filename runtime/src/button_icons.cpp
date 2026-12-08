@@ -113,6 +113,11 @@ int ResolveStyle(int setting) {
     }
 }
 
+// Flat button look shared with the PNGs in SonicHeroes.pak (menu/buttons, buttons): one rim, one
+// body colour, no shine or shadow.
+constexpr uint32_t kRim = 0x0C0C10, kBody = 0x22242C, kLabel = 0xDEDEE4;
+constexpr float kRimK = 0.055f;  // rim width / diameter
+
 uint32_t FaceColor(int style, Face f) {
     if (style == 2) {
         switch (f) {
@@ -141,26 +146,19 @@ using Gfx = Graphics;
 // One round button of diameter d centred at (cx, cy).
 void DrawButton(Graphics& g, float cx, float cy, float d, int style, Face face) {
     const float r = d / 2.f;
-    // Drop shadow, body, rim.
-    SolidBrush shadow(Argb(0x000000, 90));
-    g.FillEllipse(&shadow, cx - r + d * 0.03f, cy - r + d * 0.06f, d, d);
-    GraphicsPath body;
-    body.AddEllipse(cx - r, cy - r, d, d);
-    PathGradientBrush shade(&body);
-    shade.SetCenterPoint(PointF(cx - r * 0.3f, cy - r * 0.4f));
-    shade.SetCenterColor(Argb(0x4A505A));
-    Color edge = Argb(0x15171B);
-    INT n = 1;
-    shade.SetSurroundColors(&edge, &n);
-    g.FillPath(&shade, &body);
-    Pen rim(Argb(0x0A0B0D), d * 0.05f);
-    g.DrawEllipse(&rim, cx - r + d * 0.025f, cy - r + d * 0.025f, d * 0.95f, d * 0.95f);
+    // Flat: rim, then the body inset by the rim width (no shadow, no shading; same look as the
+    // icons in SonicHeroes.pak).
+    SolidBrush rim(Argb(kRim));
+    g.FillEllipse(&rim, cx - r, cy - r, d, d);
+    const float ri = r - d * kRimK;
+    SolidBrush body(Argb(kBody));
+    g.FillEllipse(&body, cx - ri, cy - ri, 2 * ri, 2 * ri);
 
     const Color c = Argb(FaceColor(style, face));
     if (style == 2) {
         static const wchar_t* kLetters[] = {L"A", L"B", L"X", L"Y"};
         FontFamily family(L"Segoe UI");
-        Font font(&family, d * 0.62f, FontStyleBold, UnitPixel);
+        Font font(&family, d * 0.56f, FontStyleBold, UnitPixel);
         StringFormat fmt;
         fmt.SetAlignment(StringAlignmentCenter);
         fmt.SetLineAlignment(StringAlignmentCenter);
@@ -168,8 +166,8 @@ void DrawButton(Graphics& g, float cx, float cy, float d, int style, Face face) 
         g.DrawString(kLetters[(int)face], 1, &font, RectF(cx - r, cy - r + d * 0.02f, d, d), &fmt, &brush);
         return;
     }
-    const float s = d * 0.27f;  // symbol half-size
-    Pen pen(c, d * 0.085f);
+    const float s = d * 0.24f;  // symbol half-size
+    Pen pen(c, d * 0.08f);
     pen.SetLineJoin(LineJoinRound);
     pen.SetStartCap(LineCapRound);
     pen.SetEndCap(LineCapRound);
@@ -199,25 +197,16 @@ void DrawShoulder(Graphics& g, float w, float h, int style) {
     body.AddArc(x, y, 2 * r, ch, 90.f, 180.f);
     body.AddArc(x + cw - 2 * r, y, 2 * r, ch, 270.f, 180.f);
     body.CloseFigure();
-    SolidBrush shadow(Argb(0x000000, 90));
-    {
-        Matrix off;
-        off.Translate(w * 0.01f, h * 0.05f);
-        GraphicsPath sh;
-        sh.AddPath(&body, FALSE);
-        sh.Transform(&off);
-        g.FillPath(&shadow, &sh);
-    }
-    LinearGradientBrush shade(PointF(0, y), PointF(0, y + ch), Argb(0x4A505A), Argb(0x15171B));
-    g.FillPath(&shade, &body);
-    Pen rim(Argb(0x0A0B0D), h * 0.05f);
+    SolidBrush fill(Argb(kBody));
+    g.FillPath(&fill, &body);
+    Pen rim(Argb(kRim), h * 0.06f);
     g.DrawPath(&rim, &body);
     FontFamily family(L"Segoe UI");
     Font font(&family, ch * 0.62f, FontStyleBold, UnitPixel);
     StringFormat fmt;
     fmt.SetAlignment(StringAlignmentCenter);
     fmt.SetLineAlignment(StringAlignmentCenter);
-    SolidBrush brush(Argb(0xF2F2F2));
+    SolidBrush brush(Argb(kLabel));
     const wchar_t* label = style == 2 ? L"RB" : L"R1";
     g.DrawString(label, 2, &font, RectF(x, y + ch * 0.02f, cw, ch), &fmt, &brush);
 }
@@ -279,10 +268,6 @@ struct Rgba {
 
 Rgba Argb(uint32_t rgb, int a = 255) {
     return {((rgb >> 16) & 255) / 255.f, ((rgb >> 8) & 255) / 255.f, (rgb & 255) / 255.f, a / 255.f};
-}
-
-Rgba Mix(const Rgba& a, const Rgba& b, float t) {
-    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
 }
 
 float SegDist(float px, float py, float ax, float ay, float bx, float by) {
@@ -418,34 +403,19 @@ void DrawLabel(Canvas& g, const char* s, float em, float rx, float ry, float rw,
 // One round button of diameter d centred at (cx, cy).
 void DrawButton(Canvas& g, float cx, float cy, float d, int style, Face face) {
     const float r = d / 2.f;
-    // Drop shadow, body (radial shade from an off-centre highlight), rim.
-    const float sx = cx + d * 0.03f, sy = cy + d * 0.06f;
-    g.Fill([&](float x, float y) { return std::hypot(x - sx, y - sy) - r; }, Argb(0x000000, 90));
-    const float hx = cx - r * 0.3f, hy = cy - r * 0.4f;
-    const Rgba centre = Argb(0x4A505A), edge = Argb(0x15171B);
-    g.Fill([&](float x, float y) { return std::hypot(x - cx, y - cy) - r; },
-           [&](float x, float y) {
-               // PathGradientBrush: centre colour at the highlight, edge colour on the circle, linear
-               // along each ray from the highlight.
-               const float dx = x - hx, dy = y - hy, len = std::hypot(dx, dy);
-               if (len < 1e-4f)
-                   return centre;
-               const float ux = dx / len, uy = dy / len, ox = hx - cx, oy = hy - cy;
-               const float b = ux * ox + uy * oy, c = ox * ox + oy * oy - r * r;
-               const float reach = -b + std::sqrt((std::max)(b * b - c, 0.f));
-               return Mix(centre, edge, reach > 0.f ? (std::min)(len / reach, 1.f) : 1.f);
-           });
-    g.Fill([&](float x, float y) { return std::fabs(std::hypot(x - cx, y - cy) - d * 0.475f) - d * 0.025f; },
-           Argb(0x0A0B0D));
+    // Flat: rim, then the body inset by the rim width (no shadow, no shading; same look as the
+    // icons in SonicHeroes.pak).
+    g.Fill([&](float x, float y) { return std::hypot(x - cx, y - cy) - r; }, Argb(kRim));
+    g.Fill([&](float x, float y) { return std::hypot(x - cx, y - cy) - (r - d * kRimK); }, Argb(kBody));
 
     const Rgba c = Argb(FaceColor(style, face));
     if (style == 2) {
         static const char* kLetters[] = {"A", "B", "X", "Y"};
-        DrawLabel(g, kLetters[(int)face], d * 0.62f, cx - r, cy - r + d * 0.02f, d, d, c);
+        DrawLabel(g, kLetters[(int)face], d * 0.56f, cx - r, cy - r + d * 0.02f, d, d, c);
         return;
     }
-    const float s = d * 0.27f;      // symbol half-size
-    const float hw = d * 0.0425f;   // half pen width
+    const float s = d * 0.24f;    // symbol half-size
+    const float hw = d * 0.04f;   // half pen width
     switch (face) {
     case Face::South:
         g.Fill([&](float x, float y) {
@@ -485,13 +455,10 @@ void DrawShoulder(Canvas& g, float w, float h, int style) {
     const float m = h * 0.06f, x = m, y = m, cw = w - 2 * m, ch = h - 2 * m, r = ch / 2.f;
     const float ax = x + r, bx = (std::max)(x + cw - r, x + r), ay = y + r;
     auto body = [&](float px, float py) { return SegDist(px, py, ax, ay, bx, ay) - r; };
-    const float ox = w * 0.01f, oy = h * 0.05f;
-    g.Fill([&](float px, float py) { return body(px - ox, py - oy); }, Argb(0x000000, 90));
-    const Rgba top = Argb(0x4A505A), bottom = Argb(0x15171B);
-    g.Fill(body, [&](float, float py) { return Mix(top, bottom, std::clamp((py - y) / ch, 0.f, 1.f)); });
-    const float hw = h * 0.025f;
-    g.Fill([&](float px, float py) { return std::fabs(body(px, py)) - hw; }, Argb(0x0A0B0D));
-    DrawLabel(g, style == 2 ? "RB" : "R1", ch * 0.62f, x, y + ch * 0.02f, cw, ch, Argb(0xF2F2F2));
+    g.Fill(body, Argb(kBody));
+    const float hw = h * 0.03f;
+    g.Fill([&](float px, float py) { return std::fabs(body(px, py)) - hw; }, Argb(kRim));
+    DrawLabel(g, style == 2 ? "RB" : "R1", ch * 0.62f, x, y + ch * 0.02f, cw, ch, Argb(kLabel));
 }
 
 template <typename Fn>
