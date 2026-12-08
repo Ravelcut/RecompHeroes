@@ -28,6 +28,26 @@ void reset_texture_cache();
 }
 #endif
 
+#if GXRUNTIME_HAS_AURORA_RECOMP
+// Frame interpolation (aurora_interp.cpp): extra presents between game frames.
+namespace gx_aurora::interp {
+bool wanted();
+// Render thread, about once a second: refresh of the window's display (limits the rate on Linux).
+void note_display_hz(int hz);
+bool active();
+// Active and paced by the display (FIFO vsync): off when the rate is above the refresh and the surface
+// can present without waiting (then mailbox / immediate, the rate kept).
+bool needs_vsync();
+void set_active(bool on);
+void record_plan(const gxruntime::gxcore::DrawPlan& plan);
+void record_copy(const gxruntime::gxcore::EfbCopyCommand& cmd);
+void frame_complete();
+void note_retrace(std::int64_t steady_ns);  // the VI retrace (steady_clock ns) of the frame being presented
+void pump();
+std::chrono::steady_clock::time_point deadline(std::chrono::steady_clock::time_point fallback);
+}
+#endif
+
 namespace gx_aurora {
 
 extern bool g_initialized;
@@ -156,6 +176,7 @@ void poll_events();
 
 // Threaded GX (aurora_gx_thread.cpp).
 bool gx_thread_active();
+bool gx_game_blocked();  // the game thread waits on the render thread (sync, frame in flight, fence)
 void gx_thread_write(u64 value, u8 size);
 void gx_thread_display_list(const void* data, u32 size);
 void gx_thread_present();

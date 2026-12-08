@@ -201,6 +201,7 @@ void RelLinked(uint32_t header, uint32_t bss) {
         PerfRel("link", m->name);
         ApplyHudMode();
         ApplyRingLod();
+        ApplyFrameRate();
         return;
     }
     Fatal("OSLink: module id %u (code size %X) was not recompiled", id, sizes[2]);
@@ -214,6 +215,7 @@ void RelUnlinked(uint32_t header) {
             PerfRel("unlink", r.module->name);
         }
     ApplyHudMode();
+    ApplyFrameRate();
 }
 
 // A level is running while one of the stageNND modules is linked; menus, team select, videos and

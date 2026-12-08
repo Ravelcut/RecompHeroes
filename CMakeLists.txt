@@ -108,7 +108,7 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         endif()
         target_include_directories(${name} PRIVATE runtime/include runtime/src)
         # Release version (updater.cpp compares it with the latest GitHub release): bump per release.
-        target_compile_definitions(${name} PRIVATE SH_VERSION="0.9.4")
+        target_compile_definitions(${name} PRIVATE SH_VERSION="0.9.5")
         target_link_libraries(${name} PRIVATE sh_ppc sh_disc GXRuntime::runtime GXRuntime::aurora zstd::libzstd)
         if(WIN32)
             target_link_libraries(${name} PRIVATE winmm comctl32 comdlg32 gdiplus bcrypt dwmapi dbghelp shell32)

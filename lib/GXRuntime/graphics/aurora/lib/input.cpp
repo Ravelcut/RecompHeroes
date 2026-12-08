@@ -32,6 +32,13 @@ using namespace std::string_view_literals;
 
 namespace aurora::input {
 Module Log("aurora::input");
+// Controller lines reach the game's log whatever aurora's log level (its default drops info):
+// RecompLauncher reports carry only that file (aurora_backend.cpp log_callback forwards this module).
+template <typename... T>
+void Note(fmt::format_string<T...> fmt, T&&... args) noexcept {
+  const std::string m = fmt::format(fmt, std::forward<T>(args)...);
+  log_internal(LOG_INFO, "aurora::input", m.c_str(), static_cast<unsigned int>(m.size()));
+}
 absl::flat_hash_map<Uint32, GameController> g_GameControllers;
 std::recursive_mutex g_GameControllersMutex;
 
@@ -408,7 +415,7 @@ SDL_JoystickID add_controller(SDL_JoystickID which) noexcept {
     controller.m_hasRumble = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, true);
     controller.m_hasRgbLed = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false);
     SDL_JoystickID instance = SDL_GetJoystickID(SDL_GetGamepadJoystick(ctrl));
-    Log.info("Added controller '{}' (instance {}, vid {:04x}, pid {:04x}, type {})",
+    Note("Added controller '{}' (instance {}, vid {:04x}, pid {:04x}, type {})",
              SDL_GetGamepadName(ctrl) != nullptr ? SDL_GetGamepadName(ctrl) : "unknown", instance, controller.m_vid,
              controller.m_pid, static_cast<int>(SDL_GetGamepadType(ctrl)));
     g_GameControllers[instance] = controller;
@@ -422,7 +429,7 @@ SDL_JoystickID add_controller(SDL_JoystickID which) noexcept {
 void remove_controller(Uint32 instance) noexcept {
   std::lock_guard lock{g_GameControllersMutex};
   if (auto it = g_GameControllers.find(instance); it != g_GameControllers.end()) {
-    Log.info("Removed controller '{}' (instance {})",
+    Note("Removed controller '{}' (instance {})",
              SDL_GetGamepadName(it->second.m_controller) != nullptr ? SDL_GetGamepadName(it->second.m_controller)
                                                                     : "unknown",
              instance);
@@ -571,7 +578,7 @@ void directinput_probe_poll() noexcept {
   int sdl = 0;
   SDL_free(SDL_GetJoysticks(&sdl));
   const int di = g_diCount.load();
-  Log.info("DirectInput: {} mandos, SDL sin DirectInput: {}", di, sdl);
+  Note("DirectInput: {} mandos, SDL sin DirectInput: {}", di, sdl);
   if (di > sdl) {
     constexpr SDL_InitFlags kFlags = SDL_INIT_HAPTIC | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_SENSOR;
     SDL_QuitSubSystem(kFlags);
@@ -583,6 +590,52 @@ void directinput_probe_poll() noexcept {
 #else
 void directinput_probe_poll() noexcept {}
 #endif
+
+// Steam Input: when Steam starts RecompLauncher with it on, Steam's environment tells SDL to hide the
+// real pads (SDL_GAMECONTROLLER_IGNORE_DEVICES / _EXCEPT) and use Steam's virtual one. The game runs as
+// the launcher's child, where that virtual pad may never show up: no pad at all (a DualSense not seen,
+// report 190476). No pad 3 s after start with that filter set: the filter goes, pads are listed again.
+namespace {
+Uint64 g_steamFilterStart = 0;
+bool g_steamFilterDone = false;
+bool env_set(const char* name) {
+  const char* v = SDL_getenv(name);
+  return v != nullptr && *v != '\0';
+}
+} // namespace
+
+void steam_filter_poll() noexcept {
+  if (g_steamFilterDone)
+    return;
+#ifdef _WIN32
+  const auto di = static_cast<DiProbe>(g_diProbe.load());
+  if (di == DiProbe::Running || di == DiProbe::Found)
+    return;  // DirectInput's restart (if any) first
+#endif
+  const Uint64 now = SDL_GetTicks();
+  if (g_steamFilterStart == 0) {
+    g_steamFilterStart = now;
+    return;
+  }
+  if (now - g_steamFilterStart < 3000)
+    return;
+  g_steamFilterDone = true;
+  if (!env_set(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES) && !env_set(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT))
+    return;
+  {
+    std::lock_guard lock{g_GameControllersMutex};
+    if (!g_GameControllers.empty())
+      return;
+  }
+  Note("Ningun mando en 3 s con el filtro de Steam Input (SDL_GAMECONTROLLER_IGNORE_DEVICES): se quita y se "
+           "buscan los mandos otra vez");
+  SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
+  SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "", SDL_HINT_OVERRIDE);
+  constexpr SDL_InitFlags kFlags = SDL_INIT_HAPTIC | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_SENSOR;
+  SDL_QuitSubSystem(kFlags);
+  if (!SDL_InitSubSystem(kFlags))
+    Log.error("Reinicio de mandos sin el filtro de Steam fallo: {}", SDL_GetError());
+}
 
 void initialize() noexcept {
 #ifdef _WIN32
@@ -602,6 +655,13 @@ void initialize() noexcept {
    * as expected */
   ASSERT(SDL_Init(SDL_INIT_HAPTIC | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_SENSOR),
          "Failed to initialize SDL subsystems: {}", SDL_GetError());
+  const int v = SDL_GetVersion();
+  Note("SDL {}.{}.{}; filtro de mandos de Steam Input: {}; mando virtual de Steam permitido: {}",
+           SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v), SDL_VERSIONNUM_MICRO(v),
+           env_set(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES) || env_set(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT)
+               ? "si"
+               : "no",
+           env_set("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD") ? "si" : "no");
 }
 
 struct MouseScrollStatus {

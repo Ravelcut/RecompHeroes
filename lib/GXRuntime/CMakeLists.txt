@@ -83,6 +83,7 @@ if(GXRUNTIME_ENABLE_AURORA)
         backends/aurora/aurora_backend.cpp
         backends/aurora/aurora_graphics.cpp
         backends/aurora/aurora_gx_thread.cpp
+        backends/aurora/aurora_interp.cpp
         backends/aurora/aurora_audio.cpp
         backends/aurora/aurora_input.cpp
     )

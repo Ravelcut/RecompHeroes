@@ -36,6 +36,7 @@ extern "C" struct AuroraRecompMenu {
   int* subtitle_bg;           // band behind the subtitles: 0 none, 1 translucent, 2 black
   int* subtitle_size;         // subtitle size, percent (50..100)
   bool* nitpick_ring_lod;     // Nitpick: rings keep the full model far away (no low-poly ring)
+  int* frame_rate;            // presents per second: 60 original, more = frame interpolation
   bool* pad_led;              // controller light bar in the team's colours
   bool* skip_intro;           // Otros: boot past the logos and PRESS START, the save loaded, to the main menu
   bool* menus_4x3;            // 16:9: menus (outside levels) in 4:3 with side bars; pillarbox_2d = videos

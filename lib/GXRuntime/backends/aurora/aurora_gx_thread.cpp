@@ -88,7 +88,7 @@ double g_perf_ms[2] = {};
 std::atomic<std::uint32_t> g_fence_count{0};
 std::atomic<std::uint64_t> g_fence_total_us{0};
 std::atomic<std::uint64_t> g_fence_max_us{0};
-// Hang watchdog (runtime): render loop heartbeat and what it is doing (0 waiting, 1 between chunks,
+// Hang watchdog (runtime): render loop heartbeat and what it is doing (0 waiting, 1 interpolation,
 // 2 GX chunk, 3 window events).
 std::atomic<std::uint64_t> g_render_beat{0};
 std::atomic<int> g_render_phase{0};
@@ -124,14 +124,14 @@ void feed_piece(const std::uint8_t* p, std::size_t n);
 // refreshes (held 2, 3 or 4 refreshes: a choppy 60, #70). With vsync on, the swap chain's wait
 // already ties presents to the display: off. The point is when frames have been ready lately (95th
 // percentile of the last 64) plus 1 ms, at most 9 ms (Linux 14) after the retrace; a frame ready later is
-// presented at once. The wait ignores the game
+// presented at once. Not while interpolating (it has its own clock). The wait ignores the game
 // waiting on this thread (it does GXDrawDone right after each frame and then idles until the next
 // retrace), but when the game misses a retrace (loading, heavy scenes) pacing pauses for a second:
 // holding a busy game slowed it down (a load spike once held every frame ~14 ms for 20 s).
 double pace_wait(std::int64_t retrace_ns, std::int64_t now_ns, double* lat_out);
 
 void pace_present(std::int64_t retrace_ns, std::int64_t handed_ns) {
-    if (!g_pace_presents.load(std::memory_order_relaxed) || retrace_ns == 0 || g_should_quit)
+    if (!g_pace_presents.load(std::memory_order_relaxed) || retrace_ns == 0 || interp::active() || g_should_quit)
         return;
     using namespace std::chrono;
     const std::int64_t now_ns = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
@@ -336,6 +336,7 @@ void process(GxChunk& c) {
         switch (ev.type) {
         case GxEventType::Present: {
             pace_present(ev.issued_ns, static_cast<std::int64_t>(ev.sync_id));
+            interp::note_retrace(ev.issued_ns);
             const auto t = PerfClock::now();
             aurora_backend_present_impl();
             g_perf_ms[1] += ms_since(t);
@@ -373,6 +374,13 @@ void process(GxChunk& c) {
 }  // namespace
 
 bool gx_thread_active() { return g_active.load(std::memory_order_relaxed); }
+
+// Frame interpolation draws its in-between frames only while this is false: the game's own
+// frames come first (an in-between frame while the game waits slowed the game below 60): present
+// and sync waits, and queued fences (GXDrawDone: the game's threads sleep until the callback).
+bool gx_game_blocked() {
+    return g_game_waiting.load(std::memory_order_relaxed) > 0 || g_fences_pending.load(std::memory_order_relaxed) > 0;
+}
 
 void gx_thread_write(u64 value, u8 size) {
     std::vector<std::uint8_t>& f = g_cur->fifo;
@@ -558,7 +566,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
         g_render_phase.store(0, std::memory_order_relaxed);
         {
             std::unique_lock lk(g_mutex);
-            const auto wake = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+            const auto wake = interp::deadline(std::chrono::steady_clock::now() + std::chrono::milliseconds(50));
             g_ready_cv.wait_until(lk, wake, [] { return !g_ready.empty() || g_game_done; });
             if (!g_ready.empty()) {
                 c = std::move(g_ready.front());
@@ -568,6 +576,8 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
             }
         }
         g_render_phase.store(1, std::memory_order_relaxed);
+        if (!c)
+            interp::pump();  // frame interpolation: an in-between frame now, if due (game work first)
         if (!c) {
             keep_responsive();
             if (g_should_quit)
@@ -580,6 +590,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
         g_render_phase.store(2, std::memory_order_relaxed);
         process(*c);
         g_render_phase.store(1, std::memory_order_relaxed);
+        interp::pump();
         if (had_present)
             last_present = last_poll = std::chrono::steady_clock::now();  // the present polled
         else

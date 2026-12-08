@@ -233,6 +233,7 @@ const AuroraEvent* poll_events() {
   // Clear out the previous scroll values to prevent ghost input
   input::set_mouse_scroll(0, 0);
   input::directinput_probe_poll();
+  input::steam_filter_poll();
   if (is_paused()) {
     ZoneScopedN("SDL_WaitEvent (paused)");
     if (SDL_WaitEvent(&event)) {

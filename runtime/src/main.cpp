@@ -48,6 +48,7 @@ extern "C" {
 extern "C" void dol_aurora_render_status(unsigned long long* beat, int* phase);  // aurora_gx_thread.cpp
 extern "C" unsigned long dol_aurora_render_tid();
 extern "C" unsigned long dol_aurora_game_tid();
+extern "C" unsigned long aurora_render_worker_tid();
 
 namespace sh {
 // Game-thread beat (debug tools, each game frame): the render watchdog cannot see a game thread stuck
@@ -303,9 +304,10 @@ void StartSampler() {
     if (std::sscanf(env, "%lf:%lf:%15s", &start, &secs, which) < 2)
         return;
     const bool game = std::strcmp(which, "game") == 0;
-    std::thread([start, secs, game] {
+    const bool worker = std::strcmp(which, "worker") == 0;
+    std::thread([start, secs, game, worker] {
         std::this_thread::sleep_for(std::chrono::milliseconds(int(start * 1000)));
-        const unsigned long tid = game ? dol_aurora_game_tid() : dol_aurora_render_tid();
+        const unsigned long tid = game ? dol_aurora_game_tid() : worker ? aurora_render_worker_tid() : dol_aurora_render_tid();
         HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
         if (th == nullptr)
             return;
@@ -323,18 +325,21 @@ void StartSampler() {
                 CONTEXT ctx{};
                 ctx.ContextFlags = CONTEXT_FULL;
                 if (GetThreadContext(th, &ctx)) {
-                    STACKFRAME64 f{};
-                    f.AddrPC.Offset = ctx.Rip;
-                    f.AddrPC.Mode = AddrModeFlat;
-                    f.AddrFrame.Offset = ctx.Rbp;
-                    f.AddrFrame.Mode = AddrModeFlat;
-                    f.AddrStack.Offset = ctx.Rsp;
-                    f.AddrStack.Mode = AddrModeFlat;
-                    for (int n = 0; n < 24 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, proc, th, &f, &ctx, nullptr,
-                                                          SymFunctionTableAccess64, SymGetModuleBase64, nullptr) &&
-                                    f.AddrPC.Offset != 0;
-                         ++n)
-                        pcs[n] = f.AddrPC.Offset;
+                    // Unwind with the OS tables (no dbghelp, no allocation): StackWalk64 while the
+                    // thread was suspended inside the heap or dbghelp could deadlock the sampler.
+                    for (int n = 0; n < 24 && ctx.Rip != 0; ++n) {
+                        pcs[n] = ctx.Rip;
+                        DWORD64 base = 0;
+                        PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
+                        if (fe == nullptr) {  // leaf: return address on top of the stack
+                            ctx.Rip = *reinterpret_cast<const DWORD64*>(ctx.Rsp);
+                            ctx.Rsp += 8;
+                        } else {
+                            void* hd = nullptr;
+                            DWORD64 ef = 0;
+                            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fe, &ctx, &hd, &ef, nullptr);
+                        }
+                    }
                 }
                 ResumeThread(th);
                 samples.push_back(pcs);
@@ -575,11 +580,14 @@ static int RunGame();
 // Aurora's static main library expects this symbol; the Windows entry point below is used.
 static int RunGameImpl();
 static std::filesystem::path g_start_dir;  // working folder at launch (relative --disc paths)
+extern "C" void (*gx_aurora_log_sink)(const char* line);  // aurora_backend.cpp
+
 static int RunGame() {
     {
         std::error_code ec;
         g_start_dir = std::filesystem::current_path(ec);
     }
+    gx_aurora_log_sink = [](const char* line) { sh::Log("%s", line); };  // controller lines in the log
     // RecompLauncher: files opened by a relative name (renderer_errors.log and the opt-in debug logs)
     // land in the game's folder, never in usr/bin, whatever folder the launcher starts in.
     if (const std::filesystem::path d = plat::LauncherGameDir(); !d.empty()) {

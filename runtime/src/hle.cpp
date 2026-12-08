@@ -264,6 +264,8 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     sh::PadLedFrame();
     sh::CoopFrame();
     sh::SkipIntroFrame();
+    if (const char* note = dol_aurora_interp_note())  // pace guard decisions (#96)
+        Log("%s", note);
     g_present_count++;
     if (dol_platform_available()) {
         dol_platform_present();

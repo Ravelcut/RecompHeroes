@@ -5,9 +5,13 @@
 #include "../webgpu/gpu.hpp"
 #include "../webgpu/gpu_prof.hpp"
 #include "texture.hpp"
+#include "render_worker.hpp"
 #include "../gx/gx_fmt.hpp"
 
 #include <absl/container/flat_hash_map.h>
+
+#include <cstdlib>
+#include <vector>
 
 #include "texture_convert.hpp"
 
@@ -335,12 +339,27 @@ static constexpr std::array DepthConvPipelines{
     ConvPipeline{GX_TF_Z24X8, FragZ24X8, wgpu::TextureFormat::RGBA8Unorm, "TexCopyConv Z24X8"},
 };
 
-static wgpu::BindGroupLayout g_bindGroupLayout;
-static wgpu::BindGroupLayout g_depthBindGroupLayout;
+// Variante 0: uniforme en un offset fijo, bind group nuevo en cada copia (como antes). Variante 1:
+// uniforme con offset dinámico, bind group cacheado por vista de origen y sampler (un present con
+// interpolación hacía 3 CreateBindGroup por las copias EFB). SH_COPYCONV_CACHE: 1 (por defecto) = 1;
+// 0 = 0; 2 = una u otra según la paridad del frame (verificación).
+static const int g_cacheMode = [] {
+  const char* e = std::getenv("SH_COPYCONV_CACHE");
+  return e != nullptr ? std::atoi(e) : 1;
+}();
+static wgpu::BindGroupLayout g_bindGroupLayout[2];
+static wgpu::BindGroupLayout g_depthBindGroupLayout[2];
 static wgpu::Sampler g_nearestSampler;
 static wgpu::Sampler g_linearSampler;
-static absl::flat_hash_map<GXTexFmt, wgpu::RenderPipeline> g_pipelines;
-static wgpu::RenderPipeline g_blitPipeline;
+static absl::flat_hash_map<GXTexFmt, wgpu::RenderPipeline> g_pipelines[2];
+static wgpu::RenderPipeline g_blitPipeline[2];
+struct CachedGroup {
+  wgpu::TextureView view;  // retenida: su dirección no se reutiliza mientras esté en la caché
+  wgpu::Sampler sampler;
+  wgpu::Buffer buffer;
+  wgpu::BindGroup bindGroup;
+};
+static std::vector<CachedGroup> g_groupCache;  // solo el render worker
 
 static wgpu::RenderPipeline create_pipeline(const ConvPipeline& conv, const std::string_view shaderPreamble,
                                             const wgpu::BindGroupLayout& bindGroupLayout) {
@@ -391,84 +410,91 @@ static wgpu::RenderPipeline create_pipeline(const ConvPipeline& conv, const std:
   return g_device.CreateRenderPipeline(&pipelineDescriptor);
 }
 
-bool needs_conversion(const GXTexFmt fmt) { return g_pipelines.contains(fmt); }
+bool needs_conversion(const GXTexFmt fmt) { return g_pipelines[g_cacheMode == 0 ? 0 : 1].contains(fmt); }
 
 void initialize() {
-  static constexpr std::array bindGroupLayoutEntries{
-      wgpu::BindGroupLayoutEntry{
-          .binding = 0,
-          .visibility = wgpu::ShaderStage::Fragment,
-          .sampler =
-              wgpu::SamplerBindingLayout{
-                  .type = wgpu::SamplerBindingType::Filtering,
-              },
-      },
-      wgpu::BindGroupLayoutEntry{
-          .binding = 1,
-          .visibility = wgpu::ShaderStage::Fragment,
-          .texture =
-              wgpu::TextureBindingLayout{
-                  .sampleType = wgpu::TextureSampleType::Float,
-                  .viewDimension = wgpu::TextureViewDimension::e2D,
-              },
-      },
-      wgpu::BindGroupLayoutEntry{
-          .binding = 2,
-          .visibility = wgpu::ShaderStage::Vertex,
-          .buffer =
-              wgpu::BufferBindingLayout{
-                  .type = wgpu::BufferBindingType::Uniform,
-              },
-      },
-  };
-  static constexpr wgpu::BindGroupLayoutDescriptor bindGroupLayoutDescriptor{
-      .label = "TexCopyConv Bind Group Layout",
-      .entryCount = bindGroupLayoutEntries.size(),
-      .entries = bindGroupLayoutEntries.data(),
-  };
-  g_bindGroupLayout = g_device.CreateBindGroupLayout(&bindGroupLayoutDescriptor);
+  for (int v = 0; v < 2; ++v) {
+    if ((v == 0 && g_cacheMode == 1) || (v == 1 && g_cacheMode == 0))
+      continue;
+    const bool dyn = v == 1;
+    const std::array bindGroupLayoutEntries{
+        wgpu::BindGroupLayoutEntry{
+            .binding = 0,
+            .visibility = wgpu::ShaderStage::Fragment,
+            .sampler =
+                wgpu::SamplerBindingLayout{
+                    .type = wgpu::SamplerBindingType::Filtering,
+                },
+        },
+        wgpu::BindGroupLayoutEntry{
+            .binding = 1,
+            .visibility = wgpu::ShaderStage::Fragment,
+            .texture =
+                wgpu::TextureBindingLayout{
+                    .sampleType = wgpu::TextureSampleType::Float,
+                    .viewDimension = wgpu::TextureViewDimension::e2D,
+                },
+        },
+        wgpu::BindGroupLayoutEntry{
+            .binding = 2,
+            .visibility = wgpu::ShaderStage::Vertex,
+            .buffer =
+                wgpu::BufferBindingLayout{
+                    .type = wgpu::BufferBindingType::Uniform,
+                    .hasDynamicOffset = dyn,
+                },
+        },
+    };
+    const wgpu::BindGroupLayoutDescriptor bindGroupLayoutDescriptor{
+        .label = "TexCopyConv Bind Group Layout",
+        .entryCount = bindGroupLayoutEntries.size(),
+        .entries = bindGroupLayoutEntries.data(),
+    };
+    g_bindGroupLayout[v] = g_device.CreateBindGroupLayout(&bindGroupLayoutDescriptor);
 
-  static constexpr std::array depthBindGroupLayoutEntries{
-      wgpu::BindGroupLayoutEntry{
-          .binding = 0,
-          .visibility = wgpu::ShaderStage::Fragment,
-          .texture =
-              wgpu::TextureBindingLayout{
-                  .sampleType = wgpu::TextureSampleType::Depth,
-                  .viewDimension = wgpu::TextureViewDimension::e2D,
-              },
-      },
-      wgpu::BindGroupLayoutEntry{
-          .binding = 1,
-          .visibility = wgpu::ShaderStage::Vertex,
-          .buffer =
-              wgpu::BufferBindingLayout{
-                  .type = wgpu::BufferBindingType::Uniform,
-              },
-      },
-  };
-  static constexpr wgpu::BindGroupLayoutDescriptor depthBindGroupLayoutDescriptor{
-      .label = "TexCopyConv Depth Bind Group Layout",
-      .entryCount = depthBindGroupLayoutEntries.size(),
-      .entries = depthBindGroupLayoutEntries.data(),
-  };
-  g_depthBindGroupLayout = g_device.CreateBindGroupLayout(&depthBindGroupLayoutDescriptor);
+    const std::array depthBindGroupLayoutEntries{
+        wgpu::BindGroupLayoutEntry{
+            .binding = 0,
+            .visibility = wgpu::ShaderStage::Fragment,
+            .texture =
+                wgpu::TextureBindingLayout{
+                    .sampleType = wgpu::TextureSampleType::Depth,
+                    .viewDimension = wgpu::TextureViewDimension::e2D,
+                },
+        },
+        wgpu::BindGroupLayoutEntry{
+            .binding = 1,
+            .visibility = wgpu::ShaderStage::Vertex,
+            .buffer =
+                wgpu::BufferBindingLayout{
+                    .type = wgpu::BufferBindingType::Uniform,
+                    .hasDynamicOffset = dyn,
+                },
+        },
+    };
+    const wgpu::BindGroupLayoutDescriptor depthBindGroupLayoutDescriptor{
+        .label = "TexCopyConv Depth Bind Group Layout",
+        .entryCount = depthBindGroupLayoutEntries.size(),
+        .entries = depthBindGroupLayoutEntries.data(),
+    };
+    g_depthBindGroupLayout[v] = g_device.CreateBindGroupLayout(&depthBindGroupLayoutDescriptor);
 
-  g_blitPipeline = create_pipeline(
-      {GX_TF_RGBA8, FragPassthrough, webgpu::g_graphicsConfig.surfaceConfiguration.format, "TexCopyConv Blit"},
-      ShaderPreamble, g_bindGroupLayout);
-  for (const auto& conv : ConvPipelines) {
-    g_pipelines[conv.fmt] = create_pipeline(conv, ShaderPreamble, g_bindGroupLayout);
-    if (conv.outputFormat != to_wgpu(conv.fmt)) {
-      Log.fatal("Output format mismatch for {}", conv.fmt);
-    }
-  }
-  // Skip depth copies in compatibility mode
-  if (webgpu::g_hasCoreFeatures) {
-    for (const auto& conv : DepthConvPipelines) {
-      g_pipelines[conv.fmt] = create_pipeline(conv, DepthShaderPreamble, g_depthBindGroupLayout);
+    g_blitPipeline[v] = create_pipeline(
+        {GX_TF_RGBA8, FragPassthrough, webgpu::g_graphicsConfig.surfaceConfiguration.format, "TexCopyConv Blit"},
+        ShaderPreamble, g_bindGroupLayout[v]);
+    for (const auto& conv : ConvPipelines) {
+      g_pipelines[v][conv.fmt] = create_pipeline(conv, ShaderPreamble, g_bindGroupLayout[v]);
       if (conv.outputFormat != to_wgpu(conv.fmt)) {
         Log.fatal("Output format mismatch for {}", conv.fmt);
+      }
+    }
+    // Skip depth copies in compatibility mode
+    if (webgpu::g_hasCoreFeatures) {
+      for (const auto& conv : DepthConvPipelines) {
+        g_pipelines[v][conv.fmt] = create_pipeline(conv, DepthShaderPreamble, g_depthBindGroupLayout[v]);
+        if (conv.outputFormat != to_wgpu(conv.fmt)) {
+          Log.fatal("Output format mismatch for {}", conv.fmt);
+        }
       }
     }
   }
@@ -489,24 +515,76 @@ void initialize() {
 }
 
 void shutdown() {
-  g_pipelines.clear();
-  g_blitPipeline = {};
-  g_bindGroupLayout = {};
-  g_depthBindGroupLayout = {};
+  g_groupCache.clear();
+  for (int v = 0; v < 2; ++v) {
+    g_pipelines[v].clear();
+    g_blitPipeline[v] = {};
+    g_bindGroupLayout[v] = {};
+    g_depthBindGroupLayout[v] = {};
+  }
   g_nearestSampler = {};
   g_linearSampler = {};
 }
 
-static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, const wgpu::RenderPipeline& pipeline) {
+static int variant() {
+  if (g_cacheMode == 2)
+    return static_cast<int>(render_worker::g_curFrameId & 1u);
+  return g_cacheMode == 0 ? 0 : 1;
+}
+
+// Variante 1: el bind group de (vista, sampler) con el búfer de uniformes entero en el offset 0 y el
+// tamaño del rango; el offset va como offset dinámico. Mismos bytes leídos.
+static wgpu::BindGroup cached_group(bool depth, const wgpu::TextureView& view, const wgpu::Sampler& sampler,
+                                    uint32_t size) {
+  for (const auto& c : g_groupCache)
+    if (c.view.Get() == view.Get() && c.sampler.Get() == sampler.Get() && c.buffer.Get() == g_uniformBuffer.Get())
+      return c.bindGroup;
+  if (g_groupCache.size() >= 16)
+    g_groupCache.clear();
+  wgpu::BindGroup bindGroup;
+  if (depth) {
+    const std::array entries{
+        wgpu::BindGroupEntry{.binding = 0, .textureView = view},
+        wgpu::BindGroupEntry{.binding = 1, .buffer = g_uniformBuffer, .offset = 0, .size = size},
+    };
+    const wgpu::BindGroupDescriptor descriptor{
+        .layout = g_depthBindGroupLayout[1],
+        .entryCount = entries.size(),
+        .entries = entries.data(),
+    };
+    bindGroup = g_device.CreateBindGroup(&descriptor);
+  } else {
+    const std::array entries{
+        wgpu::BindGroupEntry{.binding = 0, .sampler = sampler},
+        wgpu::BindGroupEntry{.binding = 1, .textureView = view},
+        wgpu::BindGroupEntry{.binding = 2, .buffer = g_uniformBuffer, .offset = 0, .size = size},
+    };
+    const wgpu::BindGroupDescriptor descriptor{
+        .layout = g_bindGroupLayout[1],
+        .entryCount = entries.size(),
+        .entries = entries.data(),
+    };
+    bindGroup = g_device.CreateBindGroup(&descriptor);
+  }
+  g_groupCache.push_back({view, sampler, g_uniformBuffer, bindGroup});
+  return bindGroup;
+}
+
+static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, const wgpu::RenderPipeline& pipeline,
+                    int v) {
   if (!pipeline) {
     return;
   }
+  const bool depth = gx::is_depth_format(req.fmt);
+  // Skip depth copies in compatibility mode
+  if (depth && !webgpu::g_hasCoreFeatures) {
+    return;
+  }
+  const auto& sampler = req.sampleFilter == SampleFilter::Linear ? g_linearSampler : g_nearestSampler;
   wgpu::BindGroup bindGroup;
-  if (gx::is_depth_format(req.fmt)) {
-    // Skip depth copies in compatibility mode
-    if (!webgpu::g_hasCoreFeatures) {
-      return;
-    }
+  if (v == 1) {
+    bindGroup = cached_group(depth, req.srcView, depth ? wgpu::Sampler{} : sampler, req.uniformRange.size);
+  } else if (depth) {
     const std::array bindGroupEntries{
         wgpu::BindGroupEntry{
             .binding = 0,
@@ -520,13 +598,12 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
         },
     };
     const wgpu::BindGroupDescriptor bindGroupDescriptor{
-        .layout = g_depthBindGroupLayout,
+        .layout = g_depthBindGroupLayout[0],
         .entryCount = bindGroupEntries.size(),
         .entries = bindGroupEntries.data(),
     };
     bindGroup = g_device.CreateBindGroup(&bindGroupDescriptor);
   } else {
-    const auto& sampler = req.sampleFilter == SampleFilter::Linear ? g_linearSampler : g_nearestSampler;
     const std::array bindGroupEntries{
         wgpu::BindGroupEntry{
             .binding = 0,
@@ -544,7 +621,7 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
         },
     };
     const wgpu::BindGroupDescriptor bindGroupDescriptor{
-        .layout = g_bindGroupLayout,
+        .layout = g_bindGroupLayout[0],
         .entryCount = bindGroupEntries.size(),
         .entries = bindGroupEntries.data(),
     };
@@ -567,19 +644,28 @@ static void execute(const wgpu::CommandEncoder& cmd, const ConvRequest& req, con
   };
   const auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
   pass.SetPipeline(pipeline);
-  pass.SetBindGroup(0, bindGroup);
+  if (v == 1) {
+    const uint32_t offset = req.uniformRange.offset;
+    pass.SetBindGroup(0, bindGroup, 1, &offset);
+  } else {
+    pass.SetBindGroup(0, bindGroup);
+  }
   pass.Draw(3);
   pass.End();
 }
 
 void run(const wgpu::CommandEncoder& cmd, const ConvRequest& req) {
-  const auto it = g_pipelines.find(req.fmt);
-  if (it == g_pipelines.end()) {
+  const int v = variant();
+  const auto it = g_pipelines[v].find(req.fmt);
+  if (it == g_pipelines[v].end()) {
     Log.fatal("No copy conversion pipeline for format {}", static_cast<int>(req.fmt));
   }
-  execute(cmd, req, it->second);
+  execute(cmd, req, it->second, v);
 }
 
-void blit(const wgpu::CommandEncoder& cmd, const ConvRequest& req) { execute(cmd, req, g_blitPipeline); }
+void blit(const wgpu::CommandEncoder& cmd, const ConvRequest& req) {
+  const int v = variant();
+  execute(cmd, req, g_blitPipeline[v], v);
+}
 
 } // namespace aurora::gfx::tex_copy_conv

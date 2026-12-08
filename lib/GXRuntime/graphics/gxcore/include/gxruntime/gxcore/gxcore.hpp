@@ -50,10 +50,18 @@ extern bool g_hud_force_4x3;
 // PC options menu open in a stage: the game's 2D draws (pause box, HUD) are dropped, so the
 // frame the menu reads back for its blurred backdrop shows only the scene (set by the runtime).
 extern bool g_hide_ui_2d;
+// Frame interpolation on (> 60 FPS, set by the backend each frame): 3D draws are not merged. It
+// pairs every draw with the same draw of the previous game frame; a merge that groups pieces
+// differently from one frame to the next (animated models) left them unpaired, drawn unblended
+// beside blended neighbours: cracks between pieces and one-frame flicker.
+extern bool g_interp_no_merge_3d;
 // Two draws that can be drawn as one (same state and constants, vertices concatenated, indices
-// rebased).
+// rebased): the interpolation merges after pairing (aurora_interp.cpp).
 struct DrawPlan;
 bool plans_mergeable(const DrawPlan& a, const DrawPlan& b);
+// The state part of plans_mergeable alone (pipeline, textures, constants, viewport, scissor): an
+// equivalence (bitwise), so a run of plans each the same as the one before is the same as its first.
+bool plans_same_state(const DrawPlan& a, const DrawPlan& b);
 // Smooth (4x edge-directed upscale) the low-resolution textures of 2D/HUD draws.
 extern bool g_ui_smooth;
 extern int g_ui_filter;

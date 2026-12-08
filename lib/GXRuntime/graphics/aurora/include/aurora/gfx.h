@@ -32,6 +32,14 @@ const AuroraStats* aurora_get_stats();
 float aurora_get_fps();
 
 void aurora_enable_vsync(bool enabled);
+/* Classic vsync (FIFO) regardless of the user's choice while force is set: frame interpolation
+   presents one image per display refresh; without it (mailbox) its own clock drifted against the
+   refreshes and an in-between image was now and then dropped or shown twice (jumps at 180 FPS). */
+void aurora_force_vsync(bool force);
+/* True when the user's vsync is off and the surface offers a present mode that does not wait for the
+   refresh (mailbox, else immediate): frame interpolation above the refresh then presents at its own
+   rate and the display shows the latest image at each refresh. */
+bool aurora_uncapped_present(void);
 /* Refresh rate (Hz, rounded) of the display the window is on; 0 if unknown. Render (SDL) thread. */
 int aurora_display_refresh_hz(void);
 

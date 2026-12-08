@@ -21,8 +21,10 @@
 #include "texture.hpp"
 #include "../window.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -58,7 +60,7 @@ static std::string pass_label(std::string_view kind) {
 
 constexpr uint64_t StagingBufferSize = UniformBufferSize + VertexBufferSize + IndexBufferSize + StorageBufferSize +
                                        (UseTextureBuffer ? TextureUploadSize : 0);
-constexpr size_t FrameSlotCount = 3;
+constexpr size_t FrameSlotCount = 3;  // 3: one always free for a game frame while interpolation queues an in-between one
 constexpr size_t StagingBufferCount = FrameSlotCount + 2;  // 5 x 76 MB, as with 2 frame slots
 
 struct StagingHighWater {
@@ -160,9 +162,14 @@ wgpu::BindGroupLayout g_staticBindGroupLayout;
 wgpu::BindGroup g_staticBindGroup;
 wgpu::BindGroupLayout g_uniformBindGroupLayout;
 wgpu::BindGroup g_uniformBindGroup;
+int g_vsStorageMode = 0;
+wgpu::BindGroupLayout g_vsStorageBindGroupLayout;
+wgpu::BindGroup g_vsStorageBindGroup;
 
 // for imgui debug
 AuroraStats g_stats{};
+EncStats g_enc{};
+const bool g_encStatsOn = std::getenv("SH_ENC_STATS") != nullptr;
 uint32_t g_drawCallCount = 0;
 uint32_t g_mergedDrawCallCount = 0;
 
@@ -663,8 +670,8 @@ gx::DrawData* get_last_draw_command() {
 }
 
 // Set when a push found a frame staging buffer full (the buffers are GPU-mapped, they can't grow):
-// the draw being built is dropped instead of aborting the game (issue #1, special stages filled
-// the vertex buffer).
+// the draw being built is dropped instead of aborting the game (issue #1, special stages with
+// frame interpolation filled the vertex buffer).
 static bool g_pushOverflow = false;
 
 static void push_draw_command(ShaderDrawCommand data) {
@@ -796,11 +803,17 @@ uint32_t get_sample_count() noexcept {
   return current_render_passes()[g_currentRenderPass].msaaSamples;
 }
 
+std::atomic<uint32_t> g_bindGroupGeneration{0};
+
 void clear_caches() noexcept {
   g_offscreenCache.clear();
   std::lock_guard lock{g_bindGroupCacheMutex};
   g_cachedBindGroups.clear();
+  // Frame interpolation replays captured draws by bind group id: those ids are gone now.
+  g_bindGroupGeneration.fetch_add(1, std::memory_order_acq_rel);
 }
+
+uint32_t bind_group_generation() noexcept { return g_bindGroupGeneration.load(std::memory_order_acquire); }
 
 static OffscreenCacheEntry get_offscreen_textures(uint32_t width, uint32_t height) {
   OffscreenCacheKey key{width, height};
@@ -1001,6 +1014,18 @@ void initialize() {
 
   // For uniform & storage buffer offset alignments
   g_device.GetLimits(&g_cachedLimits);
+  // Constantes VS de gxcore leídas como storage: hace falta un tercer búfer storage en el vertex
+  // stage (el grupo estático ya tiene dos) y poder enlazar el búfer de uniformes entero.
+  {
+    const char* e = std::getenv("SH_VS_STORAGE");
+    const int want = e == nullptr ? 1 : std::atoi(e);
+    const bool supported = webgpu::g_hasCoreFeatures && g_cachedLimits.maxStorageBuffersPerShaderStage >= 3 &&
+                           g_cachedLimits.maxStorageBufferBindingSize >= UniformBufferSize;
+    g_vsStorageMode = supported ? std::clamp(want, 0, 2) : 0;
+    Log.info("VS constants: {}", g_vsStorageMode == 0   ? "uniform (dynamic offset)"
+                                 : g_vsStorageMode == 1 ? "storage (instance index)"
+                                                        : "uniform/storage alternating");
+  }
 
   const auto createBuffer = [](wgpu::Buffer& out, wgpu::BufferUsage usage, uint64_t size, const char* label) {
     if (size <= 0) {
@@ -1013,8 +1038,10 @@ void initialize() {
     };
     out = g_device.CreateBuffer(&descriptor);
   };
-  createBuffer(g_uniformBuffer, wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, UniformBufferSize,
-               "Shared Uniform Buffer");
+  createBuffer(g_uniformBuffer,
+               wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst |
+                   (g_vsStorageMode != 0 ? wgpu::BufferUsage::Storage : wgpu::BufferUsage::None),
+               UniformBufferSize, "Shared Uniform Buffer");
   // GL backends: one buffer bound as vertex buffer and SSBO in the same frame breaks Mesa's d3d12
   // driver (WSL: SSBO = UAV, exclusive with the vertex-buffer state): draws read wrong vertex data
   // (random stretched/wrong-texture triangles). The SSBO reads a separate copy there.
@@ -1132,6 +1159,41 @@ void initialize() {
     g_uniformBindGroup = g_device.CreateBindGroup(&bindGroupDescriptor);
   }
 
+  if (g_vsStorageMode != 0) {
+    // El mismo búfer de uniformes, entero y sin offset dinámico: group(1) de los pipelines gxcore
+    // con constantes VS en storage. Se fija una vez por pass; cada draw las elige con firstInstance.
+    constexpr std::array layoutEntries{
+        wgpu::BindGroupLayoutEntry{
+            .binding = 0,
+            .visibility = wgpu::ShaderStage::Vertex,
+            .buffer =
+                wgpu::BufferBindingLayout{
+                    .type = wgpu::BufferBindingType::ReadOnlyStorage,
+                },
+        },
+    };
+    const wgpu::BindGroupLayoutDescriptor layoutDesc{
+        .label = "VS constants storage bind group layout",
+        .entryCount = layoutEntries.size(),
+        .entries = layoutEntries.data(),
+    };
+    g_vsStorageBindGroupLayout = g_device.CreateBindGroupLayout(&layoutDesc);
+    const std::array entries{
+        wgpu::BindGroupEntry{
+            .binding = 0,
+            .buffer = g_uniformBuffer,
+            .size = UniformBufferSize,
+        },
+    };
+    const wgpu::BindGroupDescriptor bindGroupDescriptor{
+        .label = "VS constants storage bind group",
+        .layout = g_vsStorageBindGroupLayout,
+        .entryCount = entries.size(),
+        .entries = entries.data(),
+    };
+    g_vsStorageBindGroup = g_device.CreateBindGroup(&bindGroupDescriptor);
+  }
+
   gx::initialize();
 #ifdef AURORA_ENABLE_RMLUI
   rmlui::initialize_pipeline();
@@ -1190,6 +1252,8 @@ void shutdown() {
   g_staticBindGroupLayout = {};
   g_uniformBindGroup = {};
   g_uniformBindGroupLayout = {};
+  g_vsStorageBindGroup = {};
+  g_vsStorageBindGroupLayout = {};
   g_inOffscreen = false;
   g_frameIndex = UINT32_MAX;
   g_frameSlots.reset();
@@ -1214,14 +1278,16 @@ static bool wait_for_staging_buffer(size_t slot) {
   }
 }
 
-// 2 frames in flight (a third one let the renderer run a frame further ahead of the display: 60 FPS
-// felt choppier than v0.7, #70).
+// Frame interpolation queues in-between frames: 3 frame slots. Without it, 2 in flight as before
+// v0.8 (the third slot let the renderer run a frame further ahead of the display: 60 FPS felt
+// choppier than v0.7, #70).
+bool g_deepFrameQueue = false;
 
 static size_t acquire_frame_slot() {
   ZoneScopedN("Acquire frame slot");
   const auto waitStart = PresentClock::now();
   while (true) {
-    if (g_frameSlots.free_count() < FrameSlotCount - 1) {
+    if (!g_deepFrameQueue && g_frameSlots.free_count() < FrameSlotCount - 1) {
       wait_for_gpu_progress(std::chrono::microseconds{100});
       continue;
     }
@@ -1250,11 +1316,14 @@ static std::optional<size_t> acquire_mapped_staging_buffer() {
 }
 
 uint64_t g_frameCounter = 0;
+// Frame interpolation presents one game frame several times: its textures keep their texel hashes.
+bool g_texHashHold = false;
 uint64_t g_texHashFrame = 0;
 bool begin_frame() {
   ZoneScoped;
   ++g_frameCounter;
-  g_texHashFrame = g_frameCounter;
+  if (!g_texHashHold)
+    g_texHashFrame = g_frameCounter;
   // pace_frame_start();
   const size_t frameSlot = acquire_frame_slot();
   const auto stagingSlot = acquire_mapped_staging_buffer();
@@ -1311,6 +1380,8 @@ bool begin_frame() {
     static constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
     g_framePackets[frameSlot].encoder = g_device.CreateCommandEncoder(&EncoderDescriptor);
     webgpu::gpu_prof::frame_begin(g_framePackets[frameSlot].encoder);
+    gpu_time_begin(g_framePackets[frameSlot].encoder);
+
   });
   g_cpuFrameStart = PresentClock::now();
   return true;
@@ -1389,6 +1460,16 @@ void end_frame(EndFrameCallback callback) {
       encode_geom_copies(encoder, packet.geomCopies, stagingSlot);
     const auto stats = packet.stats;
     packet = {};
+    if (g_encStatsOn && ++g_enc.presents == 2000) {
+      const double n = static_cast<double>(g_enc.presents);
+      Log.info("enc stats/present: passes {:.1f} draws {:.1f} pipelines {:.1f} bg0 {:.1f} bg1 {:.1f} bg2 {:.1f} "
+               "bg3 {:.1f} vb {:.1f} ib {:.1f} vp {:.1f} sc {:.1f} bufcopies {:.1f} texcopies {:.2f} convs {:.2f}",
+               g_enc.passes / n, g_enc.draws / n, g_enc.pipelines / n, g_enc.bg[0] / n, g_enc.bg[1] / n,
+               g_enc.bg[2] / n, g_enc.bg[3] / n, g_enc.vb / n, g_enc.ib / n, g_enc.vp / n, g_enc.sc / n,
+               g_enc.bufCopies / n, g_enc.texCopies / n, g_enc.convs / n);
+      g_enc = {};
+    }
+
     g_stats.drawCallCount = stats.drawCallCount;
     g_stats.mergedDrawCallCount = stats.mergedDrawCallCount;
     g_stats.lastVertSize = stats.lastVertSize;
@@ -1409,7 +1490,36 @@ void end_frame(EndFrameCallback callback) {
 uint32_t current_frame() noexcept { return g_frameIndex; }
 
 Viewport current_viewport() noexcept { return g_cachedViewport; }
+// A frame can begin without waiting for the GPU / render worker to free a slot.
+// Frame interpolation: an in-between present only while a frame slot and a staging buffer stay free
+// for the next game frame's present (taking the last one made it wait on the GPU, the game's fences
+// came late and it missed a retrace: a hitch about once a second at 240 Hz).
+bool frame_slot_free() noexcept {
+  return g_frameSlots.free_count() >= 2 && g_stagingSlots.free_count() >= 2;
+}
 ClipRect current_scissor() noexcept { return g_cachedScissor; }
+
+// Frame interpolation: how much vertex / uniform / index / storage data the frame holds so far.
+GeometryMark geometry_mark() {
+  const auto& f = current_frame_packet();
+  return {static_cast<uint32_t>(f.verts.size()), static_cast<uint32_t>(f.uniforms.size()),
+          static_cast<uint32_t>(f.indices.size()), static_cast<uint32_t>(f.storage.size())};
+}
+
+// Right after begin_frame: the previous present's first bytes (up to the mark) are still in the GPU
+// buffers at the same offsets; this frame starts after them and does not copy them again.
+void keep_geometry(const GeometryMark& m) {
+  auto& f = current_frame_packet();
+  const auto keep = [](ByteBuffer& b, uint32_t n, uint32_t& copied) {
+    if (b.size() < n)
+      b.skip(n - b.size());
+    copied = std::max(copied, n);
+  };
+  keep(f.verts, m.verts, f.copied.verts);
+  keep(f.uniforms, m.uniforms, f.copied.uniforms);
+  keep(f.indices, m.indices, f.copied.indices);
+  keep(f.storage, m.storage, f.copied.storage);
+}
 
 static void expire_cached_bind_groups() {
   std::lock_guard lock{g_bindGroupCacheMutex};
@@ -1452,6 +1562,7 @@ static void copy_staging_buffer_range(wgpu::CommandEncoder& cmd, const FramePack
   }
   const uint32_t copyStart = align_down_copy_offset(copied);
   const uint32_t copyEnd = AURORA_ALIGN(highWater, 4);
+  ++g_enc.bufCopies;
   cmd.CopyBufferToBuffer(g_stagingBuffers[frame.stagingBuffer], stagingOffset + copyStart, dst, copyStart,
                          copyEnd - copyStart);
   copied = highWater;
@@ -1497,6 +1608,7 @@ static void copy_staging_to_high_water(wgpu::CommandEncoder& cmd, FramePacket& f
               },
           .buffer = item.buffer ? item.buffer : g_stagingBuffers[frame.stagingBuffer],
       };
+      ++g_enc.texCopies;
       cmd.CopyBufferToTexture(&buf, &item.tex, &item.size);
     }
     frame.copied.textureUpload = highWater.textureUpload;
@@ -1530,6 +1642,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
   for (const auto& conv : passInfo.paletteConvs) {
     tex_palette_conv::run(cmd, conv);
   }
+
   if (!passInfo.observable && !passInfo.resolveTarget && !passInfo.offscreen) {
     // Skip intermediate EFB render passes without observable output.
     return;
@@ -1579,6 +1692,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
       .timestampWrites = webgpu::gpu_prof::pass_writes(label),
   };
 
+  ++g_enc.passes;
   auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
   render_pass(pass, frame, passInfo);
   pass.End();
@@ -1603,6 +1717,7 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
         .dst = passInfo.resolveTarget,
         .sampleFilter = needsScaling ? tex_copy_conv::SampleFilter::Linear : tex_copy_conv::SampleFilter::Nearest,
     };
+    ++g_enc.convs;
     if (needsConversion) {
       tex_copy_conv::run(cmd, convReq);
     } else if (needsScaling) {
@@ -1634,6 +1749,113 @@ void after_submit() noexcept {
   depth_peek::after_submit();
   efb_readback::after_submit();
 }
+
+// SH_GPU_TIME=1 (medición): tiempo de GPU de cada present (marca de tiempo al empezar el encoder del
+// frame y al acabar el blit de present), media cada 2000 presents en el log. Solo en el render worker.
+namespace {
+constexpr uint32_t GpuTimeSlots = 8;
+struct GpuTimeSlot {
+  wgpu::Buffer readback;
+  std::atomic<int> state{0};  // 0 libre, 1 grabando, 2 en vuelo, 3 mapeado, 4 fallo
+};
+struct GpuTime {
+  bool init = false, on = false;
+  wgpu::QuerySet qs;
+  wgpu::Buffer resolve;
+  std::array<GpuTimeSlot, GpuTimeSlots> slots;
+  uint32_t rec = 0, emit = 0;
+  bool active = false;
+  double sumMs = 0.0, maxMs = 0.0;
+  uint64_t n = 0;
+  std::chrono::steady_clock::time_point t0{};
+};
+GpuTime* g_gpuTime = nullptr;
+}  // namespace
+
+void gpu_time_begin(const wgpu::CommandEncoder& enc) {
+  static const bool want = std::getenv("SH_GPU_TIME") != nullptr;
+  if (!want)
+    return;
+  if (g_gpuTime == nullptr) {
+    g_gpuTime = new GpuTime();
+    auto& g = *g_gpuTime;
+    g.init = true;
+    g.on = g_device.HasFeature(wgpu::FeatureName::TimestampQuery);
+    if (!g.on) {
+      Log.warn("SH_GPU_TIME: sin TimestampQuery");
+      return;
+    }
+    const wgpu::QuerySetDescriptor qd{.type = wgpu::QueryType::Timestamp, .count = GpuTimeSlots * 2};
+    g.qs = g_device.CreateQuerySet(&qd);
+    const wgpu::BufferDescriptor rd{.usage = wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc,
+                                    .size = GpuTimeSlots * 256};
+    g.resolve = g_device.CreateBuffer(&rd);
+    const wgpu::BufferDescriptor bd{.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, .size = 16};
+    for (auto& s : g.slots)
+      s.readback = g_device.CreateBuffer(&bd);
+    g.t0 = std::chrono::steady_clock::now();
+  }
+  auto& g = *g_gpuTime;
+  g.active = false;
+  if (!g.on || g.slots[g.rec].state.load(std::memory_order_acquire) != 0)
+    return;
+  g.slots[g.rec].state.store(1, std::memory_order_release);
+  g.active = true;
+  enc.WriteTimestamp(g.qs, g.rec * 2);
+}
+
+void gpu_time_end(const wgpu::CommandEncoder& enc) {
+  if (g_gpuTime == nullptr || !g_gpuTime->active)
+    return;
+  auto& g = *g_gpuTime;
+  enc.WriteTimestamp(g.qs, g.rec * 2 + 1);
+  enc.ResolveQuerySet(g.qs, g.rec * 2, 2, g.resolve, g.rec * 256);
+  enc.CopyBufferToBuffer(g.resolve, g.rec * 256, g.slots[g.rec].readback, 0, 16);
+}
+
+void gpu_time_after_submit() {
+  if (g_gpuTime == nullptr || !g_gpuTime->on)
+    return;
+  auto& g = *g_gpuTime;
+  if (g.active) {
+    g.active = false;
+    auto& s = g.slots[g.rec];
+    s.state.store(2, std::memory_order_release);
+    s.readback.MapAsync(wgpu::MapMode::Read, 0, 16, wgpu::CallbackMode::AllowSpontaneous,
+                        [&s](wgpu::MapAsyncStatus st, wgpu::StringView) {
+                          s.state.store(st == wgpu::MapAsyncStatus::Success ? 3 : 4, std::memory_order_release);
+                        });
+    g.rec = (g.rec + 1) % GpuTimeSlots;
+  }
+  while (true) {
+    auto& s = g.slots[g.emit];
+    const int st = s.state.load(std::memory_order_acquire);
+    if (st == 3) {
+      const auto* ts = static_cast<const uint64_t*>(s.readback.GetConstMappedRange(0, 16));
+      if (ts != nullptr && ts[1] > ts[0]) {
+        const double ms = double(ts[1] - ts[0]) * 1e-6;
+        g.sumMs += ms;
+        g.maxMs = std::max(g.maxMs, ms);
+        ++g.n;
+      }
+      s.readback.Unmap();
+    } else if (st != 4) {
+      break;
+    }
+    s.state.store(0, std::memory_order_release);
+    g.emit = (g.emit + 1) % GpuTimeSlots;
+  }
+  if (g.n >= 2000) {
+    const auto now = std::chrono::steady_clock::now();
+    const double wall = std::chrono::duration<double, std::milli>(now - g.t0).count();
+    Log.info("gpu time/present: {:.3f} ms (max {:.3f}), {} presents in {:.0f} ms, busy {:.1f} %", g.sumMs / g.n,
+             g.maxMs, g.n, wall, 100.0 * g.sumMs / wall);
+    g.sumMs = g.maxMs = 0.0;
+    g.n = 0;
+    g.t0 = now;
+  }
+}
+
 
 void gpu_synchronize() { render_worker::synchronize(); }
 
@@ -1675,8 +1897,13 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
 #endif
 
   // Bind static bind group for the whole pass
+  g_enc.bg[0]++;
+  g_enc.bg[2]++;
   pass.SetBindGroup(0, g_staticBindGroup);
   pass.SetBindGroup(2, gx::g_emptyTextureBindGroup);
+#ifdef AURORA_ENABLE_GXCORE
+  gxcore::reset_render_state();
+#endif
 
   for (const auto& cmd : passInfo.commands) {
 #ifdef AURORA_GFX_DEBUG_GROUPS
@@ -1702,6 +1929,7 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
       const auto& vp = cmd.data.setViewport;
       const float minDepth = gx::UseReversedZ ? 1.f - vp.zfar : vp.znear;
       const float maxDepth = gx::UseReversedZ ? 1.f - vp.znear : vp.zfar;
+      ++g_enc.vp;
       pass.SetViewport(vp.left, vp.top, vp.width, vp.height, minDepth, maxDepth);
     } break;
     case CommandType::SetScissor: {
@@ -1711,10 +1939,15 @@ static void render_pass(const wgpu::RenderPassEncoder& pass, FramePacket& frame,
       const auto y = std::clamp(static_cast<uint32_t>(sc.y), 0u, size.height);
       const auto w = std::clamp(static_cast<uint32_t>(sc.width), 0u, size.width - x);
       const auto h = std::clamp(static_cast<uint32_t>(sc.height), 0u, size.height - y);
+      ++g_enc.sc;
       pass.SetScissorRect(x, y, w, h);
     } break;
     case CommandType::Draw: {
       const auto& draw = cmd.data.draw;
+#ifdef AURORA_ENABLE_GXCORE
+      if (draw.type != ShaderType::GXCore)
+        gxcore::reset_render_state();  // it binds its own state
+#endif
       switch (draw.type) {
       case ShaderType::Clear:
         clear::render(draw.clear, pass, passInfo.targetSize);
@@ -1765,6 +1998,7 @@ bool try_bind_pipeline(PipelineRef ref, const wgpu::RenderPassEncoder& pass) {
   if (!get_pipeline(ref, pipeline)) {
     return false;
   }
+  ++g_enc.pipelines;
   pass.SetPipeline(pipeline);
   g_currentPipeline = ref;
   return true;
@@ -1856,6 +2090,17 @@ Range push_indices(const uint8_t* data, size_t length, size_t alignment) {
 Range push_uniform(const uint8_t* data, size_t length) {
   ZoneScoped;
   return push(current_frame_packet().uniforms, data, length, g_cachedLimits.minUniformBufferOffsetAlignment);
+}
+
+Range push_uniform_strided(const uint8_t* data, size_t length, size_t stride) {
+  ZoneScoped;
+  ByteBuffer& target = current_frame_packet().uniforms;
+  const size_t pad = (stride - target.size() % stride) % stride;
+  if (staging_overflow(target, pad + length, 0))
+    UNLIKELY return {0, static_cast<uint32_t>(std::min(length, target.capacity()))};
+  if (pad != 0)
+    target.append_zeroes(pad);
+  return push(target, data, length, 0);
 }
 
 Range push_storage(const uint8_t* data, size_t length) {

@@ -61,6 +61,7 @@ void set_device_rumble_intensity(uint16_t low_freq_intensity, uint16_t high_freq
 uint32_t controller_count() noexcept;
 void initialize() noexcept;
 void directinput_probe_poll() noexcept;  // Windows: DirectInput auto mode (#85), each event poll
+void steam_filter_poll() noexcept;       // Steam Input's pad filter left no pad: drop it, each event poll
 void persist_controller_for_player(uint32_t player, const GameController* controller) noexcept;
 extern absl::flat_hash_map<Uint32, GameController> g_GameControllers;
 // Held while g_GameControllers changes (SDL events) and while the game thread reads pads (PADRead and

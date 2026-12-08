@@ -509,6 +509,9 @@ struct DrawPlan {
   // Options screen PC hexagon (kOpt* roles): mapped NDC geometry of this 2D draw.
   std::uint8_t opt_role = 0;
   std::uint8_t sub_pass = 0;  // subtitle font sheet (background option on): 1 shadow pass, 2 letters
+  // Glyph of a text sheet on a flat plane near the camera (subtitles, hints: z LEQUAL, so not the HUD
+  // path): frame interpolation never blends it (#96).
+  bool flat_text = false;
   float opt_xs = 1.f, opt_left = 0.f, opt_w = 0.f, opt_h = 0.f, opt_cx = 0.f, opt_cy = 0.f;
   bool scissor_valid = false;
   std::int32_t scissor[4]{};
@@ -581,6 +584,13 @@ struct EfbCopyCommand {
 // group(1)=dynamic uniform, group(2)=texture+sampler.
 std::string generate_wgsl(const ShaderKey& key);
 bool channel_lit_path(const ShaderKey& k, unsigned j);
+
+// Constantes VS en un búfer storage (SH_VS_STORAGE): reescribe un módulo de generate_wgsl o
+// generate_uber_wgsl para que group(1) sea un array de VertexShaderConstants (paso =
+// sizeof(VertexShaderConstants)) indexado por @builtin(instance_index): el draw elige sus
+// constantes con firstInstance en vez de un offset dinámico. Mismas lecturas y operaciones.
+// Vacío si el módulo no tiene la forma esperada.
+std::string wgsl_vs_constants_from_storage(const std::string& wgsl);
 
 // --- Ubershader (hybrid mode) --------------------------------------------------
 //

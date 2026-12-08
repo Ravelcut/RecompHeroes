@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string_view>
 
 namespace gxruntime::gxcore {
 
@@ -972,6 +973,48 @@ std::string generate_wgsl(const ShaderKey& key) {
     emit(out, "    prev = textureSample(tex0, samp0, uv);\n");
   }
   emit(out, "    return prev;\n}\n");
+  return out;
+}
+
+std::string wgsl_vs_constants_from_storage(const std::string& src) {
+  static constexpr std::string_view kDecl =
+      "@group(1) @binding(0) var<uniform> vsc: VertexShaderConstants;\n";
+  static constexpr std::string_view kMain = "fn vs_main(in: VertexIn) -> VertexOut {\n";
+  const std::size_t decl = src.find(kDecl);
+  const std::size_t main = src.find(kMain);
+  if (decl == std::string::npos || main == std::string::npos || main < decl ||
+      src.find(kDecl, decl + 1) != std::string::npos || src.find(kMain, main + 1) != std::string::npos)
+    return {};
+  // Cada hueco mide lo que el struct de C (@size): el WGSL puede declarar solo los primeros
+  // campos, pero el paso del array tiene que ser el del búfer.
+  char slot[256];
+  std::snprintf(slot, sizeof slot,
+                "struct VertexShaderConstantsSlot {\n"
+                "    @size(%u) c: VertexShaderConstants,\n"
+                "};\n"
+                "@group(1) @binding(0) var<storage, read> vsc_all: array<VertexShaderConstantsSlot>;\n"
+                "var<private> vsc_i: u32;\n",
+                static_cast<unsigned>(sizeof(VertexShaderConstants)));
+  const auto ident = [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+  };
+  std::string out;
+  out.reserve(src.size() + src.size() / 4 + 512);
+  for (std::size_t i = 0; i < src.size();) {
+    if (i == decl) {
+      out += slot;
+      i += kDecl.size();
+    } else if (i == main) {
+      out += "fn vs_main(in: VertexIn, @builtin(instance_index) vsc_inst: u32) -> VertexOut {\n"
+             "    vsc_i = vsc_inst;\n";
+      i += kMain.size();
+    } else if (src.compare(i, 4, "vsc.") == 0 && (i == 0 || !ident(src[i - 1]))) {
+      out += "vsc_all[vsc_i].c.";
+      i += 4;
+    } else {
+      out += src[i++];
+    }
+  }
   return out;
 }
 

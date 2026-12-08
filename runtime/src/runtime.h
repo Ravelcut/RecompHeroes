@@ -71,6 +71,7 @@ void ImportDolphinSaves(const std::filesystem::path& card, bool search_dolphin =
 void MemoryCardFlush();
 void ApplyHudMode();
 bool StageLoaded();    // machine.cpp: a level (stageNND REL) is linked
+void ApplyFrameRate(bool reask = false);  // settings.cpp: frame_rate (interpolation) inside levels only, 60 elsewhere
 void ApplyRingLod();
 // pad_led.cpp: controller light bar colour (pad_led), every frame.
 void PadLedFrame();
@@ -163,6 +164,7 @@ struct Settings {
     bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
     bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
     bool show_fps = true;      // FPS counter, top-left
+    int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
     bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select
     int hud_filter = 1;         // HUD/menu art: 0 original, 1 bilinear, 2 scale2x 4x upscale
     bool texture_smooth = true;  // bilinear/trilinear instead of the game's point sampling

@@ -634,7 +634,22 @@ void end_frame() noexcept {
       } else {
         const auto& resampledSource = webgpu::resample_present_source(encoder, viewport);
         burst::maybe_copy(encoder, resampledSource);
-        presentBindGroup = webgpu::create_copy_bind_group(resampledSource);
+        // Same source as the last present (the frame buffer, or the resample target): same bind
+        // group, not a new one per present (interpolation presents several per game frame).
+        // (Never freed: no wgpu release in static destructors at exit.)
+        struct CopyCache {
+          wgpu::TextureView view;
+          wgpu::Sampler sampler;
+          wgpu::BindGroup bindGroup;
+        };
+        static CopyCache* s_copy = new CopyCache();
+        if (!s_copy->bindGroup || s_copy->view.Get() != resampledSource.view.Get() ||
+            s_copy->sampler.Get() != resampledSource.sampler.Get()) {
+          s_copy->bindGroup = webgpu::create_copy_bind_group(resampledSource);
+          s_copy->view = resampledSource.view;
+          s_copy->sampler = resampledSource.sampler;
+        }
+        presentBindGroup = s_copy->bindGroup;
       }
       {
         const std::array attachments{
@@ -692,6 +707,7 @@ void end_frame() noexcept {
       Log.info("Skipping present; window not presentable");
     }
     webgpu::gpu_prof::frame_end(encoder);
+    gfx::gpu_time_end(encoder);
     const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
     const auto buffer = encoder.Finish(&cmdBufDescriptor);
     {
@@ -709,6 +725,7 @@ void end_frame() noexcept {
 #endif
     }
     webgpu::gpu_prof::after_submit();
+    gfx::gpu_time_after_submit();
     burst::after_submit();
     if (canPresent && g_surface) {
       ZoneScopedN("Present");

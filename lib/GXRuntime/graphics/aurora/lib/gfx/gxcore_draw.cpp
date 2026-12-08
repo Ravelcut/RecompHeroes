@@ -205,12 +205,59 @@ uint32_t g_texPerfCount = 0;
 // every historical frame. A few, not one: animated textures cycle a handful of contents through
 // one buffer, and a single slot made them decode again every frame (stage water, 2x per frame).
 // Small textures (16 KB or less: animated water/shadow frames) keep a longer history.
+// Retired decoded textures, reused for new content of the same size. Some textures get new texels
+// (or a new palette) every frame (Ocean Palace: a 64x64 I8 water map and an 8x8 C8 HUD element):
+// each new content used to create a texture, a view and a bind group, Dawn calls that take the
+// device lock, which the render worker holds while it submits and presents (2+ ms of waiting per
+// game frame with interpolation on). A reused texture keeps its view, so its bind group is found in
+// the cache. Reuse only once no draw of the current or the previous game frame binds it (interp
+// in-between presents replay the current game frame's draws); the new texels are uploaded in this
+// frame's packet, ordered after every earlier frame's draws. SH_TEX_RECYCLE=0 turns it off.
+uint64_t g_texSeq = 0;  // game frames (interpolation's in-between presents do not count)
+constexpr uint64_t kTexRecycleAge = 3;
+const bool g_texRecycleOn = [] {
+  const char* e = std::getenv("SH_TEX_RECYCLE");
+  return e == nullptr || std::atoi(e) != 0;
+}();
+absl::flat_hash_map<uint64_t, std::vector<TextureHandle>> g_texPool;
+uint64_t g_texRecycled = 0;
+uint64_t tex_pool_key(uint32_t w, uint32_t h, uint32_t mips) {
+  return uint64_t(w) | uint64_t(h) << 24 | uint64_t(mips) << 48;
+}
+void retire_texture(TextureHandle h) {
+  if (!g_texRecycleOn || !h || !h->recyclable || h.use_count() != 1)
+    return;
+  auto& v = g_texPool[tex_pool_key(h->size.width, h->size.height, h->mipCount)];
+  if (v.size() < 8u)
+    v.push_back(std::move(h));
+}
+TextureHandle take_recycled(uint32_t w, uint32_t h, uint32_t mips) {
+  if (!g_texRecycleOn)
+    return {};
+  const auto it = g_texPool.find(tex_pool_key(w, h, mips));
+  if (it == g_texPool.end())
+    return {};
+  auto& v = it->second;
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (v[i]->lastUse + kTexRecycleAge <= g_texSeq && v[i].use_count() == 1) {
+      TextureHandle r = std::move(v[i]);
+      v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
+      return r;
+    }
+  }
+  return {};
+}
+
 struct AddrSlot {
   std::vector<TextureKey> keys;  // oldest first
   static size_t keep(uint32_t bytes) { return bytes <= 16384u ? 24u : 4u; }
   void push(const TextureKey& k) {
     if (keys.size() >= keep(k.size)) {
-      g_textureCache.erase(keys.front());
+      if (const auto it = g_textureCache.find(keys.front()); it != g_textureCache.end()) {
+        TextureHandle old = std::move(it->second);
+        g_textureCache.erase(it);
+        retire_texture(std::move(old));
+      }
       keys.erase(keys.begin());
     }
     keys.push_back(k);
@@ -265,11 +312,26 @@ void dump_rejected_pipeline(const std::string& wgsl) {
 template <typename Finish>
 auto build_pipeline(const PipelineConfig& config, Finish&& finish) {
   const gxc::PipelineKey& key = config.key;
+  // Constantes VS en storage: todos los pipelines con el modo 1; con el 2, los marcados.
+  const bool vsStorage =
+      g_vsStorageMode == 1 || (g_vsStorageMode == 2 && (config.version & GXCoreVsStorageVersionBit) != 0);
   // Ubershader (hybrid mode): one module for every key; the key arrives in the uniform.
-  const bool uber = config.version == GXCoreUberConfigVersion;
-  // Two uber modules: without `discard` (alpha test always passes: keeps early depth) and with.
-  static const std::string s_uberWgsl[2] = {gxc::generate_uber_wgsl(false), gxc::generate_uber_wgsl(true)};
-  const std::string wgsl = uber ? s_uberWgsl[key.shader.pad3 != 0 ? 1 : 0] : gxc::generate_wgsl(key.shader);
+  const bool uber = (config.version & ~GXCoreVsStorageVersionBit) == GXCoreUberConfigVersion;
+  // Two uber modules: without `discard` (alpha test always passes: keeps early depth) and with;
+  // cada uno con las constantes VS como uniforme [0] o storage [1].
+  static const std::string s_uberWgsl[2][2] = {
+      {gxc::generate_uber_wgsl(false), gxc::wgsl_vs_constants_from_storage(gxc::generate_uber_wgsl(false))},
+      {gxc::generate_uber_wgsl(true), gxc::wgsl_vs_constants_from_storage(gxc::generate_uber_wgsl(true))}};
+  std::string wgsl;
+  if (uber) {
+    wgsl = s_uberWgsl[key.shader.pad3 != 0 ? 1 : 0][vsStorage ? 1 : 0];
+  } else {
+    wgsl = gxc::generate_wgsl(key.shader);
+    if (vsStorage)
+      wgsl = gxc::wgsl_vs_constants_from_storage(wgsl);
+  }
+  if (wgsl.empty())  // la reescritura a storage no reconoció el módulo: CreateShaderModule lo rechaza
+    Log.error("gxcore: VS constants storage rewrite failed (uber={})", uber);
   // Debug: SH_PIPE_DUMP=1 keeps the WGSL of the pipeline being created in last_pipeline.wgsl, so
   // the one a backend rejects (fatal WebGPU error, abort) is left on disk.
   static const bool s_pipe_dump = std::getenv("SH_PIPE_DUMP") != nullptr;
@@ -309,7 +371,7 @@ auto build_pipeline(const PipelineConfig& config, Finish&& finish) {
   const uint32_t tex_mask = uber ? 0xFFu : textured ? gxc::used_texmap_mask(key.shader) : 1u;
   std::array<wgpu::BindGroupLayout, 4> bindGroupLayouts{
       g_staticBindGroupLayout,
-      g_uniformBindGroupLayout,
+      vsStorage ? g_vsStorageBindGroupLayout : g_uniformBindGroupLayout,
       tev ? g_uniformBindGroupLayout : texture_bind_group_layout(tex_mask),
       texture_bind_group_layout(tex_mask),
   };
@@ -512,7 +574,7 @@ namespace {
 // states share one uber pipeline (blend factors without blending, depth func without the test).
 PipelineConfig uber_config(const PipelineConfig& c) {
   PipelineConfig u{};
-  u.version = GXCoreUberConfigVersion;
+  u.version = GXCoreUberConfigVersion | (c.version & GXCoreVsStorageVersionBit);
   gxc::PipelineKey& k = u.key;
   k.cull_mode = c.key.cull_mode;
   k.depth_test = c.key.depth_test;
@@ -622,6 +684,108 @@ void create_pipeline_async(const PipelineConfig& config, std::function<void(wgpu
   });
 }
 
+// Encoder state of the current render pass (render worker thread), so that render() skips the
+// calls that would set what is already set: Dawn validates and records every call, and a frame
+// re-encodes ~400-2000 draws per present (each in-between present of interpolation too). The
+// geometry buffers are bound once per pass and the draw's place in them is given as first index /
+// base vertex (same vertices fetched; the shaders do not read vertex_index). reset_render_state()
+// at each pass start and after any draw of another renderer (they set their own state).
+// SH_ENCODE_DEDUP=0: one call per binding as before (comparison).
+namespace {
+struct EncState {
+  const void* vbuf = nullptr;
+  uint32_t vphase = UINT32_MAX;
+  const void* ibuf = nullptr;
+  uint64_t group[4] = {};   // 0 = unknown; bind group id (texture) or uniform tag
+  uint32_t goff[4] = {};
+};
+thread_local EncState t_enc;
+// SH_ENCODE_DEDUP=2 (verification): on and off on alternate frames (the images must not differ).
+const int g_encMode = [] {
+  const char* e = std::getenv("SH_ENCODE_DEDUP");
+  return e == nullptr ? 1 : std::atoi(e);
+}();
+thread_local bool g_encDedup = g_encMode != 0;
+constexpr uint64_t kUniformTag = 0x8000000000000000ull;  // group holding g_uniformBindGroup
+constexpr uint64_t kVsStorageTag = kUniformTag | 1u;       // group 1 con g_vsStorageBindGroup
+constexpr uint32_t kVsStride = sizeof(gxc::VertexShaderConstants);
+}  // namespace
+
+void reset_render_state() {
+  t_enc = EncState{};
+  if (g_encMode == 2)
+    g_encDedup = (g_frameCounter & 1u) != 0;
+}
+
+static void set_uniform_group(const wgpu::RenderPassEncoder& pass, uint32_t slot, uint32_t offset) {
+  if (g_encDedup && t_enc.group[slot] == kUniformTag && t_enc.goff[slot] == offset)
+    return;
+  const std::array offsets{offset};
+  ++g_enc.bg[slot];
+  pass.SetBindGroup(slot, g_uniformBindGroup, offsets.size(), offsets.data());
+  t_enc.group[slot] = kUniformTag;
+  t_enc.goff[slot] = offset;
+}
+
+// Group 1 = constantes VS: el bind group storage (una vez por pass) o el uniforme en el offset del
+// draw.
+static void set_vs_group(const wgpu::RenderPassEncoder& pass, const DrawData& data) {
+  if (!data.vsStorage) {
+    set_uniform_group(pass, 1, data.uniformRange.offset);
+    return;
+  }
+  if (g_encDedup && t_enc.group[1] == kVsStorageTag)
+    return;
+  ++g_enc.bg[1];
+  pass.SetBindGroup(1, g_vsStorageBindGroup);
+  t_enc.group[1] = kVsStorageTag;
+  t_enc.goff[1] = 0;
+}
+
+static void set_texture_group(const wgpu::RenderPassEncoder& pass, uint32_t slot, BindGroupRef id,
+                              const wgpu::BindGroup& bg) {
+  const uint64_t key = static_cast<uint64_t>(id) & ~kUniformTag;
+  if (g_encDedup && key != 0 && t_enc.group[slot] == key)
+    return;
+
+  ++g_enc.bg[slot];
+  pass.SetBindGroup(slot, bg);
+  t_enc.group[slot] = key;
+  t_enc.goff[slot] = 0;
+}
+
+static void draw_geometry(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
+  const wgpu::Buffer& vb = data.vCached ? g_geomVertexBuffer : g_vertexBuffer;
+  const wgpu::Buffer& ib = data.iCached ? g_geomIndexBuffer : g_indexBuffer;
+  // Constantes VS en storage: el shader las indexa con instance_index (1 instancia).
+  const uint32_t firstInstance = data.vsStorage ? data.uniformRange.offset / kVsStride : 0u;
+  if (!g_encDedup) {
+    pass.SetVertexBuffer(0, vb, data.vertRange.offset, data.vertRange.size);
+    pass.SetIndexBuffer(ib, wgpu::IndexFormat::Uint16, data.idxRange.offset, data.idxRange.size);
+    pass.DrawIndexed(data.indexCount, 1, 0, 0, firstInstance);
+    return;
+  }
+  // The vertex buffer is bound at the draw's offset modulo the stride (4-byte aligned pushes: at
+  // most 22 phases), the rest of the offset becomes the base vertex.
+  constexpr uint32_t kStride = gxc::kVertexStrideBytes;
+  const uint32_t phase = data.vertRange.offset % kStride;
+  const int32_t baseVertex = static_cast<int32_t>((data.vertRange.offset - phase) / kStride);
+  ++g_enc.draws;
+  if (t_enc.vbuf != vb.Get() || t_enc.vphase != phase) {
+    ++g_enc.vb;
+    pass.SetVertexBuffer(0, vb, phase, wgpu::kWholeSize);
+    t_enc.vbuf = vb.Get();
+    t_enc.vphase = phase;
+  }
+  if (t_enc.ibuf != ib.Get()) {
+    ++g_enc.ib;
+    pass.SetIndexBuffer(ib, wgpu::IndexFormat::Uint16, 0, wgpu::kWholeSize);
+
+    t_enc.ibuf = ib.Get();
+  }
+  pass.DrawIndexed(data.indexCount, 1, data.idxRange.offset / 2u, baseVertex, firstInstance);
+}
+
 void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
   // Hybrid mode: the specific pipeline wasn't ready at submit; if it still isn't, draw with the
   // ubershader of this fixed state instead of skipping the draw.
@@ -634,16 +798,10 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
     if (!tex)
       return;
     g_uberDraws.fetch_add(1, std::memory_order_relaxed);
-    const std::array vsOffsets{data.uniformRange.offset};
-    pass.SetBindGroup(1, g_uniformBindGroup, vsOffsets.size(), vsOffsets.data());
-    const std::array psOffsets{data.uberUniformRange.offset};
-    pass.SetBindGroup(2, g_uniformBindGroup, psOffsets.size(), psOffsets.data());
-    pass.SetBindGroup(3, tex);
-    pass.SetVertexBuffer(0, data.vCached ? g_geomVertexBuffer : g_vertexBuffer, data.vertRange.offset,
-                         data.vertRange.size);
-    pass.SetIndexBuffer(data.iCached ? g_geomIndexBuffer : g_indexBuffer, wgpu::IndexFormat::Uint16,
-                        data.idxRange.offset, data.idxRange.size);
-    pass.DrawIndexed(data.indexCount);
+    set_vs_group(pass, data);
+    set_uniform_group(pass, 2, data.uberUniformRange.offset);
+    set_texture_group(pass, 3, data.uberTextureBindGroup, tex);
+    draw_geometry(data, pass);
     return;
   }
   wgpu::BindGroup tex;
@@ -655,28 +813,22 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
   if (!bind_pipeline(data.pipeline, pass)) {
     return;
   }
-  const std::array vsOffsets{data.uniformRange.offset};
-  pass.SetBindGroup(1, g_uniformBindGroup, vsOffsets.size(), vsOffsets.data());
+  set_vs_group(pass, data);
   if (data.tev) {
     // group 2 = PS uniform (same dynamic-uniform bind group, its own offset);
     // group 3 = texture.
-    const std::array psOffsets{data.pixelUniformRange.offset};
-    pass.SetBindGroup(2, g_uniformBindGroup, psOffsets.size(),
-                      psOffsets.data());
+    set_uniform_group(pass, 2, data.pixelUniformRange.offset);
     if (tex) {
-      pass.SetBindGroup(3, tex);
+      set_texture_group(pass, 3, data.textureBindGroup, tex);
     }
   } else if (tex) {
-    pass.SetBindGroup(2, tex);
+    set_texture_group(pass, 2, data.textureBindGroup, tex);
   }
-  pass.SetVertexBuffer(0, data.vCached ? g_geomVertexBuffer : g_vertexBuffer, data.vertRange.offset,
-                       data.vertRange.size);
-  pass.SetIndexBuffer(data.iCached ? g_geomIndexBuffer : g_indexBuffer, wgpu::IndexFormat::Uint16,
-                      data.idxRange.offset, data.idxRange.size);
-  pass.DrawIndexed(data.indexCount);
+  draw_geometry(data, pass);
 }
 
 void reset_texture_cache() {
+  g_texPool.clear();
   g_textureCache.clear();
   g_textureAddrKey.clear();
   g_efbCopyTextures.clear();
@@ -777,6 +929,16 @@ void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
                                 static_cast<float>(cmd.clear_a) / 255.f},
                     clearDepthValue, fmt);
 }
+
+struct CapturedDraw {
+  DrawData data;
+  Viewport viewport;
+  ClipRect scissor;
+};
+struct Capture {
+  std::vector<CapturedDraw> draws;
+};
+static Capture* g_capture = nullptr;
 
 // SH_DRAW_TOP=1 (debug): every 120 frames, the frame's biggest draws by vertex count to drawtop.txt
 // (what fills the vertex staging buffer).
@@ -948,6 +1110,13 @@ bool geom_place(const gxc::DrawPlan& plan, Range& vertRange, Range& idxRange, bo
 } // namespace
 
 static bool submit_draw_plan_impl(const gxc::DrawPlan& plan);
+// Constantes VS de un draw: en el búfer de uniformes con la alineación de uniformes (offset
+// dinámico) o, en modo storage, en un múltiplo de su tamaño (índice = offset / tamaño).
+static Range push_vs_constants(const gxc::VertexShaderConstants* vs, bool storage) {
+  const auto* bytes = reinterpret_cast<const uint8_t*>(vs);
+  return storage ? push_uniform_strided(bytes, sizeof(*vs), kVsStride) : push_uniform(bytes, sizeof(*vs));
+}
+
 bool submit_draw_plan(const gxc::DrawPlan& plan) {
   if (!gxc::g_prof_on)
     return submit_draw_plan_impl(plan);
@@ -1125,6 +1294,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     static unsigned s_replace_gen = 0;
     if (s_replace_gen != gxc::g_texture_replace_generation) {
       s_replace_gen = gxc::g_texture_replace_generation;
+      g_texPool.clear();
       g_textureCache.clear();
       g_textureAddrKey.clear();
     }
@@ -1139,6 +1309,11 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     static absl::flat_hash_map<uint64_t, HashMemo> s_hashMemo;
     const uint64_t memoKey =
         (uint64_t)address << 32 ^ (uint64_t)size << 4 ^ (uint64_t)format;
+    static uint64_t s_seqFrame = 0;
+    if (g_texHashFrame != s_seqFrame) {
+      s_seqFrame = g_texHashFrame;
+      ++g_texSeq;
+    }
     uint64_t content_hash;
     auto& memo = s_hashMemo[memoKey];
     if (memo.frame == g_texHashFrame && g_texHashFrame != 0) {
@@ -1194,6 +1369,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     auto it = g_textureCache.find(key);
     if (it != g_textureCache.end()) {
       ++g_textureCacheStats.hits;
+      if (it->second)
+        it->second->lastUse = g_texSeq;
       return it->second;
     }
     // New content for this identity: evict any prior entry cached at the same
@@ -1364,10 +1541,18 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
           up_w = width * 4u;
           up_h = height * 4u;
         }
-        handle = new_static_texture_2d(
-            up_w, up_h, std::max(level_count, 1u), GX_TF_RGBA8_PC,
-            ArrayRef<uint8_t>{decoded.data(), decoded.size()}, false,
-            "GXCore Texture");
+        const uint32_t mips = std::max(level_count, 1u);
+        handle = take_recycled(up_w, up_h, mips);
+        if (handle) {
+          write_texture(*handle, ArrayRef<uint8_t>{decoded.data(), decoded.size()});
+          ++g_texRecycled;
+        } else {
+          handle = new_static_texture_2d(up_w, up_h, mips, GX_TF_RGBA8_PC,
+                                         ArrayRef<uint8_t>{decoded.data(), decoded.size()}, false,
+                                         "GXCore Texture");
+          if (handle)
+            handle->recyclable = true;
+        }
       }
       ++g_textureCacheStats.uploads;
       if (gxc::is_ci_format(format))
@@ -1406,6 +1591,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
                    plan.ui_2d ? 1 : 0, std::chrono::duration<double, std::milli>(PerfClock::now() - perf_t0).count());
       std::fflush(s_churn);
     }
+    if (handle)
+      handle->lastUse = g_texSeq;
     g_textureCache.emplace(key, handle);
     g_textureAddrKey[addr_slot].push(key);  // evicts that address's oldest content past its limit
     return handle;
@@ -1416,8 +1603,10 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
   // (validation: captures must match the specific pipelines); SH_NO_UBER=1 turns hybrid off.
   static const bool s_forceUber = std::getenv("SH_PIPE_FORCE_UBER") != nullptr;
   static const bool s_noUber = std::getenv("SH_NO_UBER") != nullptr;
+  // SH_VS_STORAGE=2: storage en los frames impares, uniforme en los pares (pipelines marcados con el bit).
+  const bool vsStorage = g_vsStorageMode == 1 || (g_vsStorageMode == 2 && (g_frameCounter & 1u) != 0);
   const PipelineConfig pipeConfig{
-      .version = GXCorePipelineConfigVersion,
+      .version = GXCorePipelineConfigVersion | (g_vsStorageMode == 2 && vsStorage ? GXCoreVsStorageVersionBit : 0u),
       .key = plan.pipeline,
       .msaaSamples = get_sample_count(),
   };
@@ -1609,16 +1798,18 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
   static gxc::VertexShaderConstants s_lastVs;
   static gxc::PixelShaderConstants s_lastPs;
   static Range s_lastVsRange{}, s_lastPsRange{};
-  static bool s_haveVs = false, s_havePs = false;
+  static bool s_haveVs = false, s_havePs = false, s_lastVsStorage = false;
   if (s_constFrame != g_frameCounter) {
     s_constFrame = g_frameCounter;
     s_haveVs = s_havePs = false;
   }
   Range uniformRange;
-  if (s_haveVs && std::memcmp(&s_lastVs, &plan.constants, sizeof(plan.constants)) == 0) {
+  if (s_haveVs && s_lastVsStorage == vsStorage &&
+      std::memcmp(&s_lastVs, &plan.constants, sizeof(plan.constants)) == 0) {
     uniformRange = s_lastVsRange;
   } else {
-    uniformRange = push_uniform(reinterpret_cast<const uint8_t*>(&plan.constants), sizeof(plan.constants));
+    uniformRange = push_vs_constants(&plan.constants, vsStorage);
+    s_lastVsStorage = vsStorage;
     std::memcpy(&s_lastVs, &plan.constants, sizeof(plan.constants));
     s_lastVsRange = uniformRange;
     s_haveVs = true;
@@ -1676,9 +1867,85 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       .uberTextureBindGroup = uberTextureBindGroup,
       .vCached = geomCached,
       .iCached = geomCached,
+      .vsStorage = vsStorage,
   };
   push_draw_command(drawData);
+  if (g_capture != nullptr)
+    g_capture->draws.push_back({drawData, current_viewport(), current_scissor()});
   return true;
+}
+
+// Frame interpolation: the draw commands of one submit, presented again later in the same game
+// frame. Their vertex/index/uniform bytes stay on the GPU (keep_geometry); only the vertex
+// constants of a moving draw are uploaded again.
+Capture* capture_new() { return new Capture(); }
+void capture_free(Capture* c) { delete c; }
+void capture_begin(Capture* c) {
+  c->draws.clear();
+  g_capture = c;
+}
+void capture_end() { g_capture = nullptr; }
+bool capture_empty(const Capture* c) { return c->draws.empty(); }
+// Offset de las constantes VS del primer draw de la captura (UINT32_MAX sin draws).
+uint32_t capture_vs_offset(const Capture* c) {
+  return c->draws.empty() ? UINT32_MAX : c->draws.front().data.uniformRange.offset;
+}
+// Últimas constantes VS subidas por una repetición (capture_replay*): capture_replay_reuse las vuelve a
+// usar en el mismo present (los rangos son de cada present).
+static Range s_replayVs{};
+static uint64_t s_replayVsFrame = ~0ull;
+static bool s_replayVsStorage = false;
+static void note_replay_vs(Range r, bool storage) {
+  s_replayVs = r;
+  s_replayVsStorage = storage;
+  s_replayVsFrame = g_frameCounter;
+}
+void capture_replay(const Capture* c, const gxc::VertexShaderConstants* vs) {
+  Range vsRange{};
+  if (vs != nullptr && !c->draws.empty()) {  // draws de un mismo submit: todos grabados en el mismo modo
+    vsRange = push_vs_constants(vs, c->draws.front().data.vsStorage);
+    note_replay_vs(vsRange, c->draws.front().data.vsStorage);
+  }
+  for (const CapturedDraw& d : c->draws) {
+    set_viewport(d.viewport);
+    set_scissor(d.scissor);
+    DrawData data = d.data;
+    if (vs != nullptr)
+      data.uniformRange = vsRange;
+    push_draw_command(data);
+  }
+}
+// Los mismos draws con las constantes VS que subió la repetición anterior de este present (iguales a
+// *vs: lo comprueba quien llama). Sin ellas en este present, sube *vs como capture_replay.
+void capture_replay_reuse(const Capture* c, const gxc::VertexShaderConstants* vs) {
+  if (c->draws.empty() || s_replayVsFrame != g_frameCounter || s_replayVsStorage != c->draws.front().data.vsStorage) {
+    capture_replay(c, vs);
+    return;
+  }
+  for (const CapturedDraw& d : c->draws) {
+    set_viewport(d.viewport);
+    set_scissor(d.scissor);
+    DrawData data = d.data;
+    data.uniformRange = s_replayVs;
+    push_draw_command(data);
+  }
+}
+void capture_replay_verts(const Capture* c, const gxc::VertexShaderConstants* vs, const float* verts, size_t floats) {
+  if (c->draws.size() != 1u) {
+    capture_replay(c, vs);
+    return;
+  }
+  const CapturedDraw& d = c->draws.front();
+  DrawData data = d.data;
+  if (vs != nullptr) {
+    data.uniformRange = push_vs_constants(vs, data.vsStorage);
+    note_replay_vs(data.uniformRange, data.vsStorage);
+  }
+  data.vertRange = push_verts(reinterpret_cast<const uint8_t*>(verts), floats * sizeof(float), 4);
+  data.vCached = false;
+  set_viewport(d.viewport);
+  set_scissor(d.scissor);
+  push_draw_command(data);
 }
 
 } // namespace aurora::gfx::gxcore

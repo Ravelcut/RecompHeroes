@@ -50,6 +50,8 @@ void dol_aurora_set_present_callback(void (*callback)(void));
 /* steady_clock time (ns) of the VI retrace the current game frame started at: presents are paced
    from it at 60 FPS (aurora_gx_thread.cpp pace_present). Called on the game thread. */
 void dol_aurora_set_retrace_source(long long (*source)(void));
+// Frame interpolation pace guard: its latest decision (once), nullptr when none.
+const char* dol_aurora_interp_note(void);
 /* Present pacing at 60 FPS (non-zero: on). The runtime turns it on with vsync off. */
 void dol_aurora_set_present_pacing(int on);
 

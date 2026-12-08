@@ -26,6 +26,7 @@ int g_ui_filter = 1;  // HUD/menu art: 0 game sampling, 1 bilinear, 2 scale2x 4x
 bool g_stage_active = false;
 bool g_hud_force_4x3 = false;
 bool g_hide_ui_2d = false;
+bool g_interp_no_merge_3d = false;
 std::uint32_t g_hud_frame = 0;  // presented frames (HUD text-line grouping)
 std::uint64_t g_watch_hash[kWatchMax] = {};
 std::uint32_t g_watch_seen[kWatchMax] = {};
@@ -1844,6 +1845,24 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     // close to the camera (all vertices at one view z, z func ALWAYS): mapped like 2D above.
     // With g_hud_widescreen (in levels), elements in the left/right third that do not touch
     // an edge are anchored to the window edges instead of the 4:3 area.
+    // Text sheet glyphs (C4/C8 square 256/512) on one flat plane close to the camera: the subtitles
+    // of the in-engine cutscenes and the hints use z LEQUAL (the HUD path below needs ALWAYS) and were
+    // blended as 3D by frame interpolation, their letters jumbled in the in-between images (#96).
+    if ((draw.texture.format == 8u || draw.texture.format == 9u) && draw.texture.width == draw.texture.height &&
+        (draw.texture.width == 256u || draw.texture.width == 512u) && plan.vertex_count <= 64u) {
+      float z0 = 1e9f, z1 = -1e9f;
+      for (std::uint32_t v = 0; v < plan.vertex_count; ++v) {
+        const float* vx = plan.vertices.data() + static_cast<std::size_t>(v) * kVertexFloats;
+        std::uint32_t row = 0;
+        std::memcpy(&row, vx + 3, sizeof row);
+        if (row > 60u)
+          continue;
+        const float* m2 = c.transformmatrices[row + 2u];
+        const float pz = m2[0] * vx[0] + m2[1] * vx[1] + m2[2] * vx[2] + m2[3];
+        z0 = std::min(z0, pz), z1 = std::max(z1, pz);
+      }
+      plan.flat_text = z0 <= z1 && z1 - z0 < 1e-3f && z1 > -16.f;
+    }
     float x_shift = 0.f;
     float ui_scale = 1.f, ui_shift = 0.f, hud_ndc[4] = {0.f, 0.f, 0.f, 0.f};
     int edge_fill = 0;  // -1 / +1 / 2: extend this quad to the left / right / both window edges
@@ -3059,6 +3078,8 @@ bool same_plan_state(const DrawPlan& a, const DrawPlan& b) {
 }
 }  // namespace
 
+bool plans_same_state(const DrawPlan& a, const DrawPlan& b) { return same_plan_state(a, b); }
+
 bool plans_mergeable(const DrawPlan& a, const DrawPlan& b) {
   return a.ok && b.ok && a.vertices.size() == std::size_t(a.vertex_count) * kVertexFloats &&
          b.vertices.size() == std::size_t(b.vertex_count) * kVertexFloats &&
@@ -3145,7 +3166,7 @@ void GxCoreSink::on_consumed_draw(const ar::ConsumedDraw& draw,
     }
   }
   const bool mergeable = !s_no_merge && plan.ok && plan.opt_role == kOptNone && plan.sub_pass == 0u &&
-                         t_title_art == 0 && !(g_hide_ui_2d && plan.ui_2d) &&
+                         t_title_art == 0 && !(g_hide_ui_2d && plan.ui_2d) && (plan.ui_2d || !g_interp_no_merge_3d) &&
                          plan.vertices.size() == std::size_t(plan.vertex_count) * kVertexFloats;
   if (mergeable && self->merge_held_ && !self->held_title_ && self->held_sub_.empty() &&
       self->merge_.vertex_count + plan.vertex_count <= 0xFFFEu && same_plan_state(self->merge_, plan)) {
@@ -3325,6 +3346,7 @@ bool build_sub_band(const std::vector<DrawPlan>& held, DrawPlan& band) {
   }
   band = *tpl;
   band.sub_pass = 0u;
+  band.flat_text = true;  // screen-space band: never blended by frame interpolation
   // Untextured: the band must not resolve (and cache) the glyph sheet with the letters' palette.
   band.has_texture = false, band.tex_data = nullptr, band.tex_available = 0u;
   band.has_tlut = false, band.tlut_data = nullptr, band.tlut_available = 0u;

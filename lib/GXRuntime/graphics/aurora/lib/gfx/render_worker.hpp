@@ -84,5 +84,7 @@ void synchronize();
 
 bool is_worker_thread() noexcept;
 bool is_idle() noexcept;
+// frameId del elemento que ejecuta el worker ahora (0 fuera de un frame).
+extern uint64_t g_curFrameId;
 
 } // namespace aurora::gfx::render_worker

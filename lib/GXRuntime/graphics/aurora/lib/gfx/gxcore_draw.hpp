@@ -34,6 +34,9 @@ struct DrawData {
   // per-frame buffers.
   bool vCached = false;
   bool iCached = false;
+  // Constantes VS en storage (g_vsStorageMode): uniformRange.offset es múltiplo de
+  // sizeof(VertexShaderConstants) y el draw las elige con firstInstance = offset / ese tamaño.
+  bool vsStorage = false;
 };
 
 // Bump when generate_wgsl output or the DrawData/vertex layout changes: the
@@ -57,12 +60,19 @@ static_assert(std::has_unique_object_representations_v<PipelineConfig>);
 // msaaSamples kept. Never persisted. Bump with generate_uber_wgsl / its layout.
 constexpr uint32_t GXCoreUberConfigVersion = 0x55420001u;
 
+// SH_VS_STORAGE=2 (verificación): marca en version de los pipelines con constantes VS en storage,
+// para que convivan con los de uniforme. Con el modo 1 todos los pipelines usan storage sin marca:
+// la clave y la lista de precompilación no cambian (el WGSL depende solo del modo del proceso).
+constexpr uint32_t GXCoreVsStorageVersionBit = 0x80000000u;
+
 // Hybrid mode: queue the ubershader pipeline for config's fixed state ahead of every compile.
 void prepare_uber_pipeline(const PipelineConfig& config);
 
 wgpu::RenderPipeline create_pipeline(const PipelineConfig& config);
 void create_pipeline_async(const PipelineConfig& config, std::function<void(wgpu::RenderPipeline)> done);
 void render(const DrawData& data, const wgpu::RenderPassEncoder& pass);
+// Forget the encoder state render() tracks: at a render pass start and after other renderers' draws.
+void reset_render_state();
 
 // Perform one EFB copy-to-texture (63/S16): resolve the current EFB region into
 // a texture keyed by the copy destination address, so a later draw binding that
@@ -75,6 +85,18 @@ void copy_efb_to_texture(const gxruntime::gxcore::EfbCopyCommand& cmd);
 // format to RGBA8, S13 A3), viewport state, and a queued draw command on the
 // current pass. False = plan not drawable.
 bool submit_draw_plan(const gxruntime::gxcore::DrawPlan& plan);
+// Frame interpolation: record the draw commands of the following submits, replay them later.
+struct Capture;
+Capture* capture_new();
+void capture_free(Capture* c);
+void capture_begin(Capture* c);
+void capture_end();
+bool capture_empty(const Capture* c);
+// vs: other vertex constants for these draws (null: the recorded ones).
+void capture_replay(const Capture* c, const gxruntime::gxcore::VertexShaderConstants* vs);
+// The same with other vertex bytes (same layout and count): meshes the game skins on the CPU.
+void capture_replay_verts(const Capture* c, const gxruntime::gxcore::VertexShaderConstants* vs, const float* verts,
+                          size_t floats);
 // Drop the texture cache + reset its stats (start of a replay run).
 void reset_texture_cache();
 

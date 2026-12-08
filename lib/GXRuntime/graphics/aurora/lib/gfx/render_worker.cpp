@@ -12,6 +12,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
 
 #include <tracy/Tracy.hpp>
 
@@ -25,6 +28,7 @@ std::thread g_thread;
 std::atomic_bool g_running = false;
 std::atomic_size_t g_pendingItems = 0;
 std::thread::id g_workerThreadId;
+std::atomic<unsigned long> g_workerOsTid{0};  // SH_PROF=...:worker (Windows)
 
 void complete_sync(const std::shared_ptr<SyncState>& sync) {
   if (!sync) {
@@ -38,9 +42,26 @@ void complete_sync(const std::shared_ptr<SyncState>& sync) {
   sync->cv.notify_all();
 }
 
+// SH_WCYC=1 (medición): ciclos de CPU del worker por present, separados por paridad del frameId
+// (pruebas A/B en el mismo proceso: un modo en los presents pares y otro en los impares), a wcyc.log.
+const bool g_wcycOn = std::getenv("SH_WCYC") != nullptr;
+uint64_t g_wcyc[2] = {}, g_wcnt[2] = {};
+uint64_t thread_cycles() {
+#ifdef _WIN32
+  ULONG64 c = 0;
+  QueryThreadCycleTime(GetCurrentThread(), &c);
+  return c;
+#else
+  timespec ts{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+#endif
+}
+
 void worker_main() {
 #ifdef _WIN32
   SetThreadDescription(GetCurrentThread(), L"render-worker");
+  g_workerOsTid.store(GetCurrentThreadId(), std::memory_order_relaxed);
 #endif
 #ifdef TRACY_ENABLE
   tracy::SetThreadName("Aurora render worker");
@@ -59,7 +80,24 @@ void worker_main() {
 
     if (item->work) {
       ZoneScopedN("QueueItem work");
+      g_curFrameId = item->frameId;
+      const uint64_t c0 = g_wcycOn && item->frameId != 0 ? thread_cycles() : 0;
       item->work();
+      if (c0 != 0) {
+        const int par = static_cast<int>(item->frameId & 1u);
+        g_wcyc[par] += thread_cycles() - c0;
+        if (item->type == ItemType::EndFrame && ++g_wcnt[par] == 3000) {
+          static FILE* f = std::fopen("wcyc.log", "a");
+          if (f != nullptr) {
+            std::fprintf(f, "par %llu: %.1f kcyc/present | par %llu: %.1f kcyc/present\n", 0ull,
+                         g_wcnt[0] ? g_wcyc[0] / 1000.0 / g_wcnt[0] : 0.0, 1ull,
+                         g_wcnt[1] ? g_wcyc[1] / 1000.0 / g_wcnt[1] : 0.0);
+            std::fflush(f);
+          }
+          g_wcyc[0] = g_wcyc[1] = g_wcnt[0] = g_wcnt[1] = 0;
+        }
+      }
+      g_curFrameId = 0;
     }
     complete_sync(item->sync);
     g_pendingItems.fetch_sub(1, std::memory_order_acq_rel);
@@ -275,8 +313,15 @@ void synchronize() {
   sync->cv.wait(lock, [&] { return sync->complete; });
 }
 
+uint64_t g_curFrameId = 0;
 bool is_worker_thread() noexcept { return g_workerThreadId == std::this_thread::get_id(); }
+
 
 bool is_idle() noexcept { return g_pendingItems.load(std::memory_order_acquire) == 0; }
 
 } // namespace aurora::gfx::render_worker
+
+// OS thread id of the render worker (Windows; 0 elsewhere): the sampling profiler (SH_PROF ...:worker).
+extern "C" unsigned long aurora_render_worker_tid() {
+  return aurora::gfx::render_worker::g_workerOsTid.load(std::memory_order_relaxed);
+}

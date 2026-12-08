@@ -8,6 +8,10 @@
 #include <cstdlib>
 #include <cstring>
 
+// Set by the game (runtime main.cpp): one line of aurora's log for the game's log file.
+extern "C" void (*gx_aurora_log_sink)(const char* line);
+void (*gx_aurora_log_sink)(const char* line) = nullptr;
+
 namespace gx_aurora {
 
 bool g_initialized = false;
@@ -131,6 +135,13 @@ void log_callback(AuroraLogLevel level, const char* module, const char* message,
     }
     std::fprintf(level >= LOG_ERROR ? stderr : stdout, "[aurora:%s:%s] %s\n",
                  level_name, module ? module : "core", message ? message : "");
+    // Controllers (added / removed, DirectInput, Steam Input) also go to the game's own log.
+    if (gx_aurora_log_sink != nullptr && level >= LOG_INFO && module != nullptr &&
+        std::strcmp(module, "aurora::input") == 0) {
+        char line[768];
+        std::snprintf(line, sizeof line, "input: %s", message ? message : "");
+        gx_aurora_log_sink(line);
+    }
     static const bool all_to_file = std::getenv("SH_GFX_INFO") != nullptr;
     if (level >= LOG_ERROR || all_to_file) {
         // A GUI build has no stderr: keep renderer errors in a file next to the executable.

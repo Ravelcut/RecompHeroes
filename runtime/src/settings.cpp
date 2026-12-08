@@ -24,6 +24,7 @@ void VISetFrameBufferScale(float scale);
 void AuroraSetViewportPolicy(int policy);  // 0 fit (keep 4:3), 1 stretch to the window
 void AuroraGetRenderSize(uint32_t* width, uint32_t* height);
 void aurora_set_fps_overlay(bool enabled);
+void dol_aurora_set_frame_rate(int hz);
 void aurora_set_side_bars(float fraction);
 void aurora_set_logo_counter(const volatile std::uint32_t* counter);
 void aurora_set_fullscreen(bool enabled);
@@ -62,6 +63,7 @@ struct AuroraRecompMenu {
     int* subtitle_bg;
     int* subtitle_size;
     bool* nitpick_ring_lod;
+    int* frame_rate;
     bool* pad_led;
     bool* skip_intro;
     bool* menus_4x3;
@@ -135,6 +137,9 @@ const char kDefaultIni[] =
     "anisotropy = 8\n"
     "; show_fps: contador de FPS arriba a la izquierda\n"
     "show_fps = true\n"
+    "; frame_rate: imagenes por segundo (60 = original; 120/144/165/180/195/240 interpolan entre frames del juego,\n"
+    ";   la logica sigue a 60 Hz; +1 frame de retardo)\n"
+    "frame_rate = 60\n"
     "; pad_led: luz del mando (PS4/PS5 y otros con LED) del color del lider del equipo en las fases\n"
     "; (azul velocidad, amarillo vuelo, rojo potencia) y del equipo en la seleccion de historia\n"
     "pad_led = true\n"
@@ -318,6 +323,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.fullscreen = ParseBool(it->second);
     if (auto it = kv.find("show_fps"); it != kv.end())
         s.show_fps = ParseBool(it->second);
+    if (auto it = kv.find("frame_rate"); it != kv.end())
+        s.frame_rate = std::clamp(std::atoi(it->second.c_str()), 60, 360);
     if (auto it = kv.find("texture_filter"); it != kv.end())
         s.texture_smooth = it->second != "original";
     if (auto it = kv.find("anisotropy"); it != kv.end())
@@ -444,6 +451,7 @@ void SettingsSave() {
         {"texture_filter", s.texture_smooth ? "smooth" : "original"},
         {"anisotropy", std::to_string(s.anisotropy)},
         {"show_fps", s.show_fps ? "true" : "false"},
+        {"frame_rate", std::to_string(s.frame_rate)},
         {"vsync", s.vsync ? "true" : "false"},
         {"volume", std::to_string(s.volume)},
         {"music_volume", std::to_string(s.music_volume)},
@@ -494,6 +502,22 @@ static void MenuApply() {
     SettingsApplyRenderer();
 }
 
+// More than 60 FPS (frame interpolation) only inside levels: the title, menus, team select and
+// videos stay at the game's own 60. Called on every REL link/unlink and settings change (reask:
+// the option was applied again: the pace guard measures anew even with the same value).
+void ApplyFrameRate(bool reask) {
+    int hz = g_settings.frame_rate;
+    if (const char* e = std::getenv("SH_INTERP"))  // tests: SH_INTERP=120
+        hz = std::atoi(e);
+    if (!StageLoaded() || MovieLoaded())  // prerendered videos: never interpolated (#95)
+        hz = 60;
+    static int applied = -1;
+    if (hz != applied || (reask && hz > 60)) {
+        applied = hz;
+        dol_aurora_set_frame_rate(hz);
+    }
+}
+
 void SettingsApplyRenderer() {
     // RecompLauncher Big Picture starts full screen for that run (main.cpp) without touching the ini:
     // there only a change of the full screen option itself switches mode.
@@ -535,6 +559,7 @@ void SettingsApplyRenderer() {
     }
     gxruntime::gxcore::g_texture_anisotropy = g_settings.anisotropy;
     aurora_set_fps_overlay(g_settings.show_fps);
+    ApplyFrameRate(true);
     static AuroraRecompMenu menu{};
     if (menu.aspect == nullptr) {
         g_menu_aspect = g_settings.aspect == Aspect::Wide16x9 ? 1 : g_settings.aspect == Aspect::Auto ? 2 : 0;
@@ -546,7 +571,7 @@ void SettingsApplyRenderer() {
                 &SettingsSave, &g_settings.mods, &ModsCount, &ModsName, &ModsDesc, &ModsGet, &ModsSet,
                 &ModsNeedRestart, &g_settings.hd_font, &g_settings.renderer,
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,
-                &g_settings.nitpick_ring_lod, &g_settings.pad_led,
+                &g_settings.nitpick_ring_lod, &g_settings.frame_rate, &g_settings.pad_led,
                 &g_settings.skip_intro, &g_settings.menus_4x3, &g_settings.hud_layout,
                 &g_settings.keyboard_player, &g_settings.two_player_60};
         aurora_set_recomp_menu(&menu);

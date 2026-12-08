@@ -182,7 +182,7 @@ namespace aurora::gfx {
 inline constexpr bool UseTextureBuffer = true;
 // Uniforms 24 -> 12 MB, vertices 12 -> 24 MB (same staging RAM): measured peaks per frame were
 // uniforms <= 4 % of 24 MB in every stage, vertices 41-66 % of 12 MB in action stages and 100 % in
-// special stages (~100k vertices, draws dropped; 0.9.0 aborted, #1).
+// special stages (~100k vertices, draws dropped; with frame interpolation 0.9.0 aborted, #1).
 inline constexpr uint64_t UniformBufferSize = 12582912;  // 12mb
 // Vertex/index raised from 3mb/1mb: a full gameplay scene through gxcore --core
 // (Dolphin-ported core, triangle-list expansion) exceeds the menu-scale sizes
@@ -193,6 +193,13 @@ inline constexpr uint64_t StorageBufferSize = 8388608;   // 8mb
 inline constexpr uint64_t TextureUploadSize = 25165824;  // 24mb
 
 extern AuroraStats g_stats;
+// SH_ENC_STATS=1 (medición): llamadas de codificación por present en el render worker, media cada
+// 2000 presents en el log. Solo las cuenta el worker.
+struct EncStats {
+  uint64_t presents, passes, draws, pipelines, bg[4], vb, ib, vp, sc, bufCopies, texCopies, convs;
+};
+extern EncStats g_enc;
+extern const bool g_encStatsOn;
 extern uint32_t g_drawCallCount;
 extern uint64_t g_frameCounter;  // begin_frame count
 extern uint32_t g_mergedDrawCallCount;
@@ -211,6 +218,13 @@ extern wgpu::BindGroupLayout g_staticBindGroupLayout;
 extern wgpu::BindGroup g_staticBindGroup;
 extern wgpu::BindGroupLayout g_uniformBindGroupLayout;
 extern wgpu::BindGroup g_uniformBindGroup;
+// Constantes VS de gxcore (SH_VS_STORAGE): 0 = uniforme con offset dinámico por draw; 1 = el mismo
+// búfer de uniformes leído como storage en group(1), fijado una vez por pass, y el draw elige sus
+// constantes con firstInstance; 2 = alterna 0 y 1 frame a frame (verificación). 0 si el dispositivo
+// no lo admite (modo compatibilidad / GL). Fijo tras initialize().
+extern int g_vsStorageMode;
+extern wgpu::BindGroupLayout g_vsStorageBindGroupLayout;
+extern wgpu::BindGroup g_vsStorageBindGroup;
 
 using BindGroupRef = HashType;
 using PipelineRef = HashType;
@@ -255,9 +269,20 @@ void finish();
 void end_frame(EndFrameCallback callback);
 uint32_t current_frame() noexcept;
 Viewport current_viewport() noexcept;
+bool frame_slot_free() noexcept;
 ClipRect current_scissor() noexcept;
+// Frame interpolation (presents that re-draw the previous present's geometry).
+struct GeometryMark {
+  uint32_t verts = 0, uniforms = 0, indices = 0, storage = 0;
+};
+GeometryMark geometry_mark();
+void keep_geometry(const GeometryMark& mark);
 void render_pass(const wgpu::RenderPassEncoder& pass, uint32_t idx);
 void after_submit() noexcept;
+// SH_GPU_TIME=1 (medición): tiempo de GPU por present en el log.
+void gpu_time_begin(const wgpu::CommandEncoder& enc);
+void gpu_time_end(const wgpu::CommandEncoder& enc);
+void gpu_time_after_submit();
 void gpu_synchronize();
 void after_present() noexcept;
 float calculate_fps() noexcept;
@@ -299,6 +324,8 @@ bool frame_open() noexcept;
 bool queue_geom_cache_copy(const Range& vert, uint32_t vertDst, const Range& idx, uint32_t idxDst) noexcept;
 uint32_t get_sample_count() noexcept;
 void clear_caches() noexcept;
+// Bumped by clear_caches(): bind group ids from before are invalid (frame interpolation captures).
+uint32_t bind_group_generation() noexcept;
 
 namespace tex_palette_conv {
 struct ConvRequest;
@@ -319,6 +346,8 @@ static Range push_indices(ArrayRef<T> data, size_t alignment) {
   return push_indices(reinterpret_cast<const uint8_t*>(data.data()), data.size() * sizeof(T), alignment);
 }
 Range push_uniform(const uint8_t* data, size_t length);
+// En el búfer de uniformes, en un offset múltiplo de stride (no hace falta potencia de 2).
+Range push_uniform_strided(const uint8_t* data, size_t length, size_t stride);
 template <typename T>
 static Range push_uniform(const T& data) {
   return push_uniform(reinterpret_cast<const uint8_t*>(&data), sizeof(T));
