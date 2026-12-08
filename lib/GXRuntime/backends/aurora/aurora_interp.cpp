@@ -1734,10 +1734,13 @@ void pace_note(const char* fmt, double a, double b, double c) {
 // measured one (60 or less: off).
 void pace_guard(Clock::time_point now) {
     static Clock::time_point s_t0{}, s_last{};
-    static unsigned s_frames = 0, s_slow = 0, s_good = 0;
+    static unsigned s_frames = 0, s_slow = 0, s_good = 0, s_warm = 0;
     static std::uint64_t s_p0 = 0;
     static bool s_stall = false;
-    static const bool s_off = std::getenv("SH_INTERP_NOGUARD") != nullptr;  // tests
+    // Off by default (user 2026-12-09: "defaults to 60 after a lag, which is NOT GOOD"; 0.9.5 dropped
+    // 144 -> 108 on a 144 Hz screen and the picture fell apart): the rate the user picked is kept,
+    // whatever happens. SH_INTERP_GUARD=1 turns the guard back on (weak GPUs, #96, tests).
+    static const bool s_off = [] { const char* e = std::getenv("SH_INTERP_GUARD"); return e == nullptr || *e != '1'; }();
     if (g_req_rate > 60 && g_starved && g_trip_at != Clock::time_point{} &&
         ms_between(g_trip_at, now) > 10000.0 * static_cast<double>(1 << std::min(std::max(g_trips - 1, 0), 4))) {
         g_starved = false;
@@ -1765,6 +1768,8 @@ void pace_guard(Clock::time_point now) {
         s_frames = 0;
         s_p0 = g_presents;
         s_stall = false;
+        s_slow = 0;
+        s_warm = 5;  // level start / after a load: pipelines and textures still coming, not judged
         return;
     }
     ++s_frames;
@@ -1778,20 +1783,27 @@ void pace_guard(Clock::time_point now) {
     s_frames = 0;
     s_p0 = g_presents;
     s_stall = false;
+    if (s_warm > 0) {
+        --s_warm;
+        return;
+    }
     if (stall)  // a hitch (pipelines, disc) in this second: not judged
         return;
     // No long locks (user 2026-12-08: "que nunca se bloquee abajo"; paused at 240, 66 presents/s
     // capped it to 60 until the next level). Fewer presents than asked is not judged any more: they go
     // out as the PC can (a paused or static picture gives fewer). Only the game slowing counts: under
-    // 54 frames/s for 3 seconds lowers the rate by a quarter (not below 72); good seconds raise it
-    // again (a quarter of the asked rate every 2 s, up to the rate that slowed it only after 20 s).
-    // Still slow at 72: off, retried after 10 s (#96, a GPU that cannot draw the in-between frames).
+    // 54 frames/s for 5 seconds (not the first 5 after a load) lowers the rate by a quarter (not below
+    // 72); good seconds raise it again (a quarter of the asked rate every 2 s, up to the rate that
+    // slowed it only after 20 s). Still slow at 72: off, retried after 10 s (#96, a GPU that cannot
+    // draw the in-between frames). With vsync on no lower rate: under FIFO only the refresh paces
+    // right (0.9.5: 144 -> 108 on a 144 Hz screen, the picture falling apart; user 2026-12-09), so
+    // there it goes straight to off and retries.
     if (fps < 54.0) {
         s_good = 0;
-        if (++s_slow >= 3) {
+        if (++s_slow >= 5) {
             s_slow = 0;
             g_fail_rate = g_rate;
-            if (g_rate > 72) {
+            if (g_rate > 72 && g_free_present) {
                 g_cap_rate = std::max(72, g_rate * 3 / 4);
                 pace_note("interpolacion: juego a %.0f frames/s, ritmo %.0f -> %.0f", fps, static_cast<double>(g_rate),
                           static_cast<double>(g_cap_rate));
