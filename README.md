@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://recomplauncher.com">
+  <a href="https://recomplauncher.com/game/recompheroes">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg">
       <img src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" alt="Get it on RecompLauncher" height="48">
