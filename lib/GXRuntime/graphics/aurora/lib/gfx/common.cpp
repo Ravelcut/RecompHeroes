@@ -1487,7 +1487,9 @@ void end_frame(EndFrameCallback callback) {
     }
     g_frameSlots.release(frameSlot);
     expire_cached_bind_groups();
-    map_staging_buffer(stagingSlot, true);
+    // Después del Submit que lo usa: con el hilo de envío, detrás de él en la misma cola.
+    render_worker::post_submit(render_worker::g_curFrameId, [stagingSlot] { map_staging_buffer(stagingSlot, true); },
+                               submit_async());
     process_events();
   });
 }
@@ -1748,6 +1750,10 @@ static void render(wgpu::CommandEncoder& cmd, FramePacket& frame, RenderPass& pa
       cmd.CopyTextureToTexture(&src, &dst, &size);
     }
   }
+}
+
+bool submit_async() noexcept {
+  return render_worker::submit_async(render_worker::g_curFrameId) && !webgpu::gpu_prof::enabled();
 }
 
 void after_submit() noexcept {

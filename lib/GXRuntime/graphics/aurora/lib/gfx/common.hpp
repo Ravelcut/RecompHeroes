@@ -279,6 +279,8 @@ GeometryMark geometry_mark();
 void keep_geometry(const GeometryMark& mark);
 void render_pass(const wgpu::RenderPassEncoder& pass, uint32_t idx);
 void after_submit() noexcept;
+// El present que codifica ahora el worker va al hilo de envío (SH_SUBMIT_THREAD, render_worker).
+bool submit_async() noexcept;
 // SH_GPU_TIME=1 (medición): tiempo de GPU por present en el log.
 void gpu_time_begin(const wgpu::CommandEncoder& enc);
 void gpu_time_end(const wgpu::CommandEncoder& enc);

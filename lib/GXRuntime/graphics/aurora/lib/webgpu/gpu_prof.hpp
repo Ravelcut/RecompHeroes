@@ -12,6 +12,8 @@ void shutdown();
 void frame_begin(const wgpu::CommandEncoder& encoder);
 void frame_end(const wgpu::CommandEncoder& encoder);
 void after_submit();
+// Perfilador de GPU activo (un solo juego de consultas: sus presents no van al hilo de envío).
+bool enabled();
 const wgpu::PassTimestampWrites* pass_writes(std::string_view name);
 
 class Zone {

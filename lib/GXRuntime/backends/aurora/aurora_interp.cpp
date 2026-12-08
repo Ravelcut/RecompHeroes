@@ -2037,7 +2037,7 @@ extern "C" {
 
 // Presents per second (120, 144, 165, 240 ...); 60 or less: one present per game frame (off).
 void dol_aurora_set_frame_rate(int hz) {
-    gx_aurora::interp::g_req_rate = hz > 60 && hz <= 1000 ? hz : 0;
+    gx_aurora::interp::g_req_rate = hz > 60 && hz <= 4000 ? hz : 0;  // > 360 solo con SH_INTERP (pruebas de tope)
     if (gx_aurora::interp::g_req_rate != 0) {  // asked again (level start, option): pace guard measures anew
         gx_aurora::interp::g_starved = false;
         gx_aurora::interp::g_fail_rate = 0;

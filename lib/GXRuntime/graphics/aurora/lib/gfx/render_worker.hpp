@@ -84,6 +84,18 @@ void synchronize();
 
 bool is_worker_thread() noexcept;
 bool is_idle() noexcept;
+
+// Hilo de envío (SH_SUBMIT_THREAD): Submit + Present de cada present en otro hilo, mientras el worker
+// codifica los passes del siguiente. Modo: 0 = todo en el worker (como antes), 1 = hilo de envío,
+// 2 = uno u otro según la paridad del frameId (verificación).
+int submit_thread_mode() noexcept;
+// Si el present de este frameId va al hilo de envío (modo y frameId).
+bool submit_async(uint64_t frameId) noexcept;
+// Encola un trabajo de envío (orden FIFO). Con async = false espera a que se vacíe la cola y lo
+// ejecuta aquí mismo, así que el orden de la cola de Dawn se mantiene en los dos modos.
+void post_submit(uint64_t frameId, WorkCallback job, bool async);
+// Espera a que el hilo de envío haya terminado todo lo encolado (Submit y Present anteriores).
+void drain_submit();
 // frameId del elemento que ejecuta el worker ahora (0 fuera de un frame).
 extern uint64_t g_curFrameId;
 

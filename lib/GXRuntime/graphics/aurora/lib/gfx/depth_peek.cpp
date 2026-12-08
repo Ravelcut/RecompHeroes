@@ -365,6 +365,9 @@ void encode_frame_snapshot(const wgpu::CommandEncoder& cmd, const wgpu::TextureV
     Log.fatal("Depth Peek from multisampled EFB targets is not supported");
   }
 
+  // Hilo de envío (SH_SUBMIT_THREAD): el after_submit del present anterior, que puede estar en marcha,
+  // mapearía el slot que se marca aquí antes de que se envíe esta copia.
+  render_worker::drain_submit();
   const Params params = make_params(sourceSize, dstSize);
   wgpu::Buffer storageBuffer;
   wgpu::Buffer readbackBuffer;

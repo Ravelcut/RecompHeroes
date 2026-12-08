@@ -603,15 +603,21 @@ void end_frame() noexcept {
 
   gfx::end_frame([rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport,
                   imguiDrawData = std::move(imguiDrawData)](wgpu::CommandEncoder& encoder) {
-    wgpu::Texture currentTexture;
-    wgpu::TextureView currentView;
-    auto surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::Error;
     // Draws were skipped this frame because their pipelines are still compiling (first run, or
     // the first after an update): keep the last image on screen instead of a frame with holes
     // (team select flashing white, characters drawn in pieces). At most ~2 s.
     static int s_heldFrames = 0;
     const bool hold = gfx::take_skipped_draws() != 0 && s_heldFrames < 120;
     s_heldFrames = hold ? s_heldFrames + 1 : 0;
+    // SH_SUBMIT_THREAD: el Submit y el Present van al hilo de envío y el worker sigue con los passes
+    // del siguiente present. Antes de pedir la textura del swapchain, el present anterior tiene que
+    // estar enviado y presentado; así además los WriteBuffer de aquí abajo (resample, ImGui) quedan
+    // detrás de su Submit, como antes.
+    const bool async = gfx::submit_async();
+    gfx::render_worker::drain_submit();
+    wgpu::Texture currentTexture;
+    wgpu::TextureView currentView;
+    auto surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::Error;
     {
       window::SurfaceLock surfaceLock;
       if (!hold && window::is_presentable() && g_surface) {
@@ -710,66 +716,71 @@ void end_frame() noexcept {
     gfx::gpu_time_end(encoder);
     const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
     const auto buffer = encoder.Finish(&cmdBufDescriptor);
-    {
-      ZoneScopedN("Queue Submit");
-      g_queue.Submit(1, &buffer);
+    gfx::render_worker::post_submit(
+        gfx::render_worker::g_curFrameId,
+        [buffer, canPresent, hold, surfaceStatus] {
+          {
+            ZoneScopedN("Queue Submit");
+            g_queue.Submit(1, &buffer);
 #ifndef _WIN32
-      // Debug: SH_GPU_SYNC=1 waits for the GPU after every frame (hazard isolation).
-      static const bool gpuSync = std::getenv("SH_GPU_SYNC") != nullptr;
-      if (gpuSync) {
-        bool done = false;
-        auto fut = g_queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
-                                               [&done](wgpu::QueueWorkDoneStatus, wgpu::StringView) { done = true; });
-        webgpu::g_instance.WaitAny(fut, UINT64_MAX);
-      }
+            // Debug: SH_GPU_SYNC=1 waits for the GPU after every frame (hazard isolation).
+            static const bool gpuSync = std::getenv("SH_GPU_SYNC") != nullptr;
+            if (gpuSync) {
+              bool done = false;
+              auto fut = g_queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
+                                                     [&done](wgpu::QueueWorkDoneStatus, wgpu::StringView) { done = true; });
+              webgpu::g_instance.WaitAny(fut, UINT64_MAX);
+            }
 #endif
-    }
-    webgpu::gpu_prof::after_submit();
-    gfx::gpu_time_after_submit();
-    burst::after_submit();
-    if (canPresent && g_surface) {
-      ZoneScopedN("Present");
-      wgpu::ConvertibleStatus status = wgpu::Status::Error;
-      {
-        window::SurfaceLock surfaceLock;
-        if (window::is_presentable()) {
-          status = g_surface.Present();
-        }
-      }
-      if (status) {
-        gfx::after_present();
-      } else {
-        Log.warn("Surface present failed");
-        webgpu::release_surface();
-      }
-    } else if (g_surface && !hold) {
-      switch (surfaceStatus) {
-      case wgpu::SurfaceGetCurrentTextureStatus::Timeout:
-        Log.warn("Surface texture acquisition timed out");
-        break;
-      case wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal:
-      case wgpu::SurfaceGetCurrentTextureStatus::Outdated:
-        Log.info("Surface texture is {}, reconfiguring swapchain", magic_enum::enum_name(surfaceStatus));
-        window::push_custom_event(window::CustomEvent::RefreshSurface);
-        break;
-      case wgpu::SurfaceGetCurrentTextureStatus::Lost:
-        Log.warn("Surface texture is {}, releasing surface", magic_enum::enum_name(surfaceStatus));
-        webgpu::release_surface();
-        break;
-      case wgpu::SurfaceGetCurrentTextureStatus::Error:
-        Log.warn("Surface texture is {}, dropping surface", magic_enum::enum_name(surfaceStatus));
-        g_surface = {};
-        break;
-      default:
-        if (!window::is_presentable()) {
-          webgpu::release_surface();
-        } else {
-          Log.error("Failed to get surface texture: {}", magic_enum::enum_name(surfaceStatus));
-        }
-        break;
-      }
-    }
-    gfx::after_submit();
+          }
+          webgpu::gpu_prof::after_submit();
+          gfx::gpu_time_after_submit();
+          burst::after_submit();
+          if (canPresent && g_surface) {
+            ZoneScopedN("Present");
+            wgpu::ConvertibleStatus status = wgpu::Status::Error;
+            {
+              window::SurfaceLock surfaceLock;
+              if (window::is_presentable()) {
+                status = g_surface.Present();
+              }
+            }
+            if (status) {
+              gfx::after_present();
+            } else {
+              Log.warn("Surface present failed");
+              webgpu::release_surface();
+            }
+          } else if (g_surface && !hold) {
+            switch (surfaceStatus) {
+            case wgpu::SurfaceGetCurrentTextureStatus::Timeout:
+              Log.warn("Surface texture acquisition timed out");
+              break;
+            case wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal:
+            case wgpu::SurfaceGetCurrentTextureStatus::Outdated:
+              Log.info("Surface texture is {}, reconfiguring swapchain", magic_enum::enum_name(surfaceStatus));
+              window::push_custom_event(window::CustomEvent::RefreshSurface);
+              break;
+            case wgpu::SurfaceGetCurrentTextureStatus::Lost:
+              Log.warn("Surface texture is {}, releasing surface", magic_enum::enum_name(surfaceStatus));
+              webgpu::release_surface();
+              break;
+            case wgpu::SurfaceGetCurrentTextureStatus::Error:
+              Log.warn("Surface texture is {}, dropping surface", magic_enum::enum_name(surfaceStatus));
+              g_surface = {};
+              break;
+            default:
+              if (!window::is_presentable()) {
+                webgpu::release_surface();
+              } else {
+                Log.error("Failed to get surface texture: {}", magic_enum::enum_name(surfaceStatus));
+              }
+              break;
+            }
+          }
+          gfx::after_submit();
+        },
+        async);
 
     TracyPlotConfig("aurora: lastVertSize", tracy::PlotFormatType::Memory, false, true, 0);
     TracyPlotConfig("aurora: lastUniformSize", tracy::PlotFormatType::Memory, false, true, 0);

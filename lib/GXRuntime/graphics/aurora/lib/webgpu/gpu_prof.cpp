@@ -413,6 +413,8 @@ void after_submit() {
   }
 }
 
+bool enabled() { return g_enabled; }
+
 const wgpu::PassTimestampWrites* pass_writes(std::string_view name) {
   const uint32_t index = alloc_zone();
   if (index == UINT32_MAX) {
@@ -466,6 +468,7 @@ void shutdown() {}
 void frame_begin(const wgpu::CommandEncoder&) {}
 void frame_end(const wgpu::CommandEncoder&) {}
 void after_submit() {}
+bool enabled() { return false; }
 const wgpu::PassTimestampWrites* pass_writes(std::string_view) { return nullptr; }
 Zone::Zone(const wgpu::CommandEncoder&, std::string_view) {}
 Zone::~Zone() = default;
