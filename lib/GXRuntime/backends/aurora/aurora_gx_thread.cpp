@@ -580,8 +580,27 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
         g_render_phase.store(0, std::memory_order_relaxed);
         {
             std::unique_lock lk(g_mutex);
-            const auto wake = interp::deadline(std::chrono::steady_clock::now() + std::chrono::milliseconds(50));
-            g_ready_cv.wait_until(lk, wake, [] { return !g_ready.empty() || g_game_done; });
+            const auto now0 = std::chrono::steady_clock::now();
+            const auto wake = interp::deadline(now0 + std::chrono::milliseconds(50));
+            // SH_INTERP_SPIN (µs, 0 por defecto = no): con interpolación, la espera hasta el tick acaba ese tiempo
+            // antes y el resto se cede el hilo en bucle (la espera del sistema va a pasos de ~1 ms en Windows).
+            // Menos desviación del intervalo en Ocean Palace, pero más CPU y una prueba mala en stage07D (D3D12 a
+            // 180: 171 presents/s y el juego a 48); ver PLAN_ALTOS_FPS.md, punto 12.
+            static const int s_spin_us = [] {
+                const char* v = std::getenv("SH_INTERP_SPIN");
+                return v != nullptr ? std::atoi(v) : 0;
+            }();
+            const auto spin = std::chrono::microseconds(s_spin_us);
+            if (s_spin_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
+                g_ready_cv.wait_until(lk, wake - spin, [] { return !g_ready.empty() || g_game_done; });
+                while (g_ready.empty() && !g_game_done && std::chrono::steady_clock::now() < wake) {
+                    lk.unlock();
+                    std::this_thread::yield();
+                    lk.lock();
+                }
+            } else {
+                g_ready_cv.wait_until(lk, wake, [] { return !g_ready.empty() || g_game_done; });
+            }
             if (!g_ready.empty()) {
                 c = std::move(g_ready.front());
                 g_ready.pop_front();

@@ -203,6 +203,10 @@ unsigned long long g_acyc[2] = {}, g_acyc_n[2] = {};
 double g_iv_sum = 0, g_iv_sq = 0, g_iv_max = 0;
 std::uint64_t g_iv_n = 0, g_iv_long = 0, g_blk_n[4] = {};
 bool g_blk_noted = false;
+std::uint64_t g_iv_long_k[2] = {};  // largos tras un intermedio / tras el primer present
+int g_last_kind = 0;
+double g_prom_ms = 0, g_prom_max = 0;
+std::uint64_t g_prom_n = 0;
 Clock::time_point g_last_present{};  // SH_WCYC: ciclos de draw_again por paridad
 std::uint64_t g_first_n = 0, g_again_n = 0, g_skip_slot = 0, g_snap_n = 0, g_jump_n = 0;
 std::uint64_t g_repeat_n = 0;  // presents repeating a frame already at alpha 1 (no vsync, interp.log)
@@ -1084,11 +1088,15 @@ void pair_frames() {
             g_first_n = g_again_n = g_skip_slot = g_skipped_full = g_snap_n = g_jump_n = 0;
             if (g_iv_n != 0) {
                 const double m = g_iv_sum / double(g_iv_n);
-                std::fprintf(s_f, "    ritmo: intervalo %.3f ms (desv %.3f, max %.2f), largos %llu de %llu | ticks retrasados: espera %llu, fences %llu, ambos %llu\n",
+                std::fprintf(s_f, "    ritmo: intervalo %.3f ms (desv %.3f, max %.2f), largos %llu de %llu | ticks retrasados: espera %llu, fences %llu, ambos %llu | largos tras primero %llu, tras intermedio %llu | promote %.2f ms (max %.1f)\n",
                              m, std::sqrt(std::max(0.0, g_iv_sq / double(g_iv_n) - m * m)), g_iv_max,
                              static_cast<unsigned long long>(g_iv_long), static_cast<unsigned long long>(g_iv_n),
                              static_cast<unsigned long long>(g_blk_n[1]), static_cast<unsigned long long>(g_blk_n[2]),
-                             static_cast<unsigned long long>(g_blk_n[3]));
+                             static_cast<unsigned long long>(g_blk_n[3]), static_cast<unsigned long long>(g_iv_long_k[1]),
+                             static_cast<unsigned long long>(g_iv_long_k[0]), g_prom_n ? g_prom_ms / double(g_prom_n) : 0.0, g_prom_max);
+                g_iv_long_k[0] = g_iv_long_k[1] = 0;
+                g_prom_ms = g_prom_max = 0;
+                g_prom_n = 0;
                 g_iv_sum = g_iv_sq = g_iv_max = 0;
                 g_iv_n = g_iv_long = 0;
                 g_blk_n[1] = g_blk_n[2] = g_blk_n[3] = 0;
@@ -1436,10 +1444,8 @@ void draw_first(float alpha) {
                 continue;
             const Entry& e = g_cur->e[a.i];
             a.how = (a.kind == 1 || e.vsame) ? 1 : 2;
-            if (a.how == 1) {
-                a.fb = pos;
-                a.fe = pos = aurora::gfx::gxcore::capture_flat_append(g_cur->flat, e.cap);
-            }
+            a.fb = pos;
+            a.fe = pos = aurora::gfx::gxcore::capture_flat_append(g_cur->flat, e.cap);
         }
     }
     g_cur->mark = aurora::gfx::geometry_mark();
@@ -1554,6 +1560,20 @@ void draw_again(float alpha) {
                 }
             }
             Entry& e = g_cur->e[a.i];
+            // SH_INTERP_FLAT_BLEND (1 por defecto): las cabezas que mezclan también repiten sus draws desde la
+            // copia seguida (las constantes siguen saliendo de la entrada); 0 = desde su captura; 2 = alterna.
+            static const int s_fblend = [] {
+                const char* v = std::getenv("SH_INTERP_FLAT_BLEND");
+                return v != nullptr ? std::atoi(v) : 1;
+            }();
+            const bool fb2 = g_cur->flat != nullptr && a.how == 2 &&
+                             (s_fblend == 1 || (s_fblend == 2 && (g_presents & 1u) != 0));
+            const auto replay = [&](const gxc::VertexShaderConstants* c) {
+                if (fb2)
+                    aurora::gfx::gxcore::capture_flat_replay(g_cur->flat, a.fb, a.fe, c);
+                else
+                    aurora::gfx::gxcore::capture_replay(e.cap, c);
+            };
             if (a.kind == 0) {
                 aurora::gfx::gxcore::copy_efb_to_texture(e.cmd);
                 continue;
@@ -1575,15 +1595,15 @@ void draw_again(float alpha) {
                 else if (e.vlerp)
                     aurora::gfx::gxcore::capture_replay_verts(e.cap, &vs, e.plan.vertices.data(), e.plan.vertices.size());
                 else
-                    aurora::gfx::gxcore::capture_replay(e.cap, &vs);
+                    replay(&vs);
             } else if (g_cur->first_blended) {
                 if (e.vlerp)
                     aurora::gfx::gxcore::capture_replay_verts(e.cap, &e.plan.constants, e.plan.vertices.data(),
                                                               e.plan.vertices.size());
                 else
-                    aurora::gfx::gxcore::capture_replay(e.cap, &e.plan.constants);
+                    replay(&e.plan.constants);
             } else {
-                aurora::gfx::gxcore::capture_replay(e.cap, nullptr);
+                replay(nullptr);
             }
         }
         aurora_end_frame();
@@ -2017,8 +2037,13 @@ void pump() {
     const bool frac = cadence_frac();
     const bool cad = k != 0 || frac;
     if (g_pend != nullptr &&
-        (!g_cur->valid || (cad ? g_done : now0 + std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)) >= g_pend->at)))
+        (!g_cur->valid || (cad ? g_done : now0 + std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)) >= g_pend->at))) {
         promote();
+        const double pm = ms_between(now0, Clock::now());
+        g_prom_ms += pm;
+        g_prom_max = std::max(g_prom_max, pm);
+        ++g_prom_n;
+    }
     if (!g_cur->valid)
         return;
     const Clock::time_point now = now0;
@@ -2061,8 +2086,10 @@ void pump() {
             g_iv_max = std::max(g_iv_max, iv);
             ++g_iv_n;
             g_iv_long += iv > sub_ms() * 1.5 ? 1 : 0;
+            g_iv_long_k[g_last_kind] += iv > sub_ms() * 1.5 ? 1 : 0;
         }
         g_last_present = now;
+        g_last_kind = g_first_pending ? 1 : 0;
     }
     if (g_done) {
         if (repeat) {
