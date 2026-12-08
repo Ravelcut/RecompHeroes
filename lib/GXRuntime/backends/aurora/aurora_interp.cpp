@@ -1791,21 +1791,8 @@ void pace_guard(Clock::time_point now) {
         if (++s_slow >= 3) {
             s_slow = 0;
             g_fail_rate = g_rate;
-            // Steps that keep the motion even (0.9.5 report: 144 on a 144 Hz screen with vsync fell to
-            // 108, every image held one or two refreshes, judder): the refresh itself when above it,
-            // else refresh / n; refresh unknown: three quarters as before. None above 60: off.
-            int lower = 0;
-            if (g_display_hz >= 30) {
-                for (int n = 1; n <= 8 && lower == 0; ++n) {
-                    const int c = g_display_hz / n;
-                    if (c > 60 && c < g_rate && (n == 1 || g_display_hz % n == 0))
-                        lower = c;
-                }
-            } else if (g_rate > 72) {
-                lower = std::max(72, g_rate * 3 / 4);
-            }
-            if (lower > 60) {
-                g_cap_rate = lower;
+            if (g_rate > 72) {
+                g_cap_rate = std::max(72, g_rate * 3 / 4);
                 pace_note("interpolacion: juego a %.0f frames/s, ritmo %.0f -> %.0f", fps, static_cast<double>(g_rate),
                           static_cast<double>(g_cap_rate));
                 update_rate();
@@ -1829,14 +1816,10 @@ void pace_guard(Clock::time_point now) {
             next = g_fail_rate - 1;
             risky = false;
         }
-        // Back up in one step, after 30 good seconds (not by quarters every 2 s: each step was another
-        // uneven rate and the rate kept changing, 0.9.5 report).
-        (void)next;
-        (void)risky;
-        if (s_good < 30u)
+        if (s_good < (risky ? 20u : 2u))
             return;
         s_good = 0;
-        g_cap_rate = 0;
+        g_cap_rate = next >= g_req_rate ? 0 : next;
         update_rate();
     }
 }
