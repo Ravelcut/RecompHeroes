@@ -35,7 +35,7 @@
 * 60+ FPS
 * Custom Teams
 
-## <img src="https://cdn.simpleicons.org/claude/D97757" alt="Claude" height="28" align="center"> AI usage
+## AI usage
 
 This recompilation isn't meant to be the definitive Sonic Heroes static recompilation. I mainly made it for myself, to play and have fun with. Once a non-AI recompilation is made and published, I'll link it here, in hopes that people who end up here will go and use that one instead.
 
