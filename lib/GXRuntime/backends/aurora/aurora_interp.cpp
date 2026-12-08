@@ -44,6 +44,14 @@ void capture_replay_reuse(const Capture* c, const gxruntime::gxcore::VertexShade
 void capture_replay(const Capture* c, const gxruntime::gxcore::VertexShaderConstants* vs);
 void capture_replay_verts(const Capture* c, const gxruntime::gxcore::VertexShaderConstants* vs, const float* verts,
                           std::size_t floats);
+struct CaptureFlat;
+CaptureFlat* capture_flat_new();
+void capture_flat_clear(CaptureFlat* f);
+std::uint32_t capture_flat_append(CaptureFlat* f, const Capture* c);
+void capture_flat_replay(const CaptureFlat* f, std::uint32_t b, std::uint32_t e,
+                         const gxruntime::gxcore::VertexShaderConstants* vs);
+void capture_flat_replay_reuse(const CaptureFlat* f, std::uint32_t b, std::uint32_t e,
+                               const gxruntime::gxcore::VertexShaderConstants* vs);
 }  // namespace gxcore
 }  // namespace aurora::gfx
 
@@ -114,8 +122,13 @@ struct Frame {
     struct Again {
         std::uint32_t i;
         std::uint8_t kind;  // 0 copia EFB, 1 dibujada sin mezclar, 2 mezclada
+        // SH_INTERP_FLAT: 1 = repetir de flat [fb, fe) sin leer la entrada (kind 1, o 2 con vsame);
+        // 2 = mezclar desde la entrada (el resto).
+        std::uint8_t how = 0;
+        std::uint32_t fb = 0, fe = 0;
     };
     std::vector<Again> again;
+    aurora::gfx::gxcore::CaptureFlat* flat = nullptr;
     bool first_blended = false;        // its first present used blended constants
 };
 
@@ -185,7 +198,12 @@ float g_snap_dist = 200.f;  // view-space jump (game units) drawn without blendi
 std::uint64_t g_frames = 0, g_paired = 0, g_eligible = 0, g_presents = 0, g_skipped_full = 0;
 // interp.log: render-thread time in first presents / in-between presents, and in-between skips.
 double g_first_ms = 0, g_again_ms = 0, g_first_max = 0, g_again_max = 0;
-unsigned long long g_acyc[2] = {}, g_acyc_n[2] = {};  // SH_WCYC: ciclos de draw_again por paridad
+unsigned long long g_acyc[2] = {}, g_acyc_n[2] = {};
+// Ritmo de los presents (SH_INTERP_LOG): intervalo entre presents seguidos, ticks retrasados por espera del juego.
+double g_iv_sum = 0, g_iv_sq = 0, g_iv_max = 0;
+std::uint64_t g_iv_n = 0, g_iv_long = 0, g_blk_n[4] = {};
+bool g_blk_noted = false;
+Clock::time_point g_last_present{};  // SH_WCYC: ciclos de draw_again por paridad
 std::uint64_t g_first_n = 0, g_again_n = 0, g_skip_slot = 0, g_snap_n = 0, g_jump_n = 0;
 std::uint64_t g_repeat_n = 0;  // presents repeating a frame already at alpha 1 (no vsync, interp.log)
 std::uint64_t g_cut_n = 0;  // frames replaced before shown at alpha 1 (presents behind, interp.log)
@@ -1064,6 +1082,17 @@ void pair_frames() {
             g_skip_stale = g_skip_empty = g_skip_begin = 0;
             g_first_ms = g_again_ms = g_first_max = g_again_max = 0;
             g_first_n = g_again_n = g_skip_slot = g_skipped_full = g_snap_n = g_jump_n = 0;
+            if (g_iv_n != 0) {
+                const double m = g_iv_sum / double(g_iv_n);
+                std::fprintf(s_f, "    ritmo: intervalo %.3f ms (desv %.3f, max %.2f), largos %llu de %llu | ticks retrasados: espera %llu, fences %llu, ambos %llu\n",
+                             m, std::sqrt(std::max(0.0, g_iv_sq / double(g_iv_n) - m * m)), g_iv_max,
+                             static_cast<unsigned long long>(g_iv_long), static_cast<unsigned long long>(g_iv_n),
+                             static_cast<unsigned long long>(g_blk_n[1]), static_cast<unsigned long long>(g_blk_n[2]),
+                             static_cast<unsigned long long>(g_blk_n[3]));
+                g_iv_sum = g_iv_sq = g_iv_max = 0;
+                g_iv_n = g_iv_long = 0;
+                g_blk_n[1] = g_blk_n[2] = g_blk_n[3] = 0;
+            }
             if (g_acyc_n[0] + g_acyc_n[1] != 0) {  // SH_WCYC: ciclos del hilo render por present intermedio
                 std::fprintf(s_f, "    again kcyc: par 0 %.1f x%llu | par 1 %.1f x%llu\n",
                              g_acyc_n[0] ? g_acyc[0] / 1000.0 / double(g_acyc_n[0]) : 0.0, g_acyc_n[0],
@@ -1396,6 +1425,23 @@ void draw_first(float alpha) {
             p = &e;
         }
     }
+    if (g_cur->flat == nullptr)
+        g_cur->flat = aurora::gfx::gxcore::capture_flat_new();
+    aurora::gfx::gxcore::capture_flat_clear(g_cur->flat);
+    {
+        std::uint32_t pos = 0;
+        for (Frame::Again& a : g_cur->again) {
+            a.how = 0;
+            if (a.kind == 0)
+                continue;
+            const Entry& e = g_cur->e[a.i];
+            a.how = (a.kind == 1 || e.vsame) ? 1 : 2;
+            if (a.how == 1) {
+                a.fb = pos;
+                a.fe = pos = aurora::gfx::gxcore::capture_flat_append(g_cur->flat, e.cap);
+            }
+        }
+    }
     g_cur->mark = aurora::gfx::geometry_mark();
     g_cur->first_ok = true;
     g_cur_bind_gen = aurora::gfx::bind_group_generation();
@@ -1487,7 +1533,26 @@ void draw_again(float alpha) {
     static gxc::VertexShaderConstants vs;
     if (use_list) {
         // Los mismos draws, en el mismo orden y con los mismos bytes que el recorrido de abajo.
+        // SH_INTERP_FLAT (1 por defecto): las cabezas sin mezclar y las que reusan constantes se repiten
+        // desde la copia seguida de sus draws, sin leer la entrada; 0 = desde cada captura, como antes;
+        // 2 = uno u otro según la paridad del present (verificación).
+        static const int s_flat = [] {
+            const char* v = std::getenv("SH_INTERP_FLAT");
+            return v != nullptr ? std::atoi(v) : 1;
+        }();
+        const aurora::gfx::gxcore::CaptureFlat* flat =
+            (s_flat == 1 || (s_flat == 2 && (g_presents & 1u) != 0)) ? g_cur->flat : nullptr;
         for (const Frame::Again& a : g_cur->again) {
+            if (flat != nullptr && a.how == 1) {
+                if (a.kind == 1) {
+                    aurora::gfx::gxcore::capture_flat_replay(flat, a.fb, a.fe, nullptr);
+                    continue;
+                }
+                if (blend_on) {
+                    aurora::gfx::gxcore::capture_flat_replay_reuse(flat, a.fb, a.fe, &vs);
+                    continue;
+                }
+            }
             Entry& e = g_cur->e[a.i];
             if (a.kind == 0) {
                 aurora::gfx::gxcore::copy_efb_to_texture(e.cmd);
@@ -1742,6 +1807,7 @@ void pace_guard(Clock::time_point now) {
 
 bool wanted() { return g_rate > 60; }
 bool active() { return g_active; }
+bool odd_frame() { return (g_frames & 1u) != 0; }
 
 void set_active(bool on) {
     if (on == g_active)
@@ -1964,8 +2030,15 @@ void pump() {
     // next one is not due (paused or static picture, late frame): the rate holds instead of dropping to
     // one present per game frame (user 2026-12-08, the counter falling at the pause).
     const bool repeat = g_done && g_uncapped && !cad;
-    if (!g_first_pending && (!g_done || repeat) && gx_game_blocked())
-        return;
+    if (!g_first_pending && (!g_done || repeat)) {
+        const int bk = gx_game_blocked_kind();
+        if (bk != 0) {
+            if (!g_blk_noted)
+                ++g_blk_n[bk & 3];
+            g_blk_noted = true;
+            return;
+        }
+    }
     // The render worker / GPU still busy with the last present: keep the tick and try again in a
     // moment (skipping it lost about one in-between frame in four).
     g_retry = !g_first_pending && (!g_done || repeat) && !aurora::gfx::frame_slot_free();
@@ -1979,6 +2052,18 @@ void pump() {
     g_next += step;
     if (g_next <= now)
         g_next = now + step;  // idle or late: restart the clock (catching up starves the game thread)
+    g_blk_noted = false;
+    if (!g_done || repeat) {
+        if (g_last_present != Clock::time_point{}) {
+            const double iv = ms_between(g_last_present, now);
+            g_iv_sum += iv;
+            g_iv_sq += iv * iv;
+            g_iv_max = std::max(g_iv_max, iv);
+            ++g_iv_n;
+            g_iv_long += iv > sub_ms() * 1.5 ? 1 : 0;
+        }
+        g_last_present = now;
+    }
     if (g_done) {
         if (repeat) {
             draw_again(1.f);

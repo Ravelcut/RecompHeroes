@@ -44,6 +44,7 @@ void record_copy(const gxruntime::gxcore::EfbCopyCommand& cmd);
 void frame_complete();
 void note_retrace(std::int64_t steady_ns);  // the VI retrace (steady_clock ns) of the frame being presented
 void pump();
+bool odd_frame();  // paridad del frame de juego (modos =2 de verificación)
 std::chrono::steady_clock::time_point deadline(std::chrono::steady_clock::time_point fallback);
 }
 #endif
@@ -176,6 +177,7 @@ void poll_events();
 
 // Threaded GX (aurora_gx_thread.cpp).
 bool gx_thread_active();
+int gx_game_blocked_kind();  // 1: present/sync wait, 2: fences pending (SH_INTERP_BLOCK)
 bool gx_game_blocked();  // the game thread waits on the render thread (sync, frame in flight, fence)
 void gx_thread_write(u64 value, u8 size);
 void gx_thread_display_list(const void* data, u32 size);

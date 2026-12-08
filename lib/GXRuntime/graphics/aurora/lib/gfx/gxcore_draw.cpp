@@ -1900,35 +1900,58 @@ static void note_replay_vs(Range r, bool storage) {
   s_replayVsStorage = storage;
   s_replayVsFrame = g_frameCounter;
 }
-void capture_replay(const Capture* c, const gxc::VertexShaderConstants* vs) {
+static void replay_span(const CapturedDraw* p, size_t n, const gxc::VertexShaderConstants* vs) {
   Range vsRange{};
-  if (vs != nullptr && !c->draws.empty()) {  // draws de un mismo submit: todos grabados en el mismo modo
-    vsRange = push_vs_constants(vs, c->draws.front().data.vsStorage);
-    note_replay_vs(vsRange, c->draws.front().data.vsStorage);
+  if (vs != nullptr && n != 0) {  // draws de un mismo submit: todos grabados en el mismo modo
+    vsRange = push_vs_constants(vs, p->data.vsStorage);
+    note_replay_vs(vsRange, p->data.vsStorage);
   }
-  for (const CapturedDraw& d : c->draws) {
-    set_viewport(d.viewport);
-    set_scissor(d.scissor);
-    DrawData data = d.data;
+  for (const CapturedDraw* d = p; d != p + n; ++d) {
+    set_viewport(d->viewport);
+    set_scissor(d->scissor);
+    DrawData data = d->data;
     if (vs != nullptr)
       data.uniformRange = vsRange;
     push_draw_command(data);
   }
 }
-// Los mismos draws con las constantes VS que subió la repetición anterior de este present (iguales a
-// *vs: lo comprueba quien llama). Sin ellas en este present, sube *vs como capture_replay.
-void capture_replay_reuse(const Capture* c, const gxc::VertexShaderConstants* vs) {
-  if (c->draws.empty() || s_replayVsFrame != g_frameCounter || s_replayVsStorage != c->draws.front().data.vsStorage) {
-    capture_replay(c, vs);
+static void replay_reuse_span(const CapturedDraw* p, size_t n, const gxc::VertexShaderConstants* vs) {
+  if (n == 0 || s_replayVsFrame != g_frameCounter || s_replayVsStorage != p->data.vsStorage) {
+    replay_span(p, n, vs);
     return;
   }
-  for (const CapturedDraw& d : c->draws) {
-    set_viewport(d.viewport);
-    set_scissor(d.scissor);
-    DrawData data = d.data;
+  for (const CapturedDraw* d = p; d != p + n; ++d) {
+    set_viewport(d->viewport);
+    set_scissor(d->scissor);
+    DrawData data = d->data;
     data.uniformRange = s_replayVs;
     push_draw_command(data);
   }
+}
+void capture_replay(const Capture* c, const gxc::VertexShaderConstants* vs) {
+  replay_span(c->draws.data(), c->draws.size(), vs);
+}
+// Los mismos draws con las constantes VS que subió la repetición anterior de este present (iguales a
+// *vs: lo comprueba quien llama). Sin ellas en este present, sube *vs como capture_replay.
+void capture_replay_reuse(const Capture* c, const gxc::VertexShaderConstants* vs) {
+  replay_reuse_span(c->draws.data(), c->draws.size(), vs);
+}
+// Copia seguida de las capturas de un frame de juego (SH_INTERP_FLAT): los presents intermedios leen
+// los draws en orden, sin ir de la entrada a la captura y de ahí a su vector.
+struct CaptureFlat {
+  std::vector<CapturedDraw> draws;
+};
+CaptureFlat* capture_flat_new() { return new CaptureFlat(); }
+void capture_flat_clear(CaptureFlat* f) { f->draws.clear(); }
+uint32_t capture_flat_append(CaptureFlat* f, const Capture* c) {
+  f->draws.insert(f->draws.end(), c->draws.begin(), c->draws.end());
+  return static_cast<uint32_t>(f->draws.size());
+}
+void capture_flat_replay(const CaptureFlat* f, uint32_t b, uint32_t e, const gxc::VertexShaderConstants* vs) {
+  replay_span(f->draws.data() + b, e - b, vs);
+}
+void capture_flat_replay_reuse(const CaptureFlat* f, uint32_t b, uint32_t e, const gxc::VertexShaderConstants* vs) {
+  replay_reuse_span(f->draws.data() + b, e - b, vs);
 }
 void capture_replay_verts(const Capture* c, const gxc::VertexShaderConstants* vs, const float* verts, size_t floats) {
   if (c->draws.size() != 1u) {

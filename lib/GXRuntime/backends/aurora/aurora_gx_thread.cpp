@@ -283,11 +283,20 @@ double pace_wait(std::int64_t retrace_ns, std::int64_t now_ns, double* lat_out) 
 }
 
 void feed(const std::uint8_t* p, std::size_t n) {
+    // SH_INTERP_PUMP_PIECE (1 por defecto): con interpolación, un present intermedio también entre trozos del parseo si le
+    // toca (antes solo entre trozos de FIFO publicados por el juego); 0 = no; 2 = solo en los frames de
+    // juego impares (verificación).
+    static const int s_pump = [] {
+        const char* v = std::getenv("SH_INTERP_PUMP_PIECE");
+        return v != nullptr ? std::atoi(v) : 1;
+    }();
     while (n != 0) {
         const std::size_t k = n < kFeedPiece ? n : kFeedPiece;
         feed_piece(p, k);
         p += k;
         n -= k;
+        if (s_pump != 0 && n != 0 && (s_pump == 1 || interp::odd_frame()))
+            interp::pump();
     }
 }
 
@@ -378,6 +387,11 @@ bool gx_thread_active() { return g_active.load(std::memory_order_relaxed); }
 // Frame interpolation draws its in-between frames only while this is false: the game's own
 // frames come first (an in-between frame while the game waits slowed the game below 60): present
 // and sync waits, and queued fences (GXDrawDone: the game's threads sleep until the callback).
+int gx_game_blocked_kind() {
+    return (g_game_waiting.load(std::memory_order_relaxed) > 0 ? 1 : 0) |
+           (g_fences_pending.load(std::memory_order_relaxed) > 0 ? 2 : 0);
+}
+
 bool gx_game_blocked() {
     return g_game_waiting.load(std::memory_order_relaxed) > 0 || g_fences_pending.load(std::memory_order_relaxed) > 0;
 }
