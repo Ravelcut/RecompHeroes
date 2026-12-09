@@ -117,6 +117,11 @@ extern HdTextCellsFn g_hd_text_cells;
 using HdFontAtlasFn = bool (*)(const std::uint8_t* lo, std::uint32_t width, std::uint32_t height,
                                std::uint8_t* hd4x);
 extern HdFontAtlasFn g_hd_font_atlas;
+// Per-cell signature of the HD atlas just drawn (22x22 cells of 24 texels, 0 = empty; nullptr when
+// the last call drew none): the renderer keeps a few atlas textures and uploads only the cells that
+// differ from what the one it rewrites holds.
+using HdFontCellsFn = const std::uint64_t* (*)(std::uint32_t* count);
+extern HdFontCellsFn g_hd_font_cells;
 extern unsigned g_texture_replace_generation;
 // Textures served by a texture pack (mods/), for the log / tests.
 extern unsigned g_pack_texture_hits;

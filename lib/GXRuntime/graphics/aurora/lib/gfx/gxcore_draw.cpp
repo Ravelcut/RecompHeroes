@@ -21,6 +21,7 @@
 #include <array>
 #include <chrono>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -246,6 +247,87 @@ TextureHandle take_recycled(uint32_t w, uint32_t h, uint32_t mips) {
     }
   }
   return {};
+}
+
+// HD font atlas (2048x2048, 16 MB): a few textures kept for it, each with the signature of the
+// cells it holds; a new text rewrites only the cells that differ in one the GPU is done with
+// (a whole upload was ~2 ms per text change). Never recycled into the general pool.
+constexpr uint32_t kHdAtlasW = 2048, kHdAtlasCell = 96, kHdAtlasGrid = 22;
+struct HdAtlasSlot {
+  TextureHandle tex;
+  std::vector<uint64_t> sig;  // empty = contents unknown
+  TextureKey key{};
+  bool keyed = false;
+};
+HdAtlasSlot g_hdAtlas[3];
+bool hd_atlas_upload(const std::vector<uint8_t>& rgba, const uint64_t* sig, const TextureKey& key,
+                     TextureHandle& out) {
+  static const bool s_off = std::getenv("SH_HD_ATLAS_FULL") != nullptr;  // debug: whole uploads
+  if (s_off || rgba.size() < size_t(kHdAtlasW) * kHdAtlasW * 4u)
+    return false;
+  // Debug: SH_HD_ATLAS_SLOTS=1..3 textures kept (1 makes every text rewrite the same one).
+  static const int s_slots = [] {
+    const char* e = std::getenv("SH_HD_ATLAS_SLOTS");
+    return e != nullptr ? std::clamp(std::atoi(e), 1, 3) : 3;
+  }();
+  HdAtlasSlot* best = nullptr;
+  for (HdAtlasSlot& s : std::span(g_hdAtlas, size_t(s_slots))) {
+    if (!s.tex) {
+      if (best == nullptr || best->tex)
+        best = &s;
+      continue;
+    }
+    const auto it = s.keyed ? g_textureCache.find(s.key) : g_textureCache.end();
+    const bool cached = it != g_textureCache.end() && it->second == s.tex;
+    if (s.tex.use_count() != (cached ? 2 : 1) || s.tex->lastUse + kTexRecycleAge > g_texSeq)
+      continue;  // still drawn (this frame, in-betweens, frames in flight)
+    if (best == nullptr || (best->tex && s.tex->lastUse < best->tex->lastUse))
+      best = &s;
+  }
+  if (best == nullptr)
+    return false;
+  HdAtlasSlot& s = *best;
+  if (!s.tex) {
+    s.tex = new_static_texture_2d(kHdAtlasW, kHdAtlasW, 1, GX_TF_RGBA8_PC, ArrayRef<uint8_t>{rgba.data(), rgba.size()},
+                                  false, "HD Font Atlas");
+    if (!s.tex)
+      return false;
+    s.tex->recyclable = false;
+  } else {
+    if (s.keyed)
+      if (const auto it = g_textureCache.find(s.key); it != g_textureCache.end() && it->second == s.tex)
+        g_textureCache.erase(it);  // that older text must not be drawn with the new cells
+    static std::vector<uint8_t> s_run;
+    for (uint32_t cy = 0; cy < kHdAtlasGrid; ++cy)
+      for (uint32_t cx = 0; cx < kHdAtlasGrid;) {
+        const auto dirty = [&](uint32_t x) {
+          const size_t i = size_t(cy) * kHdAtlasGrid + x;
+          return s.sig.empty() || s.sig[i] != sig[i];
+        };
+        if (!dirty(cx)) {
+          ++cx;
+          continue;
+        }
+        uint32_t cx1 = cx + 1;
+        while (cx1 < kHdAtlasGrid && dirty(cx1))
+          ++cx1;
+        const uint32_t x = cx * kHdAtlasCell, y = cy * kHdAtlasCell;
+        const uint32_t w = std::min(cx1 * kHdAtlasCell, kHdAtlasW) - x, h = std::min(kHdAtlasCell, kHdAtlasW - y);
+        s_run.resize(size_t(w) * h * 4u);
+        for (uint32_t r = 0; r < h; ++r)
+          std::memcpy(&s_run[size_t(r) * w * 4u], &rgba[(size_t(y + r) * kHdAtlasW + x) * 4u], size_t(w) * 4u);
+        queue_texture_upload_data(s_run.data(), w * 4u, h,
+                                  wgpu::TexelCopyTextureInfo{.texture = s.tex->texture, .mipLevel = 0,
+                                                             .origin = {x, y, 0}},
+                                  wgpu::Extent3D{w, h, 1});
+        cx = cx1;
+      }
+  }
+  s.sig.assign(sig, sig + size_t(kHdAtlasGrid) * kHdAtlasGrid);
+  s.key = key;
+  s.keyed = true;
+  out = s.tex;
+  return true;
 }
 
 struct AddrSlot {
@@ -828,6 +910,8 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
 }
 
 void reset_texture_cache() {
+  for (HdAtlasSlot& s : g_hdAtlas)
+    s = {};
   g_texPool.clear();
   g_textureCache.clear();
   g_textureAddrKey.clear();
@@ -1294,6 +1378,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     static unsigned s_replace_gen = 0;
     if (s_replace_gen != gxc::g_texture_replace_generation) {
       s_replace_gen = gxc::g_texture_replace_generation;
+      for (HdAtlasSlot& s : g_hdAtlas)
+        s = {};
       g_texPool.clear();
       g_textureCache.clear();
       g_textureAddrKey.clear();
@@ -1553,8 +1639,14 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
           up_h = height * 4u;
         }
         const uint32_t mips = std::max(level_count, 1u);
-        handle = take_recycled(up_w, up_h, mips);
-        if (handle) {
+        uint32_t ncells = 0;
+        const uint64_t* cells = hd_font_buf != nullptr && width == 512u && mips == 1u && up_w == kHdAtlasW &&
+                                        gxc::g_hd_font_cells != nullptr
+                                    ? gxc::g_hd_font_cells(&ncells)
+                                    : nullptr;
+        if (cells != nullptr && ncells == kHdAtlasGrid * kHdAtlasGrid && hd_atlas_upload(decoded, cells, key, handle))
+          ;  // kept atlas texture, changed cells only
+        else if ((handle = take_recycled(up_w, up_h, mips))) {
           write_texture(*handle, ArrayRef<uint8_t>{decoded.data(), decoded.size()});
           ++g_texRecycled;
         } else {

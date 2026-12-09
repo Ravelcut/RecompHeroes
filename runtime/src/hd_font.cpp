@@ -53,6 +53,8 @@ namespace gxruntime::gxcore {  // gxcore.hpp (not on the runtime's include path)
 using HdFontAtlasFn = bool (*)(const std::uint8_t* lo, std::uint32_t width, std::uint32_t height,
                                std::uint8_t* hd4x);
 extern HdFontAtlasFn g_hd_font_atlas;
+using HdFontCellsFn = const std::uint64_t* (*)(std::uint32_t* count);
+extern HdFontCellsFn g_hd_font_cells;
 std::vector<std::uint8_t> upscale_ui_4x(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height);
 }  // namespace gxruntime::gxcore
 
@@ -63,6 +65,25 @@ using namespace Gdiplus;
 #endif
 
 constexpr int kCell = 24, kScale = 4, kHd = kCell * kScale, kAtlas = 512;
+constexpr int kGrid = (kAtlas + kCell - 1) / kCell;  // 22: 21 cells + a partial one
+// Signature of each cell of the last HD atlas drawn (gxcore uploads only the changed ones).
+std::array<uint64_t, kGrid * kGrid> g_cellSig{};
+bool g_cellSigFresh = false;
+uint64_t SigMix(uint64_t h, uint64_t v) {
+    h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+    return h * 0xBF58476D1CE4E5B9ull;
+}
+uint64_t SigBlock(const uint8_t* lo, uint32_t w, uint32_t h, int x0, int y0, int x1, int y1, uint64_t seed) {
+    x0 = std::max(0, x0), y0 = std::max(0, y0), x1 = std::min(int(w), x1), y1 = std::min(int(h), y1);
+    uint64_t s = seed;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+            uint32_t p;
+            std::memcpy(&p, &lo[(size_t(y) * w + x) * 4], 4);
+            s = SigMix(s, p);
+        }
+    return s | 1u;
+}
 constexpr int kFw = 12, kFh = 16;            // recognition feature size
 constexpr int kCapTop = 4, kBaseline = 20;   // game letters: cap top row, first row under the baseline
 constexpr float kAccept = 0.20f;             // max recognition distance
@@ -1032,7 +1053,17 @@ void UpscaleBlock(const uint8_t* lo, uint32_t w, uint32_t h, int x0, int y0, int
                     &up[((size_t(y0 - ey0) * kScale + y) * uw + size_t(x0 - ex0) * kScale) * 4], size_t(bw) * kScale * 4);
 }
 
+const uint64_t* HdFontCells(uint32_t* count) {
+    std::lock_guard lock(g_mutex);
+    if (!g_cellSigFresh)
+        return nullptr;
+    g_cellSigFresh = false;
+    *count = uint32_t(g_cellSig.size());
+    return g_cellSig.data();
+}
+
 bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
+    g_cellSigFresh = false;
     if (!g_settings.hd_font)
         return false;
     std::call_once(g_once, Init);
@@ -1195,13 +1226,14 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
         const uint32_t hw = w * kScale;
         // gxcore hands the same buffer back for every text, holding the last atlas drawn: cells
         // empty then and now stay as they are (clearing all 16 MB cost 1.2-1.5 ms per text).
-        constexpr int kGrid = (kAtlas + kCell - 1) / kCell;
         static const uint8_t* s_out = nullptr;
         static std::array<uint8_t, kGrid * kGrid> s_clear{};  // 1 = cell transparent white in s_out
         if (s_out != hd4x) {
             s_out = hd4x;
             s_clear.fill(0);
         }
+        g_cellSig.fill(0);
+        g_cellSigFresh = true;
         std::array<uint8_t, kGrid * kGrid> used{};
         for (const Cell& c : s_cells)
             used[size_t(c.cy) * kGrid + c.cx] = 1;
@@ -1224,12 +1256,15 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
         for (size_t ci = 0; ci < s_cells.size(); ++ci) {
             const Cell& c = s_cells[ci];
             if (c.code < 0) {
+                const size_t si = size_t(c.cy) * kGrid + c.cx;
+                const int bx = c.cx * kCell, by = c.cy * kCell;
                 if (mostly || c.lead || ci < last_letter) {
+                    g_cellSig[si] = SigBlock(lo, w, h, bx - 2, by - 2, bx + c.bw + 2, by + c.bh + 2, 2);
                     const auto pu = ProfClock::now();
                     UpscaleBlock(lo, w, h, c.cx * kCell, c.cy * kCell, c.bw, c.bh, hd4x);
                     pf_upms += pf_ms(pu, ProfClock::now());
                     ++pf_up;
-                } else if ((++pf_copy, true))
+                } else if ((++pf_copy, g_cellSig[si] = SigBlock(lo, w, h, bx, by, bx + c.bw, by + c.bh, 3), true))
                     for (int y = 0; y < c.bh * kScale; ++y) {  // stale memory: plain 4x copy
                         const uint32_t* src = reinterpret_cast<const uint32_t*>(
                             &lo[((size_t(c.cy) * kCell + y / kScale) * w + size_t(c.cx) * kCell) * 4]);
@@ -1242,6 +1277,7 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
             }
             const std::vector<uint8_t>& a = Draw(c.code, c.x0, c.x1);
             ++pf_let;
+            g_cellSig[size_t(c.cy) * kGrid + c.cx] = SigMix(SigMix(SigMix(4, uint64_t(c.code)), uint64_t(c.x0)), uint64_t(c.x1)) | 1u;
             for (int y = 0; y < kHd; ++y) {  // white, coverage in alpha (the cell is not cleared first)
                 uint32_t* row = reinterpret_cast<uint32_t*>(&hd4x[((size_t(c.cy) * kHd + y) * hw + size_t(c.cx) * kHd) * 4]);
                 const uint8_t* src = &a[size_t(y) * kHd];
@@ -1316,6 +1352,7 @@ void HdFontPreload() {
 
 void HdFontInit() {
     gxruntime::gxcore::g_hd_font_atlas = HdFontAtlas;
+    gxruntime::gxcore::g_hd_font_cells = HdFontCells;
     HdFontPreload();
 }
 

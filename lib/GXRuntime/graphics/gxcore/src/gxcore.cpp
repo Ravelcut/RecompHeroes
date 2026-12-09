@@ -222,6 +222,7 @@ unsigned g_texture_anisotropy = 8;
 TextureReplaceFn g_texture_replace = nullptr;
 HdTextCellsFn g_hd_text_cells = nullptr;
 HdFontAtlasFn g_hd_font_atlas = nullptr;
+HdFontCellsFn g_hd_font_cells = nullptr;
 TextureDrawScaleFn g_texture_draw_scale = nullptr;
 namespace {
 std::unordered_map<std::uint32_t, std::pair<float, float>> g_ui_draw_scales;
