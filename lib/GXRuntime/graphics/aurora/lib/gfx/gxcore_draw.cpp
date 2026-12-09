@@ -1468,6 +1468,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       }
       uint32_t up_w = width, up_h = height;
       bool own_replacement = false;  // our button art wins over texture packs
+      std::vector<uint8_t>* hd_font_buf = nullptr;  // swapped back after the upload
       if (gxc::g_texture_draw_scale != nullptr)
       {
         float shift_x = 0.f;
@@ -1480,9 +1481,14 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       if (gxc::g_hd_font_atlas != nullptr && width == height && (width == 512u || width == 256u) && format == 9u &&
           decoded.size() >= size_t(width) * height * 4u &&
           gxc::g_hd_font_atlas(decoded.data(), width, height, nullptr)) {
-        std::vector<uint8_t> hd(size_t(width) * height * 64u);  // 4x, filled whole by the hook
+        // The 4x buffer (16 MB for 512x512) is kept between texts: a fresh one per text change cost
+        // ~5 ms of allocation, zeroing and page faults, and the hook only redraws what changed in it.
+        static std::vector<uint8_t> s_hd_font[2];  // 512 atlas / 256 subtitle sheet
+        std::vector<uint8_t>& hd = s_hd_font[width == 512u ? 0 : 1];
+        hd.resize(size_t(width) * height * 64u);
         gxc::g_hd_font_atlas(decoded.data(), width, height, hd.data());
-        decoded = std::move(hd);
+        decoded.swap(hd);
+        hd_font_buf = &hd;
         own_replacement = true;
         up_w = width * 4u;
         up_h = height * 4u;
@@ -1559,6 +1565,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
             handle->recyclable = true;
         }
       }
+      if (hd_font_buf != nullptr)
+        hd_font_buf->swap(decoded);  // the uploads copy: the buffer keeps this atlas for the next one
       ++g_textureCacheStats.uploads;
       if (gxc::is_ci_format(format))
         ++g_textureCacheStats.ci_uploads;

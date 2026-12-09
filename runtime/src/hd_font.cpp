@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -1069,6 +1070,13 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
     static bool s_strict = true, s_lead0 = false;  // s_lead0: the first cell holds a letter
     static int s_gen = 0;                          // new classifications (SH_FONT_DUMP)
     const size_t bytes = size_t(w) * h * 4;
+    // SH_FONT_PROF=1: time of each step per new atlas (hd_font_prof.txt).
+    static FILE* s_prof = std::getenv("SH_FONT_PROF") ? std::fopen("hd_font_prof.txt", "w") : nullptr;
+    using ProfClock = std::chrono::steady_clock;
+    const auto pf0 = ProfClock::now();
+    const auto pf_ms = [](ProfClock::time_point a, ProfClock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
     if (!(hd4x != nullptr && s_lo.size() == bytes && std::memcmp(s_lo.data(), lo, bytes) == 0)) {
         bool strict = true;
         for (uint32_t y = 21 * kCell; y < h && strict; ++y)
@@ -1102,8 +1110,22 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
                     continue;
                 ++s_count;
                 int code = -1, x0 = 0, x1 = 0;
-                if (any && !colour && bw == kCell && bh == kCell && cy < 21)
-                    code = Classify(mask, x0, x1);
+                if (any && !colour && bw == kCell && bh == kCell && cy < 21) {
+                    // The same letters come back in every text: their recognition is kept by shape
+                    // (it was most of the 2-3 ms each new atlas spent here).
+                    static std::unordered_map<std::string, std::array<int, 3>> s_known;
+                    std::string key(kCell * kCell / 8, '\0');
+                    for (int i = 0; i < kCell * kCell; ++i)
+                        key[size_t(i) >> 3] = char(uint8_t(key[size_t(i) >> 3]) | (mask[i] << (i & 7)));
+                    if (auto k = s_known.find(key); k != s_known.end()) {
+                        code = k->second[0], x0 = k->second[1], x1 = k->second[2];
+                    } else {
+                        code = Classify(mask, x0, x1);
+                        if (s_known.size() > 4096)
+                            s_known.clear();
+                        s_known.emplace(std::move(key), std::array<int, 3>{code, x0, x1});
+                    }
+                }
                 s_letters += code >= 0;
                 const bool grid = cx < 21 && cy < 21;  // the partial column / row hold no letters
                 if (grid && run && code < 0)
@@ -1163,18 +1185,51 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
     for (size_t i = 0; i < s_cells.size(); ++i)
         if (s_cells[i].code >= 0)
             last_letter = i;
+    const auto pf1 = ProfClock::now();
+    int pf_up = 0, pf_copy = 0, pf_let = 0;
+    double pf_fill = 0, pf_upms = 0;
     if (hd4x != nullptr && ok) {
         // hd4x is filled whole: empty space transparent white, letters from Nunito, and only the
         // cells that are not letters smoothed from the original (the 2048x2048 smoothing of the
         // whole atlas cost 80-200 ms per text screen).
         const uint32_t hw = w * kScale;
-        std::fill_n(reinterpret_cast<uint32_t*>(hd4x), size_t(hw) * h * kScale, 0x00FFFFFFu);  // 255,255,255,0
+        // gxcore hands the same buffer back for every text, holding the last atlas drawn: cells
+        // empty then and now stay as they are (clearing all 16 MB cost 1.2-1.5 ms per text).
+        constexpr int kGrid = (kAtlas + kCell - 1) / kCell;
+        static const uint8_t* s_out = nullptr;
+        static std::array<uint8_t, kGrid * kGrid> s_clear{};  // 1 = cell transparent white in s_out
+        if (s_out != hd4x) {
+            s_out = hd4x;
+            s_clear.fill(0);
+        }
+        std::array<uint8_t, kGrid * kGrid> used{};
+        for (const Cell& c : s_cells)
+            used[size_t(c.cy) * kGrid + c.cx] = 1;
+        for (int cy = 0; cy < kGrid; ++cy)
+            for (int cx = 0; cx < kGrid; ++cx) {
+                const size_t i = size_t(cy) * kGrid + cx;
+                if (used[i]) {
+                    s_clear[i] = 0;
+                    continue;
+                }
+                if (s_clear[i])
+                    continue;
+                s_clear[i] = 1;
+                const int bw = std::min(kCell, kAtlas - cx * kCell), bh = std::min(kCell, kAtlas - cy * kCell);
+                for (int y = 0; y < bh * kScale; ++y)
+                    std::fill_n(reinterpret_cast<uint32_t*>(&hd4x[((size_t(cy) * kHd + y) * hw + size_t(cx) * kHd) * 4]),
+                                bw * kScale, 0x00FFFFFFu);  // 255,255,255,0
+            }
+        pf_fill = pf_ms(pf1, ProfClock::now());
         for (size_t ci = 0; ci < s_cells.size(); ++ci) {
             const Cell& c = s_cells[ci];
             if (c.code < 0) {
-                if (mostly || c.lead || ci < last_letter)
+                if (mostly || c.lead || ci < last_letter) {
+                    const auto pu = ProfClock::now();
                     UpscaleBlock(lo, w, h, c.cx * kCell, c.cy * kCell, c.bw, c.bh, hd4x);
-                else
+                    pf_upms += pf_ms(pu, ProfClock::now());
+                    ++pf_up;
+                } else if ((++pf_copy, true))
                     for (int y = 0; y < c.bh * kScale; ++y) {  // stale memory: plain 4x copy
                         const uint32_t* src = reinterpret_cast<const uint32_t*>(
                             &lo[((size_t(c.cy) * kCell + y / kScale) * w + size_t(c.cx) * kCell) * 4]);
@@ -1186,14 +1241,20 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
                 continue;
             }
             const std::vector<uint8_t>& a = Draw(c.code, c.x0, c.x1);
-            for (int y = 0; y < kHd; ++y) {
-                uint8_t* row = &hd4x[((size_t(c.cy) * kHd + y) * hw + size_t(c.cx) * kHd) * 4 + 3];
+            ++pf_let;
+            for (int y = 0; y < kHd; ++y) {  // white, coverage in alpha (the cell is not cleared first)
+                uint32_t* row = reinterpret_cast<uint32_t*>(&hd4x[((size_t(c.cy) * kHd + y) * hw + size_t(c.cx) * kHd) * 4]);
                 const uint8_t* src = &a[size_t(y) * kHd];
                 for (int x = 0; x < kHd; ++x)
-                    row[size_t(x) * 4] = src[x];
+                    row[x] = 0x00FFFFFFu | uint32_t(src[x]) << 24;
             }
         }
     }
+    if (s_prof != nullptr)
+        std::fprintf(s_prof, "%s clasif %.2f | fill %.2f letras %d bloques %d (%.2f ms) copia %d | total %.2f ms\n",
+                     hd4x ? "draw" : "test", pf_ms(pf0, pf1), pf_fill, pf_let, pf_up, pf_upms, pf_copy,
+                     pf_ms(pf0, ProfClock::now())),
+            std::fflush(s_prof);
     // SH_FONT_DUMP: the redrawn atlas too (atlasNNN_hd.raw, 4x), once per new atlas.
     static const char* s_dumpHd = std::getenv("SH_FONT_DUMP");
     static int s_hdLast = 0;
