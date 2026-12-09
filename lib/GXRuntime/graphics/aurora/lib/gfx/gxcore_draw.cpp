@@ -1356,10 +1356,15 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       content_hash ^= 0x5a17e0d5c0ffee11ull;
     else if (bleed)
       content_hash ^= 0x0b1eed0b1eed5a17ull;
-    if (gxc::is_ci_format(format) && has_tlut && tlut_data != nullptr)
+    // Only the palette entries the format can index: the menus load 256-entry TLUTs for C4
+    // textures, and the 480 bytes past their 16 colours hold game data rewritten every frame
+    // (OPTIONS / CHALLENGE screens re-decoded ~11 textures per frame, ~30 fps on slower PCs).
+    if (gxc::is_ci_format(format) && has_tlut && tlut_data != nullptr) {
+      const uint32_t max_entries = format == 8u ? 16u : format == 9u ? 256u : 16384u;
       content_hash = XXH3_64bits_withSeed(
-          tlut_data, std::min<uint32_t>(tlut_available, tlut_entries * 2u),
+          tlut_data, std::min<uint32_t>(tlut_available, std::min(tlut_entries, max_entries) * 2u),
           content_hash);
+    }
     // The TLUT fields only identify colour-indexed textures: a direct-colour one (CMPR, RGB5A3 ...)
     // is bound with whatever TLUT state was left over, and keying on it made two draws of the same
     // texture evict each other every frame.
