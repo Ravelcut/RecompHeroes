@@ -297,6 +297,11 @@ char g_gameName[4];
 
 namespace {
 Module Log("aurora");
+// The menu runs where frames are drawn: with frame interpolation that is the present thread, and a
+// window call from there would wait on the window thread. Off the window thread a full screen change
+// is applied at its next event poll (update).
+std::thread::id g_windowThread;
+std::atomic<int> g_fullscreenReq{-1};
 
 #ifdef AURORA_ENABLE_GX
 // GPU
@@ -362,6 +367,7 @@ float g_sideBars = 0.f;  // black bars, fraction of the window width per side (v
 const volatile std::uint32_t* g_logoCounter = nullptr;
 
 AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexcept {
+  g_windowThread = std::this_thread::get_id();
   g_config = config;
   Log.info("Aurora initializing");
   log_system_information();
@@ -499,6 +505,8 @@ const AuroraEvent* update() noexcept {
     g_initialFrame = false;
     input::initialize();
   }
+  if (const int req = g_fullscreenReq.exchange(-1); req >= 0 && window::get_fullscreen() != (req != 0))
+    window::set_fullscreen(req != 0);
   return window::poll_events();
 }
 
@@ -852,6 +860,10 @@ extern "C" void aurora_set_fps_overlay(bool enabled) { aurora::g_fpsOverlay = en
 extern "C" void aurora_set_side_bars(float fraction) { aurora::g_sideBars = fraction; }
 extern "C" void aurora_set_logo_counter(const volatile std::uint32_t* counter) { aurora::g_logoCounter = counter; }
 extern "C" void aurora_set_fullscreen(bool enabled) {
+  if (aurora::g_windowThread != std::thread::id{} && std::this_thread::get_id() != aurora::g_windowThread) {
+    aurora::g_fullscreenReq.store(enabled ? 1 : 0);
+    return;
+  }
   if (aurora::window::get_fullscreen() != enabled)
     aurora::window::set_fullscreen(enabled);
 }

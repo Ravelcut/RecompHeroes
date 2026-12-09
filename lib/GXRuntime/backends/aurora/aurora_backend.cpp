@@ -4,6 +4,9 @@
 #include <aurora/event.h>
 #include <aurora/gfx.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_events.h>
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -155,13 +158,42 @@ void log_callback(AuroraLogLevel level, const char* module, const char* message,
         std::abort();
 }
 
+namespace {
+bool g_poll_owed = false;
+std::chrono::steady_clock::time_point g_poll_last{};
+}  // namespace
+
+// Render (window) thread. While the present thread draws (frame interpolation) the window messages
+// are dispatched at once (a window call from another thread waits on them) and the SDL queue is read
+// once it is through: right after the next FIFO chunk (poll_events_owed), at most 100 ms late.
 void poll_events() {
+    std::unique_lock lk(gfx_mutex(), std::try_to_lock);
+    if (!lk.owns_lock()) {
+        SDL_PumpEvents();
+        if (std::chrono::steady_clock::now() - g_poll_last < std::chrono::milliseconds(100)) {
+            g_poll_owed = true;
+            return;
+        }
+        // Overdue: wait for the present thread, still dispatching window messages meanwhile (it may be
+        // waiting on one: never block this thread outright).
+        while (!lk.try_lock()) {
+            SDL_PumpEvents();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    }
+    g_poll_owed = false;
+    g_poll_last = std::chrono::steady_clock::now();
     const AuroraEvent* event = aurora_update();
     while (event != nullptr && event->type != AURORA_NONE) {
         if (event->type == AURORA_EXIT)
             g_should_quit = true;
         ++event;
     }
+}
+
+void poll_events_owed() {
+    if (g_poll_owed)
+        poll_events();
 }
 
 void install_platform_ops() {

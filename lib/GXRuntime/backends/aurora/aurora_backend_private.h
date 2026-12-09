@@ -7,6 +7,7 @@
 #include <SDL3/SDL_audio.h>
 #include <array>
 #include <chrono>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -44,6 +45,12 @@ void record_copy(const gxruntime::gxcore::EfbCopyCommand& cmd);
 void frame_complete();
 void note_retrace(std::int64_t steady_ns);  // the VI retrace (steady_clock ns) of the frame being presented
 void pump();
+// Present thread (SH_PRESENT_THREAD, on by default): in-between frames and each game frame's first
+// present are drawn there; the render thread only parses (the game waits on it), so more presents
+// never hold up the game.
+bool threaded();
+void set_threaded(bool on);
+unsigned long long presents();
 bool odd_frame();  // paridad del frame de juego (modos =2 de verificación)
 std::chrono::steady_clock::time_point deadline(std::chrono::steady_clock::time_point fallback);
 }
@@ -174,6 +181,11 @@ unsigned long long ull_env(const char* name, unsigned long long fallback);
 long long_env(const char* name, long fallback);
 void log_callback(AuroraLogLevel level, const char* module, const char* message, unsigned int);
 void poll_events();
+void poll_events_owed();  // a poll skipped while the present thread drew: now if it is free
+// The window, Dawn surface and ImGui state: the present thread holds it while it draws, the render
+// thread while it polls events and switches interpolation on or off.
+std::mutex& gfx_mutex();
+void present_wake();  // a game frame is ready for the present thread
 
 // Threaded GX (aurora_gx_thread.cpp).
 bool gx_thread_active();

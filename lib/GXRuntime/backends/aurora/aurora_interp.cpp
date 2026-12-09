@@ -27,6 +27,7 @@ extern "C" unsigned long long aurora_thread_cycles();
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -142,6 +143,11 @@ Frame* g_cur = &g_f[1];   // shown now (N), blended from g_prev
 Frame* g_prev = &g_f[2];  // the one before (N-1): blend source
 Frame* g_pend = nullptr;  // complete (N+1), waiting for its time
 Frame* g_spare = &g_f[3];
+// Present thread: g_pend / g_spare (and the frame pointers while they change) are shared with the render
+// thread, which hands each recorded frame over in frame_complete.
+std::mutex g_fmx;
+bool g_threaded = false;
+unsigned long long g_drop_n = 0;  // frames replaced before the present thread took them
 std::int64_t g_retrace_ns = 0;  // VI retrace of the frame being presented (gx thread)
 float g_ready[64] = {};         // ms from retrace to arrival, recent frames
 unsigned g_ready_n = 0;
@@ -1075,12 +1081,13 @@ void pair_frames() {
         g_late_n = 0;
         g_cam_n = 0;
         if (s_f != nullptr) {
-            std::fprintf(s_f, "    first %.2f ms (max %.1f) x%llu, again %.2f ms (max %.1f) x%llu, skip slot %llu full %llu, snaps %llu, jumped draws %llu, cut %llu, repeat %llu, stale %llu empty %llu nobegin %llu, rate %d (asked %d, display %d)\n",
+            std::fprintf(s_f, "    first %.2f ms (max %.1f) x%llu, again %.2f ms (max %.1f) x%llu, skip slot %llu full %llu, snaps %llu, jumped draws %llu, cut %llu, repeat %llu, stale %llu empty %llu nobegin %llu, dropped %llu, rate %d (asked %d, display %d)\n",
                          g_first_n ? g_first_ms / double(g_first_n) : 0.0, g_first_max, static_cast<unsigned long long>(g_first_n),
                          g_again_n ? g_again_ms / double(g_again_n) : 0.0, g_again_max, static_cast<unsigned long long>(g_again_n),
                          static_cast<unsigned long long>(g_skip_slot), static_cast<unsigned long long>(g_skipped_full),
                          static_cast<unsigned long long>(g_snap_n), static_cast<unsigned long long>(g_jump_n),
-                         static_cast<unsigned long long>(g_cut_n), static_cast<unsigned long long>(g_repeat_n), static_cast<unsigned long long>(g_skip_stale), static_cast<unsigned long long>(g_skip_empty), static_cast<unsigned long long>(g_skip_begin), g_rate, g_req_rate, g_display_hz);
+                         static_cast<unsigned long long>(g_cut_n), static_cast<unsigned long long>(g_repeat_n), static_cast<unsigned long long>(g_skip_stale), static_cast<unsigned long long>(g_skip_empty), static_cast<unsigned long long>(g_skip_begin), g_drop_n, g_rate, g_req_rate, g_display_hz);
+            g_drop_n = 0;
             g_cut_n = 0;
             g_repeat_n = 0;
             g_skip_stale = g_skip_empty = g_skip_begin = 0;
@@ -1840,10 +1847,17 @@ void pace_guard(Clock::time_point now) {
 bool wanted() { return g_rate > 60; }
 bool active() { return g_active; }
 bool odd_frame() { return (g_frames & 1u) != 0; }
+bool threaded() { return g_threaded; }
+void set_threaded(bool on) { g_threaded = on; }
+unsigned long long presents() { return g_presents; }
 
 void set_active(bool on) {
     if (on == g_active)
         return;
+    std::unique_lock glk(gx_aurora::gfx_mutex(), std::defer_lock);
+    if (g_threaded)
+        glk.lock();  // not while the present thread draws
+    std::lock_guard flk(g_fmx);
     g_active = on;
     // A held texel hash (set after a game frame's first present, cleared at the next one) must not
     // outlive interpolation: left set when a level at > 60 FPS ends, every later frame reused the
@@ -1970,16 +1984,21 @@ void note_retrace(std::int64_t steady_ns) { g_retrace_ns = steady_ns; }
 
 // The pending frame becomes the one shown (blended from the previous one).
 void promote() {
-    if (!g_done && g_cur->valid)
-        ++g_cut_n;
-    Frame* old = g_prev;
-    g_prev = g_cur;
-    g_cur = g_pend;
-    g_pend = nullptr;
-    g_spare = old;
-    g_spare->n = 0;
-    g_spare->ns = 0;
-    g_spare->valid = false;
+    {
+        std::unique_lock lk(g_fmx, std::defer_lock);
+        if (g_threaded)
+            lk.lock();
+        if (!g_done && g_cur->valid)
+            ++g_cut_n;
+        Frame* old = g_prev;
+        g_prev = g_cur;
+        g_cur = g_pend;
+        g_pend = nullptr;
+        old->n = 0;
+        old->ns = 0;
+        old->valid = false;
+        g_spare = old;
+    }
     double gap = 1000.0 / 60.0;
     if (g_prev->valid) {
         gap = ms_between(g_prev->at, g_cur->at);
@@ -2025,6 +2044,29 @@ void frame_complete() {
             ++g_late_n;
         }
     }
+    if (g_threaded) {
+        // Hand the frame to the present thread and go on parsing (the game waits on this thread). The last
+        // one still pending (presents a whole game frame behind): this one replaces it and the skipped one
+        // is recorded over, so parsing never waits on the presents.
+        {
+            std::lock_guard lk(g_fmx);
+            if (g_pend != nullptr) {
+                ++g_drop_n;
+                std::swap(g_pend, g_rec);
+            } else {
+                g_pend = g_rec;
+                g_rec = g_spare;
+                g_spare = nullptr;
+            }
+            g_pend->valid = true;
+            g_pend->at = at;
+            g_rec->n = 0;
+            g_rec->ns = 0;
+            g_rec->valid = false;
+        }
+        gx_aurora::present_wake();
+        return;
+    }
     if (g_pend != nullptr)  // the previous one still waiting (renderer behind): show it now
         promote();
     g_pend = g_rec;
@@ -2048,8 +2090,17 @@ void pump() {
     const int k = cadence_k();
     const bool frac = cadence_frac();
     const bool cad = k != 0 || frac;
-    if (g_pend != nullptr &&
-        (!g_cur->valid || (cad ? g_done : now0 + std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)) >= g_pend->at))) {
+    bool pend = false;
+    Clock::time_point pend_at{};
+    {
+        std::unique_lock lk(g_fmx, std::defer_lock);
+        if (g_threaded)
+            lk.lock();
+        if (g_pend != nullptr)
+            pend = true, pend_at = g_pend->at;
+    }
+    if (pend &&
+        (!g_cur->valid || (cad ? g_done : now0 + std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)) >= pend_at))) {
         promote();
         const double pm = ms_between(now0, Clock::now());
         g_prom_ms += pm;
@@ -2159,10 +2210,19 @@ void pump() {
 Clock::time_point deadline(Clock::time_point fallback) {
     if (!g_active)
         return fallback;
-    if (g_pend != nullptr && (g_done || !g_cur->valid))
+    bool pend = false;
+    Clock::time_point pend_at{};
+    {
+        std::unique_lock lk(g_fmx, std::defer_lock);
+        if (g_threaded)
+            lk.lock();
+        if (g_pend != nullptr)
+            pend = true, pend_at = g_pend->at;
+    }
+    if (pend && (g_done || !g_cur->valid))
         return std::min(fallback, cadence_on() ? g_next
-                                  : g_uncapped && g_cur->valid ? std::min(g_next, g_pend->at - std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)))
-                                               : g_pend->at - std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)));
+                                  : g_uncapped && g_cur->valid ? std::min(g_next, pend_at - std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)))
+                                               : pend_at - std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)));
     if (!g_cur->valid)
         return fallback;
     if (g_done)  // without vsync: the repeat present on the clock

@@ -102,6 +102,11 @@ const std::size_t g_publish_bytes = [] {
 std::mutex g_mutex;
 std::condition_variable g_ready_cv;   // render thread waits for chunks
 std::condition_variable g_space_cv;   // game thread waits for frames/syncs
+// Present thread (frame interpolation): woken by each recorded game frame and by its own tick.
+std::mutex g_pres_mutex;
+std::condition_variable g_pres_cv;
+bool g_pres_kick = false;
+bool g_pres_stop = false;
 std::deque<std::unique_ptr<GxChunk>> g_ready;
 std::atomic<int> g_backlog{0};  // chunks published and not parsed yet, + 1 while one is parsed
 std::vector<std::unique_ptr<GxChunk>> g_free;
@@ -335,7 +340,7 @@ void feed(const std::uint8_t* p, std::size_t n) {
         feed_piece(p, k);
         p += k;
         n -= k;
-        if (s_pump != 0 && n != 0 && (s_pump == 1 || interp::odd_frame()))
+        if (s_pump != 0 && n != 0 && !interp::threaded() && (s_pump == 1 || interp::odd_frame()))
             interp::pump();
     }
 }
@@ -502,6 +507,71 @@ void gx_thread_fence(void (*cb)(std::uint32_t), std::uint32_t arg) {
     publish();
 }
 
+std::mutex& gfx_mutex() {
+    static std::mutex m;
+    return m;
+}
+
+void present_wake() {
+    {
+        std::lock_guard lk(g_pres_mutex);
+        g_pres_kick = true;
+    }
+    g_pres_cv.notify_one();
+}
+
+namespace {
+// Draws the game frames the render thread recorded (first present) and the frames in between, on the
+// interpolation clock. Normal priority: parsing (render thread) and the game (both above normal) get the
+// CPU first on machines with few cores; the in-between frames take what is left.
+void present_main() {
+#if defined(_WIN32)
+    SetThreadDescription(GetCurrentThread(), L"SH present");
+#endif
+    static const int s_precise_us = [] {  // as on the render thread (SH_INTERP_PRECISE)
+        const char* v = std::getenv("SH_INTERP_PRECISE");
+        return v != nullptr ? std::atoi(v) : 600;
+    }();
+    unsigned long long last = 0;
+    bool idle_due = false;  // the last pass found its tick due and drew nothing (game first, no slot)
+    for (;;) {
+        const auto now0 = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point wake;
+        {
+            std::lock_guard g(gfx_mutex());
+            wake = interp::deadline(now0 + std::chrono::milliseconds(50));
+        }
+        // Due but nothing drawn last time (the game blocked on the render thread, no free frame slot):
+        // look again in a moment instead of spinning.
+        if (idle_due && wake <= now0)
+            wake = now0 + std::chrono::microseconds(250);
+        {
+            std::unique_lock lk(g_pres_mutex);
+            const auto kicked = [] { return g_pres_kick || g_pres_stop; };
+            if (s_precise_us > 0 && wake - now0 < std::chrono::milliseconds(50)) {
+                g_pres_cv.wait_until(lk, wake - std::chrono::microseconds(s_precise_us), kicked);
+                if (!kicked() && std::chrono::steady_clock::now() < wake) {
+                    lk.unlock();
+                    precise_sleep_until(wake);
+                    lk.lock();
+                }
+            } else {
+                g_pres_cv.wait_until(lk, wake, kicked);
+            }
+            if (g_pres_stop)
+                break;
+            g_pres_kick = false;
+        }
+        const auto t = std::chrono::steady_clock::now();
+        std::lock_guard g(gfx_mutex());
+        interp::pump();
+        const unsigned long long n = interp::presents();
+        idle_due = n == last && wake <= t;
+        last = n;
+    }
+}
+}  // namespace
+
 }  // namespace gx_aurora
 
 extern "C" {
@@ -622,6 +692,18 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
             last_poll = std::chrono::steady_clock::now();
         }
     };
+    // SH_PRESENT_THREAD (1 por defecto, 0 = no): los presents de la interpolacion en su propio hilo; este
+    // solo parsea (el juego espera a este hilo), asi que mas FPS no lo retrasan.
+    static const bool s_present_thread = [] {
+        const char* e = std::getenv("SH_PRESENT_THREAD");
+        return e == nullptr || *e != '0';
+    }();
+    std::thread present;
+    if (s_present_thread) {
+        interp::set_threaded(true);
+        present = std::thread(present_main);
+    }
+    const bool pt = s_present_thread;
     for (;;) {
         std::unique_ptr<GxChunk> c;
         g_render_beat.fetch_add(1, std::memory_order_relaxed);
@@ -629,7 +711,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
         {
             std::unique_lock lk(g_mutex);
             const auto now0 = std::chrono::steady_clock::now();
-            const auto wake = interp::deadline(now0 + std::chrono::milliseconds(50));
+            const auto wake = pt ? now0 + std::chrono::milliseconds(50) : interp::deadline(now0 + std::chrono::milliseconds(50));
             // SH_INTERP_SPIN (µs, 0 por defecto = no): con interpolación, la espera hasta el tick acaba ese tiempo
             // antes y el resto se cede el hilo en bucle (la espera del sistema va a pasos de ~1 ms en Windows).
             // Menos desviación del intervalo en Ocean Palace, pero más CPU y una prueba mala en stage07D (D3D12 a
@@ -648,7 +730,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
                 const char* v = std::getenv("SH_INTERP_PRECISE");
                 return v != nullptr ? std::atoi(v) : 600;
             }();
-            if (s_spin_us <= 0 && s_precise_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
+            if (!pt && s_spin_us <= 0 && s_precise_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
                 const auto kLead = std::chrono::microseconds(s_precise_us);
                 g_ready_cv.wait_until(lk, wake - kLead, [] { return !g_ready.empty() || g_game_done; });
                 if (g_ready.empty() && !g_game_done && std::chrono::steady_clock::now() < wake) {
@@ -656,7 +738,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
                     precise_sleep_until(wake);
                     lk.lock();
                 }
-            } else if (s_spin_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
+            } else if (!pt && s_spin_us > 0 && interp::active() && wake - now0 < std::chrono::milliseconds(50)) {
                 g_ready_cv.wait_until(lk, wake - spin, [] { return !g_ready.empty() || g_game_done; });
                 while (g_ready.empty() && !g_game_done && std::chrono::steady_clock::now() < wake) {
                     lk.unlock();
@@ -674,9 +756,10 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
             }
         }
         g_render_phase.store(1, std::memory_order_relaxed);
-        if (!c)
+        if (!c && !pt)
             interp::pump();  // frame interpolation: an in-between frame now, if due (game work first)
         if (!c) {
+            poll_events_owed();
             keep_responsive();
             if (g_should_quit)
                 g_space_cv.notify_all();
@@ -689,7 +772,9 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
         process(*c);
         g_backlog.fetch_sub(1, std::memory_order_relaxed);  // parsed (counted at publish)
         g_render_phase.store(1, std::memory_order_relaxed);
-        interp::pump();
+        if (!pt)
+            interp::pump();
+        poll_events_owed();
         if (had_present)
             last_present = last_poll = std::chrono::steady_clock::now();  // the present polled
         else
@@ -703,6 +788,15 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
         }
         if (g_should_quit)
             g_space_cv.notify_all();
+    }
+    if (present.joinable()) {
+        {
+            std::lock_guard lk(g_pres_mutex);
+            g_pres_stop = true;
+        }
+        g_pres_cv.notify_one();
+        present.join();
+        interp::set_threaded(false);
     }
 #ifdef _WIN32
     WaitForSingleObject(game, INFINITE);
