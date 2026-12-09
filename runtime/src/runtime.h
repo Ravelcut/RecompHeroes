@@ -50,6 +50,7 @@ const char* SymbolName(uint32_t address);
 void ThreadsInit();
 void OptionsHexInit();                // PC hexagon art for the game's Options screen
 void PauseOptionsInit();              // pause menu Options line art (pause_options.cpp)
+void MainMenuExitInit();              // main menu Exit button art (main_menu_exit.cpp)
 void hle_OSSaveContextImpl(PPCContext& ctx);
 void hle_OSLoadContextImpl(PPCContext& ctx);
 // Per-fiber interrupt delivery frames (setjmp based).
@@ -163,6 +164,9 @@ struct Settings {
     bool nitpick_team_select = false;  // team select characters complete from their first frame
     bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
     bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
+    bool main_menu_save_files = true;  // show SAVE FILES button under 2P PLAY in Main Menu
+    bool main_menu_exit = true;        // show EXIT button in Main Menu
+    bool main_menu_exit_confirm = true;  // show PC-style "Are you sure?" modal when EXIT is pressed
     bool show_fps = true;      // FPS counter, top-left
     int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
     bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select

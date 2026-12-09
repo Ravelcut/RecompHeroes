@@ -70,6 +70,9 @@ struct AuroraRecompMenu {
     int* hud_layout;       // replaces the hud_wide choice: 4:3 / 16:10 / 16:9
     int* keyboard_player;  // 1 or 2
     bool* two_player_60;
+    bool* main_menu_save_files;
+    bool* main_menu_exit;
+    bool* main_menu_exit_confirm;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 }
@@ -185,7 +188,13 @@ const char kDefaultIni[] =
     "; two_player_60fps: modo 2 jugadores (pantalla partida) a 60 FPS (el juego: 30)\n"
     "two_player_60fps = true\n"
     "; skip_intro: al arrancar, sin logos: directo a PULSA START\n"
-    "skip_intro = false\n";
+    "skip_intro = false\n"
+    "; main_menu_save_files: boton SAVE FILES bajo 2P PLAY en el menu principal\n"
+    "main_menu_save_files = true\n"
+    "; main_menu_exit: boton EXIT en el menu principal\n"
+    "main_menu_exit = true\n"
+    "; main_menu_exit_confirm: ventana de confirmacion antes de salir desde EXIT\n"
+    "main_menu_exit_confirm = true\n";
 
 std::string Trim(std::string s) {
     while (!s.empty() && isspace((unsigned char)s.back()))
@@ -360,6 +369,12 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.two_player_60 = ParseBool(it->second);
     if (auto it = kv.find("skip_intro"); it != kv.end())
         s.skip_intro = ParseBool(it->second);
+    if (auto it = kv.find("main_menu_save_files"); it != kv.end())
+        s.main_menu_save_files = ParseBool(it->second);
+    if (auto it = kv.find("main_menu_exit"); it != kv.end())
+        s.main_menu_exit = ParseBool(it->second);
+    if (auto it = kv.find("main_menu_exit_confirm"); it != kv.end())
+        s.main_menu_exit_confirm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
         s.pad_led = ParseBool(it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())
@@ -465,6 +480,9 @@ void SettingsSave() {
         {"nitpick_ring_lod", s.nitpick_ring_lod ? "true" : "false"},
         {"two_player_60fps", s.two_player_60 ? "true" : "false"},
         {"skip_intro", s.skip_intro ? "true" : "false"},
+        {"main_menu_save_files", s.main_menu_save_files ? "true" : "false"},
+        {"main_menu_exit", s.main_menu_exit ? "true" : "false"},
+        {"main_menu_exit_confirm", s.main_menu_exit_confirm ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
     };
     std::vector<std::string> lines;
@@ -573,7 +591,9 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,
                 &g_settings.nitpick_ring_lod, &g_settings.frame_rate, &g_settings.pad_led,
                 &g_settings.skip_intro, &g_settings.menus_4x3, &g_settings.hud_layout,
-                &g_settings.keyboard_player, &g_settings.two_player_60};
+                &g_settings.keyboard_player, &g_settings.two_player_60,
+                &g_settings.main_menu_save_files, &g_settings.main_menu_exit,
+                &g_settings.main_menu_exit_confirm};
         aurora_set_recomp_menu(&menu);
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
         PcMenuInit();

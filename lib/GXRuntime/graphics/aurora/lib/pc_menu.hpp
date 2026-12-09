@@ -43,7 +43,23 @@ extern "C" struct AuroraRecompMenu {
   int* hud_layout;            // HUD mode 0 4:3, 1 16:10, 2 16:9 (replaces the hud_wide choice); null = hud_wide
   int* keyboard_player;       // keyboard on player 1 or 2; null = hidden
   bool* two_player_60;        // Otros: 2P split screen at 60 FPS; null = hidden
+  bool* main_menu_save_files;
+  bool* main_menu_exit;
+  bool* main_menu_exit_confirm;
 };
+
+// PC-style Main Menu "Are you sure?" Exit modal state (runtime/src/main_menu_exit.cpp).
+extern "C" struct AuroraExitConfirmState {
+  bool visible;
+  bool selected_yes;
+  int32_t lang;     // 0 en, 1 de, 2 fr, 3 es, 4 it
+};
+extern "C" void aurora_set_exit_confirm_state(const AuroraExitConfirmState* state);
+// Returns: 0 none, 1 clicked Yes, 2 clicked No, 3 hovered Yes, 4 hovered No.
+extern "C" int aurora_exit_confirm_take_action();
+
+// Native adv_window.one RGBA8 textures (0=win_in, 1=line, 2=corner, 3=sel_on, 4=sel_of, 5=sel_ok).
+extern "C" void aurora_set_adv_window_tex(int slot, uint32_t w, uint32_t h, const uint8_t* rgba);
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with
 // it). The menu asks once per image and uploads it at once; pixels are RGBA8, straight alpha.
@@ -101,3 +117,7 @@ void draw(const AuroraRecompMenu* menu);
 bool is_open();
 void set_open(const AuroraRecompMenu* menu, bool open);
 }  // namespace aurora::pcmenu
+
+namespace aurora::modern_hud {
+void draw();
+}  // namespace aurora::modern_hud

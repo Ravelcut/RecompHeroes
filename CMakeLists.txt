@@ -87,6 +87,7 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         runtime/src/hd_text.cpp
         runtime/src/options_hex.cpp
         runtime/src/pause_options.cpp
+        runtime/src/main_menu_exit.cpp
         runtime/src/mods.cpp
         runtime/src/custom_assets.cpp
         runtime/src/pak.cpp

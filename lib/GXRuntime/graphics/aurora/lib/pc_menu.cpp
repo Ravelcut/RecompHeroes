@@ -364,6 +364,24 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                           T("Al arrancar, sin los logos: directo a PULSA START. Desactivado: como el juego original."),
                           Kind::Toggle, g4, s4, {T("No"), T("Sí")}, 0, 0, 1});
     }
+    if (m.main_menu_save_files != nullptr) {
+      auto [g6, s6] = toggle(m.main_menu_save_files);
+      nit.opts.push_back({T("Botón Save Files"),
+                          T("Muestra el botón SAVE FILES en el menú principal debajo de 2P PLAY."),
+                          Kind::Toggle, g6, s6, {T("No"), T("Sí")}, 0, 0, 1});
+    }
+    if (m.main_menu_exit != nullptr) {
+      auto [g7, s7] = toggle(m.main_menu_exit);
+      nit.opts.push_back({T("Botón Salir"),
+                          T("Muestra el botón EXIT en el menú principal debajo de OPTIONS."),
+                          Kind::Toggle, g7, s7, {T("No"), T("Sí")}, 0, 0, 1});
+    }
+    if (m.main_menu_exit_confirm != nullptr) {
+      auto [g8, s8] = toggle(m.main_menu_exit_confirm);
+      nit.opts.push_back({T("Confirmar al salir"),
+                          T("Muestra la ventana de confirmación antes de cerrar el juego desde EXIT."),
+                          Kind::Toggle, g8, s8, {T("No"), T("Sí")}, 0, 0, 1});
+    }
     cats.push_back(std::move(nit));
   }
 
