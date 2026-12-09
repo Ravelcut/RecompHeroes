@@ -20,6 +20,20 @@
 
 namespace aurora::gfx::render_worker {
 namespace {
+#ifdef _WIN32
+// SH_THREAD_PRIO (1 por defecto = por encima de lo normal, 0 = no, 2 = la mas alta): los hilos del juego y
+// del render no ceden la CPU a otros programas (con escritorio remoto o compilando, el render se quedaba sin
+// CPU, el juego esperaba 8-15 ms en sus vallas y bajaba de 60).
+void boost_thread() {
+  static const int prio = [] {
+    const char* v = std::getenv("SH_THREAD_PRIO");
+    const int m = v != nullptr ? std::atoi(v) : 1;
+    return m <= 0 ? 0 : m >= 2 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_ABOVE_NORMAL;
+  }();
+  if (prio != 0)
+    SetThreadPriority(GetCurrentThread(), prio);
+}
+#endif
 constexpr size_t QueueCapacity = 256;
 constexpr auto IdlePumpInterval = std::chrono::milliseconds{1};
 
@@ -79,6 +93,7 @@ std::thread::id g_submitThreadId;
 void submit_main() {
 #ifdef _WIN32
   SetThreadDescription(GetCurrentThread(), L"render-submit");
+  boost_thread();
 #endif
   std::unique_lock lock{g_subMutex};
   while (true) {
@@ -143,6 +158,7 @@ void stop_submit_thread() {
 void worker_main() {
 #ifdef _WIN32
   SetThreadDescription(GetCurrentThread(), L"render-worker");
+  boost_thread();
   g_workerOsTid.store(GetCurrentThreadId(), std::memory_order_relaxed);
 #endif
 #ifdef TRACY_ENABLE

@@ -28,6 +28,19 @@
 extern "C" void aurora_backend_present_impl(void);
 
 namespace {
+// SH_THREAD_PRIO (1 por defecto = por encima de lo normal, 0 = no, 2 = la mas alta): ver render_worker.cpp.
+void boost_thread() {
+#if defined(_WIN32)
+    static const int prio = [] {
+        const char* v = std::getenv("SH_THREAD_PRIO");
+        const int m = v != nullptr ? std::atoi(v) : 1;
+        return m <= 0 ? 0 : m >= 2 ? THREAD_PRIORITY_HIGHEST : THREAD_PRIORITY_ABOVE_NORMAL;
+    }();
+    if (prio != 0)
+        SetThreadPriority(GetCurrentThread(), prio);
+#endif
+}
+
 // Sleeps until t with sub-millisecond precision: a high-resolution waitable timer on Windows (the system
 // waits round to ~1 ms there), sleep_until elsewhere (already precise).
 void precise_sleep_until(std::chrono::steady_clock::time_point t) {
@@ -539,6 +552,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
 #ifdef _WIN32
     g_render_os_tid = GetCurrentThreadId();
 #endif
+    boost_thread();
     {
         std::lock_guard lk(g_mutex);
         g_cur = take_free_locked();
@@ -554,6 +568,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
 #ifdef _WIN32
         g_game_os_tid = GetCurrentThreadId();
 #endif
+        boost_thread();
         *a->result = a->fn(a->user);
         {
             std::lock_guard lk(g_mutex);
