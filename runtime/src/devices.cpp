@@ -579,7 +579,10 @@ void CardTransferByte(ExiChannel& c, bool write, uint8_t* byte) {
 void CardDeselect(ExiChannel& c) {
     if (c.bytes == 0)
         return;
-    if (g_card_cmd[0] != 0x52 && g_card_cmd[0] != 0x83 && g_card_cmd[0] != 0xF2)
+    // SH_CARD_LOG=1: every command but read/status/write. Off by default: a save sent ~250 lines,
+    // each one flushed to the log file, during the autosave.
+    static const bool s_card_log = std::getenv("SH_CARD_LOG") != nullptr;
+    if (s_card_log && g_card_cmd[0] != 0x52 && g_card_cmd[0] != 0x83 && g_card_cmd[0] != 0xF2)
         Log("card cmd %02X %02X %02X (%u bytes)", g_card_cmd[0], g_card_cmd[1], g_card_cmd[2], c.bytes);
     bool done_irq = false;
     switch (g_card_cmd[0]) {
