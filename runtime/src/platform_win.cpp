@@ -38,15 +38,35 @@ static HANDLE IdleEvent() {
     static HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     return e;
 }
+// Game thread only. Arming a high-resolution timer is a costly syscall (NtSetTimerEx ~6 % of the game
+// thread's samples in levels, most of its idle overhead): when a fence wake (IdleWake) ended the last
+// wait, the timer is still pending, and if it fires no later than the new deadline it is reused. An
+// earlier wake is harmless (the callers re-check and wait again); never a later one.
+// SH_IDLE_REARM=1: arm the timer on every wait as before.
 void IdleWait(uint64_t ns) {
     static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                                  TIMER_ALL_ACCESS);
-    LARGE_INTEGER due;
-    due.QuadPart = -(LONGLONG)(ns / 100);
-    if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
-        const HANDLE handles[2] = {timer, IdleEvent()};
-        WaitForMultipleObjects(2, handles, FALSE, 5);
+    static const bool rearm = std::getenv("SH_IDLE_REARM") != nullptr;
+    static const uint64_t freq = TickFreq();
+    static uint64_t armed_until = 0;  // QPC tick the pending timer fires at (0 = none pending)
+    if (!timer)
+        return;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    const uint64_t t = (uint64_t)now.QuadPart;
+    const uint64_t want = t + (uint64_t)((double)ns * (double)freq * 1e-9);
+    if (rearm || armed_until <= t || armed_until > want) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)(ns / 100);
+        if (!SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+            armed_until = 0;
+            return;
+        }
+        armed_until = want;
     }
+    const HANDLE handles[2] = {timer, IdleEvent()};
+    if (WaitForMultipleObjects(2, handles, FALSE, 5) != WAIT_OBJECT_0 + 1)
+        armed_until = 0;  // the timer fired (auto-reset) or the wait failed
 }
 void IdleWake() { SetEvent(IdleEvent()); }
 
