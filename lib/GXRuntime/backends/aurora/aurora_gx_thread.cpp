@@ -90,6 +90,7 @@ std::mutex g_mutex;
 std::condition_variable g_ready_cv;   // render thread waits for chunks
 std::condition_variable g_space_cv;   // game thread waits for frames/syncs
 std::deque<std::unique_ptr<GxChunk>> g_ready;
+std::atomic<int> g_backlog{0};  // chunks published and not parsed yet, + 1 while one is parsed
 std::vector<std::unique_ptr<GxChunk>> g_free;
 std::unique_ptr<GxChunk> g_cur;  // game-thread owned
 int g_frames_in_flight = 0;
@@ -130,6 +131,7 @@ std::unique_ptr<GxChunk> take_free_locked() {
 void publish() {
     std::lock_guard lk(g_mutex);
     g_ready.push_back(std::move(g_cur));
+    g_backlog.fetch_add(1, std::memory_order_relaxed);
     g_cur = take_free_locked();
     g_ready_cv.notify_one();
 }
@@ -412,8 +414,14 @@ bool gx_thread_active() { return g_active.load(std::memory_order_relaxed); }
 // and sync waits, and queued fences (GXDrawDone: the game's threads sleep until the callback).
 int gx_game_blocked_kind() {
     return (g_game_waiting.load(std::memory_order_relaxed) > 0 ? 1 : 0) |
-           (g_fences_pending.load(std::memory_order_relaxed) > 0 ? 2 : 0);
+           (g_fences_pending.load(std::memory_order_relaxed) > 0 ? 2 : 0) |
+           (g_backlog.load(std::memory_order_relaxed) > 0 ? 4 : 0);
 }
+
+// The game's FIFO first (2026-12-09, Seaside Hill at 165: an in-between frame drawn after each chunk while
+// more chunks waited left 7-9 ms of parsing for the frame's fences; the game waited 9-14 ms on them,
+// missed its retrace and ran 33 ms frames, 40-55 frames/s). In-between frames only fill idle time.
+bool gx_backlog() { return g_backlog.load(std::memory_order_relaxed) > 0; }
 
 bool gx_game_blocked() {
     return g_game_waiting.load(std::memory_order_relaxed) > 0 || g_fences_pending.load(std::memory_order_relaxed) > 0;
@@ -662,6 +670,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
             had_present |= ev.type == GxEventType::Present;
         g_render_phase.store(2, std::memory_order_relaxed);
         process(*c);
+        g_backlog.fetch_sub(1, std::memory_order_relaxed);  // parsed (counted at publish)
         g_render_phase.store(1, std::memory_order_relaxed);
         interp::pump();
         if (had_present)

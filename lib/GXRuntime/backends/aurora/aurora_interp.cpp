@@ -2067,8 +2067,9 @@ void pump() {
     // next one is not due (paused or static picture, late frame): the rate holds instead of dropping to
     // one present per game frame (user 2026-12-08, the counter falling at the pause).
     const bool repeat = g_done && g_uncapped && !cad;
+    static const bool s_backlog_first = [] { const char* e = std::getenv("SH_INTERP_BACKLOG"); return e == nullptr || *e != '0'; }();
     if (!g_first_pending && (!g_done || repeat)) {
-        const int bk = gx_game_blocked_kind();
+        const int bk = gx_game_blocked_kind() & (s_backlog_first ? 7 : 3);
         if (bk != 0) {
             if (!g_blk_noted)
                 ++g_blk_n[bk & 3];

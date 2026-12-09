@@ -177,8 +177,9 @@ void poll_events();
 
 // Threaded GX (aurora_gx_thread.cpp).
 bool gx_thread_active();
-int gx_game_blocked_kind();  // 1: present/sync wait, 2: fences pending (SH_INTERP_BLOCK)
+int gx_game_blocked_kind();  // 1: present/sync wait, 2: fences pending, 4: game FIFO not parsed yet (SH_INTERP_BLOCK)
 bool gx_game_blocked();  // the game thread waits on the render thread (sync, frame in flight, fence)
+bool gx_backlog();       // game FIFO not parsed yet (chunks queued / being parsed): the game comes first
 void gx_thread_write(u64 value, u8 size);
 void gx_thread_display_list(const void* data, u32 size);
 void gx_thread_present();
