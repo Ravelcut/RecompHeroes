@@ -218,6 +218,16 @@ if (AURORA_ENABLE_GX)
     if (_aurora_sdl3_new STREQUAL _aurora_sdl3_src)
       message(WARNING "aurora: imgui_impl_sdl3.cpp monitor update not found, using it unchanged")
     endif ()
+    # It also asks the system for the global mouse position on every frame while the window has
+    # focus (GetCursorPos, a system call each present). Its mouse motion events already give the
+    # position while the mouse is over the window: polled only when it is not, at most every 16 ms.
+    set(_aurora_sdl3_mouse_src "${_aurora_sdl3_new}")
+    string(REPLACE "        if (bd->MouseCanUseGlobalState && bd->MouseButtonsDown == 0 && !is_relative_mouse_mode)\n"
+      "        static Uint64 s_aurora_mouse_at = 0;\n        const Uint64 aurora_mouse_t = SDL_GetTicks();\n        const bool aurora_mouse_poll = bd->MouseWindowID == 0 && (s_aurora_mouse_at == 0 || aurora_mouse_t - s_aurora_mouse_at >= 16);\n        if (aurora_mouse_poll)\n            s_aurora_mouse_at = aurora_mouse_t;\n        if (bd->MouseCanUseGlobalState && bd->MouseButtonsDown == 0 && !is_relative_mouse_mode && aurora_mouse_poll)\n"
+      _aurora_sdl3_new "${_aurora_sdl3_mouse_src}")
+    if (_aurora_sdl3_new STREQUAL _aurora_sdl3_mouse_src)
+      message(WARNING "aurora: imgui_impl_sdl3.cpp global mouse poll not found, left as it is")
+    endif ()
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/imgui_impl_sdl3_aurora.cpp.tmp "${_aurora_sdl3_new}")
     file(COPY_FILE ${CMAKE_CURRENT_BINARY_DIR}/imgui_impl_sdl3_aurora.cpp.tmp
       ${CMAKE_CURRENT_BINARY_DIR}/imgui_impl_sdl3_aurora.cpp ONLY_IF_DIFFERENT)

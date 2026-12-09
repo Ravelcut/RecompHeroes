@@ -479,6 +479,47 @@ static FrameOp capture_frame_op(FramePacket& frame, FrameOpType type, uint32_t i
 // up front so busy frames (thousands of draws) don't regrow and copy.
 static size_t g_passCommandPeak = 2048;
 
+// Command lists of finished frames, kept for the next ones. Each present made its passes' lists
+// anew (the EFB ones reserved at the peak: thousands of commands, hundreds of KB) and the render
+// worker freed them again once encoded.
+static std::mutex g_cmdPoolMutex;
+static std::vector<CommandList> g_cmdPool;
+constexpr size_t CmdPoolMax = 32;
+
+// A list with room for at least `want` commands if there is one (the smallest such), else the
+// largest kept one grown to it, else a new one.
+static CommandList take_command_list(size_t want) {
+  CommandList l;
+  {
+    std::lock_guard lock{g_cmdPoolMutex};
+    if (!g_cmdPool.empty()) {
+      size_t pick = 0;
+      for (size_t i = 1; i < g_cmdPool.size(); ++i) {
+        const size_t ci = g_cmdPool[i].capacity(), cp = g_cmdPool[pick].capacity();
+        const bool fits = ci >= want, pfits = cp >= want;
+        if (fits != pfits ? fits : (fits ? ci < cp : ci > cp))
+          pick = i;
+      }
+      l = std::move(g_cmdPool[pick]);
+      if (pick + 1 != g_cmdPool.size())
+        g_cmdPool[pick] = std::move(g_cmdPool.back());
+      g_cmdPool.pop_back();
+    }
+  }
+  l.reserve(want);
+  return l;
+}
+
+static void recycle_command_lists(RenderPassList& passes) {
+  std::lock_guard lock{g_cmdPoolMutex};
+  for (auto& pass : passes) {
+    if (pass.commands.capacity() == 0 || g_cmdPool.size() >= CmdPoolMax)
+      continue;
+    pass.commands.clear();
+    g_cmdPool.push_back(std::move(pass.commands));
+  }
+}
+
 static void seal_pass(FramePacket& frame, uint32_t passIndex) {
   if (passIndex >= frame.renderPasses.size()) {
     return;
@@ -627,7 +668,7 @@ void begin_color_pass(const ColorPassDescriptor& desc) {
       .hasStencil = desc.hasStencil,
       .observable = desc.observable,
   };
-  pass.commands.reserve(128);
+  pass.commands = take_command_list(128);
   frame.renderPasses.emplace_back(std::move(pass));
   g_currentRenderPass = static_cast<uint32_t>(frame.renderPasses.size() - 1);
 
@@ -771,7 +812,7 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
       .hasDepth = prevPass.hasDepth,
       .hasStencil = prevPass.hasStencil,
   };
-  newPass.commands.reserve(g_passCommandPeak);
+  newPass.commands = take_command_list(g_passCommandPeak);
   current_render_passes().emplace_back(std::move(newPass));
   ++g_currentRenderPass;
 
@@ -1372,7 +1413,7 @@ bool begin_frame() {
 
   current_render_passes().emplace_back();
   auto& pass = current_render_passes()[0];
-  pass.commands.reserve(g_passCommandPeak);
+  pass.commands = take_command_list(g_passCommandPeak);
   pass.label = pass_label("EFB");
   set_efb_targets(pass);
   pass.clearColorValue = gx::g_gxState.clearColor;
@@ -1467,6 +1508,7 @@ void end_frame(EndFrameCallback callback) {
     if (encoder && !packet.geomCopies.empty())
       encode_geom_copies(encoder, packet.geomCopies, stagingSlot);
     const auto stats = packet.stats;
+    recycle_command_lists(packet.renderPasses);
     packet = {};
     if (g_encStatsOn && ++g_enc.presents == 2000) {
       const double n = static_cast<double>(g_enc.presents);

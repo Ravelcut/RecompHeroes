@@ -62,6 +62,13 @@ namespace {
 namespace gxc = gxruntime::gxcore;
 using Clock = std::chrono::steady_clock;
 
+// A draw's position matrix (3x4) and projection[3][3]: what pairing reads, copied out of the plan
+// when recorded (record_plan, the plan still in cache).
+struct Pose {
+    float m[3][4];
+    float p33;
+};
+
 struct Entry {
     bool copy = false;
     bool blend = false;  // eligible for blending (3D, regular pass)
@@ -80,6 +87,14 @@ struct Entry {
     // vertices do not (the partner's are the twin's).
     bool share = false;
     std::uint64_t key = 0;
+    // Read by pair_frames for every draw of two frames; kept ahead of the plan (4 KB) so they share
+    // its first cache lines instead of each being a miss far into it.
+    std::uint64_t mh = 0;    // mtx_hash of its constants (record_plan)
+    // Fingerprints of its vertex samples, taken when recorded (vertices still in cache): fp16 of the
+    // positions vert_dist samples (canonical: -0 and denormals as 0), fp48 of the words sample_pair
+    // reads. 0: none.
+    std::uint64_t fp16 = 0, fp48 = 0;
+    Pose pose{};             // its position matrix rows and projection[3][3] (record_plan)
     gxc::DrawPlan plan;
     gxc::EfbCopyCommand cmd{};
     aurora::gfx::gxcore::Capture* cap = nullptr;  // its draw commands, for the in-between presents
@@ -91,11 +106,6 @@ struct Entry {
     // Precomputed once per game frame (CPU per frame, the picture unchanged):
     bool same_prev = false;  // plans_same_state with the draw recorded just before (record_plan, data still hot)
     bool smoved = false;     // sampled positions moved since its partner, same layout (pair_frames; for morphs)
-    std::uint64_t mh = 0;    // mtx_hash of its constants (record_plan)
-    // Fingerprints of its vertex samples, taken when recorded (vertices still in cache): fp16 of the
-    // positions vert_dist samples (canonical: -0 and denormals as 0), fp48 of the words sample_pair
-    // reads. 0: none.
-    std::uint64_t fp16 = 0, fp48 = 0;
     std::uint32_t bm = 0, fm = 0;  // blend_mask against blend_src / mfix (draw_first, heads)
 };
 
@@ -333,6 +343,55 @@ bool in_place(const gxc::DrawPlan& a, const gxc::DrawPlan& b) {
 // A jump between the two frames' matrices: draw it without blending.
 bool jumped(const gxc::DrawPlan& a, const gxc::DrawPlan& b) { return moved_far(a, b) || flipped(a, b); }
 
+// The same tests on recorded poses (pair_frames: no reads into the plans).
+void pose_of(const gxc::DrawPlan& p, Pose& o) {
+    std::memcpy(o.m, p.constants.posnormalmatrix, sizeof o.m);
+    o.p33 = p.constants.projection[3][3];
+}
+
+void translation(const Pose& p, float t[3]) {
+    t[0] = p.m[0][3];
+    t[1] = p.m[1][3];
+    t[2] = p.m[2][3];
+}
+
+void flip_info(const Pose& a, FlipInfo& f) {
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            f.rows[r][c] = a.m[r][c];
+    f.p33 = a.p33;
+}
+
+bool flipped(const FlipInfo& a, const Pose& b) {
+    for (int r = 0; r < 3; ++r) {
+        const float* ra = a.rows[r];
+        const float* rb = b.m[r];
+        const float d = ra[0] * rb[0] + ra[1] * rb[1] + ra[2] * rb[2];
+        const float la = ra[0] * ra[0] + ra[1] * ra[1] + ra[2] * ra[2];
+        const float lb = rb[0] * rb[0] + rb[1] * rb[1] + rb[2] * rb[2];
+        if (la > 1e-12f && lb > 1e-12f && d <= 0.f)
+            return true;
+    }
+    return std::fabs(a.p33 - b.p33) > 0.5f;
+}
+
+bool flipped(const Pose& a, const Pose& b) {
+    FlipInfo f;
+    flip_info(a, f);
+    return flipped(f, b);
+}
+
+bool moved_far(const Pose& a, const Pose& b) {
+    float ta[3], tb[3];
+    translation(a, ta);
+    translation(b, tb);
+    const float d2 = dist2(ta, tb);
+    const float far2 = std::max(ta[0] * ta[0] + ta[1] * ta[1] + ta[2] * ta[2], tb[0] * tb[0] + tb[1] * tb[1] + tb[2] * tb[2]);
+    return d2 > g_snap_dist * g_snap_dist && d2 > 0.25f * far2;
+}
+
+bool jumped(const Pose& a, const Pose& b) { return moved_far(a, b) || flipped(a, b); }
+
 // Geometry made anew each frame (the lightning between two electric Egg Pawns): same vertex count,
 // but the vertices themselves are thrown far in one frame. Each pawn's bolt took the other pawn's
 // bolt of the previous frame and was blended across the gap between them at > 60 FPS. Skinned
@@ -494,9 +553,9 @@ void estimate_camera(const std::unordered_map<std::uint64_t, std::vector<int>>& 
         if (it == by_key.end() || it->second.size() != 1)
             continue;
         Affine inv, d;
-        if (!affine_inverse(g_prev->e[it->second[0]].plan.constants.posnormalmatrix, inv))
+        if (!affine_inverse(g_prev->e[it->second[0]].pose.m, inv))
             continue;
-        affine_mul(e.plan.constants.posnormalmatrix, inv, d);
+        affine_mul(e.pose.m, inv, d);
         cand.push_back(d);
     }
     int best = -1, best_votes = 0;
@@ -550,8 +609,8 @@ void pair_frames() {
         if (q.copy || !q.blend)
             continue;
         s_fp[j] = q.fp16;
-        flip_info(q.plan, s_flip[j]);
-        translation(q.plan, tj);
+        flip_info(q.pose, s_flip[j]);
+        translation(q.pose, tj);
         if (g_cam_ok) {
             const float x = tj[0], y = tj[1], z = tj[2];
             for (int r = 0; r < 3; ++r)
@@ -585,7 +644,7 @@ void pair_frames() {
         if (it == by_key.end() || it->second.empty())
             continue;
         float t[3];
-        translation(e.plan, t);
+        translation(e.pose, t);
         // The candidates exactly there first (positions only); the vertices are compared only when
         // there are several (a single one is taken whatever its vertices: same result, without the
         // scattered vertex reads).
@@ -652,7 +711,7 @@ void pair_frames() {
         if (it == by_key.end() || it->second.empty())
             continue;
         float t[3];
-        translation(e.plan, t);
+        translation(e.pose, t);
         // Nearest previous draw, preferring one turned the same way. A pair of mirrored pieces a
         // unit apart (a character's two pupils: same mesh and texture) crossed over when the
         // character moved against the camera's motion: each eye took the other's previous draw,
@@ -667,7 +726,7 @@ void pair_frames() {
             predicted(j, tj);
             const float d = dist2(t, tj);
             if (used[j]) {
-                if (twin < 0 && d <= 1e-2f && !flipped(s_flip[j], e.plan))
+                if (twin < 0 && d <= 1e-2f && !flipped(s_flip[j], e.pose))
                     twin = j;
                 continue;
             }
@@ -675,7 +734,7 @@ void pair_frames() {
                 best = j;
                 best_d = d;
             }
-            if ((best_ok < 0 || d < best_ok_d) && !flipped(s_flip[j], e.plan)) {
+            if ((best_ok < 0 || d < best_ok_d) && !flipped(s_flip[j], e.pose)) {
                 best_ok = j;
                 best_ok_d = d;
             }
@@ -690,7 +749,7 @@ void pair_frames() {
         if (best >= 0 && js != best && js >= 0 && js < static_cast<std::ptrdiff_t>(g_prev->n)) {
             const int j = static_cast<int>(js);
             const Entry& q = g_prev->e[j];
-            if (!used[j] && !q.copy && q.blend && q.key == e.key && !flipped(s_flip[j], e.plan)) {
+            if (!used[j] && !q.copy && q.blend && q.key == e.key && !flipped(s_flip[j], e.pose)) {
                 float tj[3];
                 predicted(j, tj);
                 if (std::sqrt(dist2(t, tj)) <= std::sqrt(best_d) + kSeqSlack)
@@ -718,7 +777,7 @@ void pair_frames() {
         if (pick[i] < 0)
             continue;
         Entry& e = g_cur->e[i];
-        const bool jump = jumped(g_prev->e[pick[i]].plan, e.plan);
+        const bool jump = jumped(g_prev->e[pick[i]].pose, e.pose);
         bool reshape = false;
         // Same sampled words (fingerprints from record time): nothing moved, no reshape, without
         // reading the vertices again.
@@ -785,8 +844,8 @@ void pair_frames() {
         static std::unordered_map<std::uint64_t, std::pair<int, float>> best_src;  // hash -> (prev idx, misfit)
         best_src.clear();
         const auto misfit = [](const Entry& e, int s) {
-            const auto& c = e.plan.constants.posnormalmatrix;
-            const auto& p = g_prev->e[s].plan.constants.posnormalmatrix;
+            const auto& c = e.pose.m;
+            const auto& p = g_prev->e[s].pose.m;
             float m = 0.f;
             for (int r = 0; r < 3; ++r)
                 for (int k = 0; k < 4; ++k) {
@@ -846,10 +905,11 @@ void pair_frames() {
         static const bool s_nofix2 = std::getenv("SH_INTERP_NOFIX") != nullptr;
         if ((split || orphan) && !best_src.empty() && !s_nofix2) {
             const auto apart = [](int x, int y) {
+                if (std::memcmp(g_prev->e[x].pose.m, g_prev->e[y].pose.m, sizeof(Pose::m)) != 0)
+                    return true;
                 const auto& a = g_prev->e[x].plan.constants;
                 const auto& b = g_prev->e[y].plan.constants;
-                return std::memcmp(a.posnormalmatrix, b.posnormalmatrix, 12 * sizeof(float)) != 0 ||
-                       std::memcmp(a.projection, b.projection, sizeof a.projection) != 0;
+                return std::memcmp(a.projection, b.projection, sizeof a.projection) != 0;
             };
             for (std::size_t i = 0; i < g_cur->n; ++i) {
                 Entry& e = g_cur->e[i];
@@ -881,28 +941,27 @@ void pair_frames() {
     {
         static std::unordered_map<std::uint64_t, int> snap_src;  // latest matrices -> rsnap entry
         snap_src.clear();
-        const auto mhash = [](const gxc::VertexShaderConstants& c) {
+        const auto mhash = [](const Pose& c) {
             std::uint64_t h = 0x5C1D9E3Bull;
             std::uint32_t w[12];
-            std::memcpy(w, c.posnormalmatrix, sizeof w);
+            std::memcpy(w, c.m, sizeof w);
             for (std::uint32_t v : w)
                 h = mix(h, v);
             return h;
         };
         for (std::size_t i = 0; i < g_cur->n; ++i)
             if (g_cur->e[i].rsnap)
-                snap_src.emplace(mhash(g_cur->e[i].plan.constants), static_cast<int>(i));
+                snap_src.emplace(mhash(g_cur->e[i].pose), static_cast<int>(i));
         if (!snap_src.empty())
             for (std::size_t i = 0; i < g_cur->n; ++i) {
                 Entry& e = g_cur->e[i];
                 if (e.copy || !e.blend || e.rsnap)
                     continue;
-                const auto it = snap_src.find(mhash(e.plan.constants));
+                const auto it = snap_src.find(mhash(e.pose));
                 if (it == snap_src.end())
                     continue;
                 const Entry& s = g_cur->e[it->second];
-                if (std::memcmp(s.plan.constants.posnormalmatrix, e.plan.constants.posnormalmatrix,
-                                12 * sizeof(float)) != 0)
+                if (std::memcmp(s.pose.m, e.pose.m, sizeof(Pose::m)) != 0)
                     continue;
                 e.rsnap = true;
                 if (e.prev >= 0)
@@ -922,7 +981,7 @@ void pair_frames() {
         const Entry& a = g_cur->e[i - 1];
         const Entry& b = g_cur->e[i];
         if (a.copy || b.copy || !a.blend || !b.blend ||
-            std::memcmp(a.plan.constants.posnormalmatrix, b.plan.constants.posnormalmatrix, 12 * sizeof(float)) != 0)
+            std::memcmp(a.pose.m, b.pose.m, sizeof(Pose::m)) != 0)
             continue;
         const int sa = a.prev >= 0 ? a.prev : a.mprev;
         const int sb = b.prev >= 0 ? b.prev : b.mprev;
@@ -1337,7 +1396,9 @@ bool same_blend(const Entry& a, const Entry& b) {
     const Entry& eb = g_prev->e[b.prev];
     if (ea.head >= 0 && ea.head == eb.head)  // drawn as one last frame: same constants
         return true;
-    return std::memcmp(&ea.plan.constants, &eb.plan.constants, sizeof ea.plan.constants) == 0;
+    // mh hashes part of the constants (position rows, projection): different, they differ (no read of
+    // the 2.3 KB of each, far apart in memory).
+    return ea.mh == eb.mh && std::memcmp(&ea.plan.constants, &eb.plan.constants, sizeof ea.plan.constants) == 0;
 }
 
 // Entries after head that merge into it: the run's vertices/indices go to g_mv/g_mi. Returns the
@@ -1385,7 +1446,8 @@ bool same_constants_of(int a, int b) {
     if ((a < 0) != (b < 0))
         return false;
     return a < 0 || a == b ||
-           std::memcmp(&g_prev->e[a].plan.constants, &g_prev->e[b].plan.constants, sizeof(gxc::VertexShaderConstants)) == 0;
+           (g_prev->e[a].mh == g_prev->e[b].mh &&
+            std::memcmp(&g_prev->e[a].plan.constants, &g_prev->e[b].plan.constants, sizeof(gxc::VertexShaderConstants)) == 0);
 }
 bool same_vs_blend(const Entry& p, const Entry& e) {
     if (e.morph || e.cap == nullptr || p.cap == nullptr || e.rsnap != p.rsnap || e.bm != p.bm || e.fm != p.fm ||
@@ -1393,7 +1455,7 @@ bool same_vs_blend(const Entry& p, const Entry& e) {
         aurora::gfx::gxcore::capture_vs_offset(e.cap) != aurora::gfx::gxcore::capture_vs_offset(p.cap) ||
         aurora::gfx::gxcore::capture_vs_offset(e.cap) == UINT32_MAX)
         return false;
-    if (std::memcmp(&e.plan.constants, &p.plan.constants, sizeof e.plan.constants) != 0)
+    if (e.mh != p.mh || std::memcmp(&e.plan.constants, &p.plan.constants, sizeof e.plan.constants) != 0)
         return false;
     return same_constants_of(blend_src(e), blend_src(p)) && same_constants_of(e.mfix, p.mfix);
 }
@@ -2004,6 +2066,7 @@ void record_plan(const gxc::DrawPlan& plan) {
     e.same_prev = e.blend && f.n >= 2 && !f.e[f.n - 2].copy && f.e[f.n - 2].blend &&
                   gxc::plans_same_state(f.e[f.n - 2].plan, e.plan);
     e.mh = mtx_hash(e.plan.constants);
+    pose_of(e.plan, e.pose);
     vertex_fingerprints(e);
 }
 
