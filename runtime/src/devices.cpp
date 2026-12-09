@@ -207,6 +207,7 @@ static bool AutoStick(int& x, int& y, int& cx, int& cy, int port = 0) {
 // Ports with a controller, from the last latch (SiTransfer answers type queries from it: no extra
 // host pad read per SI command).
 static uint32_t g_connected_mask = 1u;
+static std::atomic<uint16_t> g_host_pad_buttons[4]{};
 // Ports whose SI input buffer holds this retrace's latch. The real SI polls twice per field
 // (SIPOLL Y = 2), so a second PADRead later in the frame finds fresh data (RDST). In 2P the game
 // (30 FPS) calls PADRead twice ~1 ms apart: on the GC the slow CPU spaced them past the next poll;
@@ -242,6 +243,11 @@ void SiLatchPads() {
         ApplyKeyboardPlayer();
         dol_platform_pad_read(pads);
         connected = ConnectedMask(pads);
+        for (uint32_t ch = 0; ch < 4; ch++)
+            g_host_pad_buttons[ch].store(pads[ch].button, std::memory_order_relaxed);
+    } else {
+        for (uint32_t ch = 0; ch < 4; ch++)
+            g_host_pad_buttons[ch].store(0u, std::memory_order_relaxed);
     }
     g_connected_mask = connected;
     g_si_latched = 0;
@@ -270,7 +276,12 @@ void SiLatchPads() {
             continue;
         }
         const DolPadState& p = pads[ch];
-        const uint32_t buttons = (p.button & 0x1F7Fu);
+        uint32_t buttons = (p.button & 0x1F7Fu);
+        if (!StageLoaded() && MenuEastIsBackForPort(ch)) {
+            const uint32_t b = buttons & 0x0200u;
+            const uint32_t x = buttons & 0x0400u;
+            buttons = (buttons & ~0x0600u) | (x >> 1) | (b << 1);
+        }
         g_si_in_h[ch] = (buttons << 16) | 0x00800000u | ((uint32_t)(uint8_t)(p.stick_x + 128) << 8) |
                         (uint8_t)(p.stick_y + 128);
         g_si_in_l[ch] = ((uint32_t)(uint8_t)(p.substick_x + 128) << 24) |
@@ -800,6 +811,10 @@ uint32_t ViCurrentLineRegs(uint64_t now) {
 }
 
 }  // namespace
+
+uint16_t HostPadButtons(uint32_t port) {
+    return port < 4u ? g_host_pad_buttons[port].load(std::memory_order_relaxed) : 0u;
+}
 
 void SetMemoryCardPath(const std::filesystem::path& path) { g_card_path = path; }
 

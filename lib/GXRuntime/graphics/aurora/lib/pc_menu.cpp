@@ -364,6 +364,24 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                           T("Al arrancar, sin los logos: directo a PULSA START. Desactivado: como el juego original."),
                           Kind::Toggle, g4, s4, {T("No"), T("Sí")}, 0, 0, 1});
     }
+    if (m.hold_b_skip_cutscene != nullptr) {
+      auto [g6, s6] = toggle(m.hold_b_skip_cutscene);
+      nit.opts.push_back({T("Mantener B para saltar"),
+                          T("Permite saltar cinemáticas manteniendo B (Xbox/GC) o Círculo (PS). Desactivado: START."),
+                          Kind::Toggle, g6, s6, {T("No"), T("Sí")}, 0, 0, 1});
+    }
+    if (m.cutscene_skip_prompt != nullptr) {
+      auto [g7, s7] = toggle(m.cutscene_skip_prompt);
+      nit.opts.push_back({T("Aviso de saltar"),
+                          T("Muestra el icono y barra de progreso en pantalla durante las cinemáticas."),
+                          Kind::Toggle, g7, s7, {T("No"), T("Sí")}, 0, 0, 1});
+    }
+    if (m.skip_ending_credits != nullptr) {
+      auto [g8, s8] = toggle(m.skip_ending_credits);
+      nit.opts.push_back({T("Saltar créditos"),
+                          T("Permite saltar los vídeos finales y los créditos finales."),
+                          Kind::Toggle, g8, s8, {T("No"), T("Sí")}, 0, 0, 1});
+    }
     cats.push_back(std::move(nit));
   }
 
@@ -1170,6 +1188,20 @@ void finish_close(const AuroraRecompMenu* m) {
 }  // namespace
 
 bool is_open() { return g_open; }
+
+uint64_t get_image_tex(const char* name, float* out_w, float* out_h) {
+  if (name == nullptr)
+    return 0;
+  take_loaded();
+  const Tex& t = image(name);
+  if (t.state != 2 || t.h <= 0.f)
+    return 0;
+  if (out_w != nullptr)
+    *out_w = t.w;
+  if (out_h != nullptr)
+    *out_h = t.h;
+  return static_cast<uint64_t>(t.id);
+}
 
 void set_open(const AuroraRecompMenu* m, bool open) {
   if (open) {

@@ -78,7 +78,9 @@ const Slot kSlots[] = {
 const uint64_t kShoulderBacks[] = {0x3b7e3de870fe60f2ull, 0x6af5870b36c742a3ull};
 constexpr uint64_t kShoulderHash = 0x21a880eda0fe8354ull;
 
+constexpr uint64_t kButtonBHash = 0xcb8650ce2252de5bull;
 int g_style = 0;  // resolved: 1 GameCube, 2 Xbox, 3 PlayStation
+bool g_in_stage = false;
 #ifdef _WIN32
 ULONG_PTR g_gdiplus = 0;
 #else
@@ -86,10 +88,12 @@ bool g_hooked = false;
 #endif
 std::mutex g_draw_mutex;
 
-int ResolveStyle(int setting) {
+int ResolveStyleForIndex(int setting, int32_t pad_index) {
     if (setting != 0)
         return setting;
-    switch (PADGetControllerTypeForIndex(0)) {
+    if (pad_index < 0)
+        return 1;
+    switch (PADGetControllerTypeForIndex(static_cast<uint32_t>(pad_index))) {
     case PAD_TYPE_XBOX360:
     case PAD_TYPE_XBOXONE:
     case PAD_TYPE_STANDARD:
@@ -99,6 +103,8 @@ int ResolveStyle(int setting) {
     case PAD_TYPE_PS5:
         return 3;
     case PAD_TYPE_UNKNOWN: {
+        if (pad_index != 0)
+            return 1;
         // No known pad yet: the controller RecompLauncher saw (RECOMPLAUNCHER_PAD), else GameCube.
         static const int launcher_pad = [] {
             const char* p = std::getenv("RECOMPLAUNCHER_PAD");
@@ -112,6 +118,8 @@ int ResolveStyle(int setting) {
         return 1;
     }
 }
+
+int ResolveStyle(int setting) { return ResolveStyleForIndex(setting, 0); }
 
 // Flat button look shared with the PNGs in SonicHeroes.pak (menu/buttons, buttons): one rim, one
 // body colour, no shine or shadow.
@@ -551,7 +559,7 @@ bool ShoulderBack(const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8
 }
 
 bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
-          uint32_t& out_w, uint32_t& out_h) {
+          uint32_t& out_w, uint32_t& out_h, Face face_override) {
     if (g_style <= 1)
         return false;
     const Slot* slot = nullptr;
@@ -565,14 +573,15 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
     out_w = w * k;
     out_h = h * k;
     const int style = g_style;
-    if (slot->face == Face::RightShoulder) {
+    const Face face = face_override;
+    if (face == Face::RightShoulder) {
         out = Render(out_w, out_h, nullptr, [&](Gfx& g) { DrawShoulder(g, (float)out_w, (float)out_h, style); });
         return true;
     }
     if (slot->kind == Kind::Full) {
         const float d = (std::min)(out_w, out_h) * 0.94f;
         out = Render(out_w, out_h, nullptr,
-                     [&](Gfx& g) { DrawButton(g, out_w / 2.f, out_h / 2.f, d, style, slot->face); });
+                     [&](Gfx& g) { DrawButton(g, out_w / 2.f, out_h / 2.f, d, style, face); });
         return true;
     }
     // Overlay: find the light glyph (the GameCube button) and cover it with the new button.
@@ -659,7 +668,7 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
     const float cx = (x0 + x1 + 1) * 0.5f * k, cy = (iy0 + iy1 + 1) * 0.5f * k;
     // Centred in the capsule interior, well inside its rim.
     const float d = (std::min)((y1 - y0 + 1) * k * 0.62f, (iy1 - iy0 + 1) * k * 0.66f);
-    out = Render(out_w, out_h, bg.data(), [&](Gfx& g) { DrawButton(g, cx, cy, d, style, slot->face); });
+    out = Render(out_w, out_h, bg.data(), [&](Gfx& g) { DrawButton(g, cx, cy, d, style, face); });
     return true;
 }
 
@@ -689,23 +698,47 @@ bool ReplaceEditable(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba,
         }
         return true;
     }
-    bool known = false;
+    const Slot* found = nullptr;
     for (const Slot& s : kSlots)
-        known |= s.hash == hash;
-    if (!known)
+        if (s.hash == hash)
+            found = &s;
+    if (found == nullptr)
         return false;
+    if (hash == kButtonBHash && !g_in_stage) {
+        const char* btn = (g_style == 2) ? "buttons/btn_xb_b.png" : "buttons/btn_ps_circle.png";
+        if (sh::CustomLoad(std::string("menu_assets/") + btn, out, out_w, out_h) ||
+            sh::PakLoad(std::string("menu/") + btn, out, out_w, out_h))
+            return true;
+        return Draw(hash, w, h, rgba, out, out_w, out_h, Face::East);
+    }
     char name[96];
     std::snprintf(name, sizeof name, "buttons/%s_%016llx.png", g_style == 2 ? "xbox" : "playstation",
                   (unsigned long long)hash);
     if (sh::CustomLoad(name, out, out_w, out_h))
         return true;
-    if (!Draw(hash, w, h, rgba, out, out_w, out_h))
+    if (!Draw(hash, w, h, rgba, out, out_w, out_h, found->face))
         return false;
     sh::CustomSave(name, out, out_w, out_h);
     return true;
 }
 
 }  // namespace
+
+bool MenuEastIsBackForPort(uint32_t port) {
+    const int32_t idx = PADGetIndexForPort(port);
+    if (idx < 0)
+        return false;
+    return ResolveStyleForIndex(g_settings.button_style, idx) >= 2;
+}
+
+int ActiveButtonStyle(uint32_t port) {
+    if (g_settings.button_style >= 1 && g_settings.button_style <= 3)
+        return g_settings.button_style;
+    const int32_t idx = PADGetIndexForPort(port);
+    if (idx >= 0)
+        return ResolveStyleForIndex(g_settings.button_style, idx);
+    return g_style != 0 ? g_style : ResolveStyle(g_settings.button_style);
+}
 
 void ButtonIconsUpdate() {
 #ifdef _WIN32
@@ -724,10 +757,14 @@ void ButtonIconsUpdate() {
     }
 #endif
     const int style = ResolveStyle(g_settings.button_style);
-    if (style != g_style) {
+    const bool stage = StageLoaded();
+    if (style != g_style || stage != g_in_stage) {
+        const bool style_changed = style != g_style;
         g_style = style;
+        g_in_stage = stage;
         ++gxruntime::gxcore::g_texture_replace_generation;
-        Log("button icons: %s", style == 2 ? "xbox" : style == 3 ? "playstation" : "gamecube");
+        if (style_changed)
+            Log("button icons: %s", style == 2 ? "xbox" : style == 3 ? "playstation" : "gamecube");
     }
 }
 

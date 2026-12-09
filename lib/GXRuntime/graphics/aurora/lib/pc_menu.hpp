@@ -43,7 +43,21 @@ extern "C" struct AuroraRecompMenu {
   int* hud_layout;            // HUD mode 0 4:3, 1 16:10, 2 16:9 (replaces the hud_wide choice); null = hud_wide
   int* keyboard_player;       // keyboard on player 1 or 2; null = hidden
   bool* two_player_60;        // Otros: 2P split screen at 60 FPS; null = hidden
+  bool* hold_b_skip_cutscene;
+  bool* cutscene_skip_prompt;
+  bool* skip_ending_credits;
 };
+
+// On-screen cutscene skip prompt state (runtime/src/skip_intro.cpp).
+extern "C" struct AuroraCutsceneSkipState {
+  bool visible;
+  bool hold_mode;   // true = Hold B ring, false = Press START
+  float progress;   // 0.0 .. 1.0
+  int32_t style;    // 1 = GameCube, 2 = Xbox, 3 = PlayStation
+  bool is_credits;
+  int32_t lang;     // 0 en, 1 de, 2 fr, 3 es, 4 it
+};
+extern "C" void aurora_set_cutscene_skip_state(const AuroraCutsceneSkipState* state);
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with
 // it). The menu asks once per image and uploads it at once; pixels are RGBA8, straight alpha.
@@ -100,4 +114,9 @@ namespace aurora::pcmenu {
 void draw(const AuroraRecompMenu* menu);
 bool is_open();
 void set_open(const AuroraRecompMenu* menu, bool open);
+uint64_t get_image_tex(const char* name, float* out_w, float* out_h);
 }  // namespace aurora::pcmenu
+
+namespace aurora::modern_hud {
+void draw();
+}  // namespace aurora::modern_hud

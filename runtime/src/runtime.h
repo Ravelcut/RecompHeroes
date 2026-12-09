@@ -83,12 +83,15 @@ void CoopInit();        // before the game starts
 void CoopFrame();       // every frame (GXCopyDisp)
 void CoopApplyPending();  // game thread, before PADRead: a new player / device assignment
 int CoopIniKeyboardPlayer();  // keyboard_player to save (the Co-op menu's choice is not saved)
-void SkipIntroFrame();  // skip_intro.cpp: boot to the main menu (option / SH_SKIP_INTRO), every frame
+void SkipIntroFrame(PPCContext& ctx, uint8_t* base);  // skip_intro.cpp: boot/logos & ending FMV/credits skip, every frame
 uint16_t SkipIntroButtons();  // skip_intro.cpp: pad-1 buttons it presses (devices.cpp)
 void PadLedNoteStory(uint32_t task);  // story select task (ADV_STORY) ran this frame  // machine.cpp: ring low-poly distance of the linked stage REL (nitpick_ring_lod)
 bool MovieLoaded();
 bool RelLoaded(const char* name);  // machine.cpp: that REL module is linked (not stale)
 void ButtonIconsUpdate();  // button_icons.cpp: apply style (and auto-detect)  // HUD-at-edges only while a level (stage REL) is loaded  // write pending card changes now (exit)
+int ActiveButtonStyle(uint32_t port = 0);  // button_icons.cpp: 1 GameCube, 2 Xbox, 3 PlayStation
+bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: Xbox/PS style uses East (B/Circle) as Back in menus
+uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: raw latched buttons before runtime injection
 void DevicesInit();
 void DevicesUpdate(uint64_t now_tb);  // fire due timed events
 bool ExternalInterruptPending();
@@ -163,6 +166,9 @@ struct Settings {
     bool nitpick_team_select = false;  // team select characters complete from their first frame
     bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
     bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
+    bool hold_b_skip_cutscene = true;  // hold B (BOTW/Frontiers ring) to skip CGI & in-engine cutscenes
+    bool cutscene_skip_prompt = true;  // show on-screen skip button prompt during cutscenes
+    bool skip_ending_credits = true;   // allow skipping ending FMVs and scrolling credits
     bool show_fps = true;      // FPS counter, top-left
     int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
     bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select

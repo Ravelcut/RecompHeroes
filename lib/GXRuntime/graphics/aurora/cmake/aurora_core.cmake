@@ -35,7 +35,7 @@ if (IOS)
 endif ()
 
 if (AURORA_ENABLE_GX)
-    target_sources(aurora_core PRIVATE lib/imgui.cpp lib/pc_menu.cpp)
+    target_sources(aurora_core PRIVATE lib/imgui.cpp lib/pc_menu.cpp lib/modern_hud.cpp)
     target_link_libraries(aurora_core PUBLIC imgui)
 endif ()
 
