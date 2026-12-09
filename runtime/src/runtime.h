@@ -85,13 +85,16 @@ void CoopInit();        // before the game starts
 void CoopFrame();       // every frame (GXCopyDisp)
 void CoopApplyPending();  // game thread, before PADRead: a new player / device assignment
 int CoopIniKeyboardPlayer();  // keyboard_player to save (the Co-op menu's choice is not saved)
-void SkipIntroFrame();  // skip_intro.cpp: boot to the main menu (option / SH_SKIP_INTRO), every frame
+void SkipIntroFrame(PPCContext& ctx, uint8_t* base);  // skip_intro.cpp: boot/logos & ending FMV/credits skip, every frame
+void ModernHudFrame(PPCContext& ctx, uint8_t* base);  // modern_hud.cpp: selective GC HUD suppression + live snapshot
 uint16_t SkipIntroButtons();  // skip_intro.cpp: pad-1 buttons it presses (devices.cpp)
 void PadLedNoteStory(uint32_t task);  // story select task (ADV_STORY) ran this frame  // machine.cpp: ring low-poly distance of the linked stage REL (nitpick_ring_lod)
 bool MovieLoaded();
 bool RelLoaded(const char* name);  // machine.cpp: that REL module is linked (not stale)
 void ButtonIconsUpdate();  // button_icons.cpp: apply style (and auto-detect)  // HUD-at-edges only while a level (stage REL) is loaded  // write pending card changes now (exit)
 bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: Xbox/PS style uses East (B/Circle) as Back in menus
+int ActiveButtonStyle(uint32_t port = 0);  // button_icons.cpp: 1 GameCube, 2 Xbox, 3 PlayStation
+uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: raw latched buttons before runtime injection
 void DevicesInit();
 void DevicesUpdate(uint64_t now_tb);  // fire due timed events
 bool ExternalInterruptPending();
@@ -146,6 +149,7 @@ struct Settings {
     bool vsync = false;
     bool hud_wide = false;     // HUD anchored outside the 4:3 area (hud_layout != 0)
     int hud_layout = 0;        // HUD in levels: 0 = 4:3 (console), 1 = 16:10 area, 2 = 16:9 (window edges)
+    bool modern_hud = false;   // Native screen-space modern HUD prototype (replaces 1P core GC HUD)
     int keyboard_player = 1;   // keyboard controls player 1 or 2 (2: keyboard + pad = two players)
     bool two_player_60 = true;   // Otros: split screen (2P) at 60 FPS; off = the game's 30
     int music_volume = 100;    // per-category volumes 0..100 (times the master volume)
@@ -158,7 +162,8 @@ struct Settings {
     bool clear_cache_on_exit = false;  // delete the shader caches on exit (and at start): fresh runs
     bool use_custom_folder = false;  // release exe reads custom/ art over the pak (developer's PC only; ini only)
     bool update_check = true;  // look for a newer release on GitHub at startup (updater.cpp)
-    bool hd_font = false;      // game texts redrawn in HD with Nunito (SonicHeroes.pak)
+    bool hd_font = false;      // game texts redrawn in HD with shared dynamic font
+    std::string font_name = "Nunito";  // shared dynamic font (bundled or custom/fonts/*.ttf)
     int subtitle_bg = 0;       // band behind the subtitles: 0 none (the game), 1 translucent, 2 black
     int subtitle_size = 100;   // subtitle size, percent (50..100, 100 = the game)
     bool model_shine = true;   // environment-map shine on the playable characters
@@ -167,6 +172,12 @@ struct Settings {
     bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
     bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
+    bool hold_b_skip_cutscene = true;  // hold B (BOTW/Frontiers ring) to skip CGI & in-engine cutscenes
+    bool cutscene_skip_prompt = true;  // show on-screen skip button prompt during cutscenes
+    bool skip_ending_credits = true;   // allow skipping ending FMVs and scrolling credits
+    bool main_menu_save_files = true;  // show SAVE FILES button under 2P PLAY in Main Menu
+    bool main_menu_exit = true;        // show EXIT button in Main Menu
+    bool main_menu_exit_confirm = true;  // show PC-style "Are you sure?" modal when EXIT is pressed
     bool show_fps = true;      // FPS counter, top-left
     int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
     bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select
@@ -232,6 +243,11 @@ struct MenuFontSheets {
     int cap = 4, base = 20;       // cap top and baseline rows within a row
 };
 bool HdFontMenuSheets(bool hd, MenuFontSheets& out);
+int SharedFontCount();
+const char* SharedFontName(int index);
+int SharedFontIndexByName(const std::string& name);
+void SharedFontApply(const std::string& name);
+void MenuAssetsInvalidateFont();
 void MenuAssetsInit();  // registers the menu's art callbacks with aurora; preloads off-thread
 // Words in the game's title font, built from the player's disc (menu_title_font.cpp); lang 0 en,
 // 1 de, 2 fr, 3 es, 4 it. The cached form loads / saves custom\menu_text\<lang>_<id>.png.

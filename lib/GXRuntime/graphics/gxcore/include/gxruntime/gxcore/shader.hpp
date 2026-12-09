@@ -515,6 +515,7 @@ struct DrawPlan {
   // Glyph of a text sheet on a flat plane near the camera (subtitles, hints: z LEQUAL, so not the HUD
   // path): frame interpolation never blends it (#96).
   bool flat_text = false;
+  bool modern_hud_suppress = false;
   float opt_xs = 1.f, opt_left = 0.f, opt_w = 0.f, opt_h = 0.f, opt_cx = 0.f, opt_cy = 0.f;
   bool scissor_valid = false;
   std::int32_t scissor[4]{};

@@ -28,6 +28,17 @@
 #include "ppc_recomp_shared.h"
 #include "runtime.h"
 
+extern "C" {
+struct AuroraExitConfirmState {
+    bool visible;
+    bool selected_yes;
+    int32_t lang;
+};
+void aurora_set_exit_confirm_state(const AuroraExitConfirmState* state);
+int aurora_exit_confirm_take_action();
+void aurora_set_adv_window_tex(int slot, uint32_t w, uint32_t h, const uint8_t* rgba);
+}
+
 namespace gxruntime::gxcore {
 extern std::uint32_t g_hud_frame;
 struct MainExit {
@@ -37,6 +48,8 @@ struct MainExit {
     std::uint32_t opt_s = 0;
     std::uint32_t frames[2] = {};
     int sel = 0;
+    bool show_save = false;
+    bool show_exit = false;
 };
 extern MainExit g_main_exit;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
@@ -69,7 +82,7 @@ namespace gxc = gxruntime::gxcore;
 constexpr uint32_t kPad = 0x80303EC8u;
 constexpr uint32_t kSoundMan = 0x8042C388u;
 constexpr uint32_t kSeCursor = 0xE007u, kSeDecide = 0xE008u, kSeCancel = 0xE009u;
-constexpr uint32_t kDown = 4u, kUp = 8u;
+constexpr uint32_t kLeft = 1u, kRight = 2u, kDown = 4u, kUp = 8u;
 
 constexpr uint32_t kCardW = 266u, kCardH = 116u;
 constexpr int kBandY0 = 42, kBandY1 = 76;
@@ -77,6 +90,8 @@ constexpr int kFillX0 = 24, kFillX1 = 242;
 
 std::vector<uint8_t> g_exit_unsel[5];
 std::vector<uint8_t> g_exit_sel[5];
+std::vector<uint8_t> g_save_unsel[5];
+std::vector<uint8_t> g_save_sel[5];
 std::vector<uint8_t> g_opt_unsel[5];
 bool g_art_ok[5] = {};
 int g_uploaded_lang = -1;
@@ -127,6 +142,204 @@ void BlitWord(std::vector<uint8_t>& pill, const std::vector<const GlyphSlice*>& 
                         &g->band_rgba[size_t(y) * gw * 4u], size_t(gw) * 4u);
         x += gw + 1;
     }
+}
+
+bool IsInkPixel(const uint8_t* p, const uint8_t* bg) {
+    return std::abs(int(p[0]) - int(bg[0])) > 14 || std::abs(int(p[1]) - int(bg[1])) > 14 ||
+           std::abs(int(p[2]) - int(bg[2])) > 14;
+}
+
+bool TxdTextureRgb5a3(const std::vector<uint8_t>& t, const char* name, sh::disc::Tex& out) {
+    auto le32 = [](const uint8_t* p) {
+        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    };
+    auto be16 = [](const uint8_t* p) { return uint16_t((uint16_t(p[0]) << 8) | p[1]); };
+    auto be32 = [](const uint8_t* p) {
+        return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
+    };
+    bool found = false;
+    auto walk = [&](auto&& self, size_t p, size_t end, int depth) -> void {
+        while (!found && p + 12 <= end) {
+            const uint32_t type = le32(&t[p]), size = le32(&t[p + 4]);
+            const size_t body = p + 12;
+            if (body + size > end)
+                return;
+            if (type == 0x16u || type == 0x15u) {
+                self(self, body, body + size, depth + 1);
+            } else if (type == 1u && depth == 2 && size > 0x70u && t[body + 3] == 6u &&
+                       _strnicmp(reinterpret_cast<const char*>(&t[body + 0x18]), name, 32) == 0) {
+                const uint8_t* s = &t[body];
+                const uint32_t w = be16(s + 0x5C), h = be16(s + 0x5E), fmt = s[0x62];
+                if (fmt != 5u || w == 0 || h == 0)
+                    return;
+                const uint32_t dsz = be32(s + 0x68);
+                const uint32_t W = (w + 3u) & ~3u, H = (h + 3u) & ~3u;
+                if (0x6Cu + size_t(dsz) > size || dsz < W * H * 2u)
+                    return;
+                const uint8_t* d = s + 0x6C;
+                out.w = w, out.h = h;
+                out.rgba.assign(size_t(w) * h * 4u, 0);
+                uint32_t idx = 0;
+                for (uint32_t ty = 0; ty < H; ty += 4u)
+                    for (uint32_t tx = 0; tx < W; tx += 4u)
+                        for (uint32_t y = 0; y < 4u; ++y)
+                            for (uint32_t x = 0; x < 4u; ++x, ++idx)
+                                if (tx + x < w && ty + y < h) {
+                                    const uint16_t v = be16(d + idx * 2u);
+                                    uint8_t* dst = &out.rgba[(size_t(ty + y) * w + (tx + x)) * 4u];
+                                    if (v & 0x8000u) {
+                                        dst[0] = uint8_t(((v >> 10) & 31) * 255 / 31);
+                                        dst[1] = uint8_t(((v >> 5) & 31) * 255 / 31);
+                                        dst[2] = uint8_t((v & 31) * 255 / 31);
+                                        dst[3] = 255u;
+                                    } else {
+                                        dst[0] = uint8_t(((v >> 8) & 15) * 17);
+                                        dst[1] = uint8_t(((v >> 4) & 15) * 17);
+                                        dst[2] = uint8_t((v & 15) * 17);
+                                        dst[3] = uint8_t(((v >> 12) & 7) * 255 / 7);
+                                    }
+                                }
+                found = true;
+            }
+            p = body + size;
+        }
+    };
+    walk(walk, 0, t.size(), 0);
+    return found;
+}
+
+GlyphSlice MakeSpaceSlice(const sh::disc::Tex& src) {
+    GlyphSlice out;
+    ExtractSlice(src, 20, 28, out);
+    return out;
+}
+
+GlyphSlice SynthesizeF(const GlyphSlice& e_glyph, const sh::disc::Tex& base_card) {
+    GlyphSlice out = e_glyph;
+    const int gw = out.x1 - out.x0;
+    const int gh = kBandY1 - kBandY0;
+    if (gw <= 4 || gh <= 4)
+        return out;
+    int y_min = gh, y_max = -1;
+    for (int y = 0; y < gh; ++y) {
+        const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
+        for (int x = 0; x < gw; ++x)
+            if (IsInkPixel(&out.band_rgba[(size_t(y) * gw + size_t(x)) * 4u], bg)) {
+                y_min = std::min(y_min, y);
+                y_max = std::max(y_max, y);
+            }
+    }
+    if (y_max <= y_min)
+        return out;
+    // Detect left vertical stem width across the open lower gap of 'E'.
+    int stem_x = 0;
+    const int gap_y0 = y_min + (y_max - y_min) * 58 / 100;
+    const int gap_y1 = y_min + (y_max - y_min) * 76 / 100;
+    for (int y = gap_y0; y <= gap_y1; ++y) {
+        const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
+        for (int x = 0; x < gw * 6 / 10; ++x) {
+            if (!IsInkPixel(&out.band_rgba[(size_t(y) * gw + size_t(x)) * 4u], bg)) {
+                if (x > 2) {
+                    stem_x = std::max(stem_x, x);
+                    break;
+                }
+            }
+        }
+    }
+    if (stem_x < 4)
+        stem_x = gw * 42 / 100;
+    const int clear_y0 = y_min + (y_max - y_min) * 68 / 100;
+    for (int y = clear_y0; y < gh; ++y) {
+        const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
+        for (int x = stem_x; x < gw; ++x)
+            std::memcpy(&out.band_rgba[(size_t(y) * gw + size_t(x)) * 4u], bg, 4u);
+    }
+    return out;
+}
+
+float DistToSegment(float px, float py, float ax, float ay, float bx, float by) {
+    const float vx = bx - ax, vy = by - ay;
+    const float wx = px - ax, wy = py - ay;
+    const float vv = vx * vx + vy * vy;
+    const float t = vv > 1e-5f ? std::clamp((wx * vx + wy * vy) / vv, 0.f, 1.f) : 0.f;
+    const float dx = px - (ax + vx * t), dy = py - (ay + vy * t);
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+// Synthesize a genuine geometric 'V' glyph matching the exact font height, stroke gradient,
+// and outline palette sampled from 'E'.
+GlyphSlice SynthesizeV(const GlyphSlice& e_glyph, const sh::disc::Tex& base_card) {
+    constexpr int gw = 16;
+    const int gh = kBandY1 - kBandY0;
+    const int ew = e_glyph.x1 - e_glyph.x0;
+    GlyphSlice out;
+    out.x0 = 0;
+    out.x1 = gw;
+    out.band_rgba.assign(size_t(gw) * gh * 4u, 0);
+
+    int y_min = gh, y_max = -1;
+    for (int y = 0; y < gh; ++y) {
+        const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
+        for (int x = 0; x < ew; ++x) {
+            if (IsInkPixel(&e_glyph.band_rgba[(size_t(y) * ew + size_t(x)) * 4u], bg)) {
+                y_min = std::min(y_min, y);
+                y_max = std::max(y_max, y);
+            }
+        }
+    }
+    if (y_max <= y_min)
+        y_min = 6, y_max = gh - 7;
+
+    // Sample per-row fill (brightest pixel inside 'E') and outline (darkest pixel inside 'E').
+    std::array<std::array<uint8_t, 4>, kBandY1 - kBandY0> row_fill{}, row_edge{};
+    for (int y = 0; y < gh; ++y) {
+        const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
+        std::memcpy(row_fill[y].data(), bg, 4u);
+        std::memcpy(row_edge[y].data(), bg, 4u);
+        int best_lum = -1, min_lum = 1000;
+        for (int x = 0; x < ew; ++x) {
+            const uint8_t* p = &e_glyph.band_rgba[(size_t(y) * ew + size_t(x)) * 4u];
+            if (!IsInkPixel(p, bg))
+                continue;
+            const int lum = int(p[0]) + int(p[1]) + int(p[2]);
+            if (lum > best_lum) {
+                best_lum = lum;
+                std::memcpy(row_fill[y].data(), p, 4u);
+            }
+            if (lum < min_lum) {
+                min_lum = lum;
+                std::memcpy(row_edge[y].data(), p, 4u);
+            }
+        }
+    }
+
+    const float yt = float(y_min) + 1.6f;
+    const float yb = float(y_max) - 1.5f;
+    for (int y = 0; y < gh; ++y) {
+        const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
+        for (int x = 0; x < gw; ++x) {
+            const float px = float(x) + 0.5f;
+            const float py = float(y) + 0.5f;
+            float d = 1e9f;
+            if (y >= y_min && y <= y_max) {
+                const float dl = DistToSegment(px, py, 2.7f, yt, 7.6f, yb);
+                const float dr = DistToSegment(px, py, 13.3f, yt, 8.4f, yb);
+                d = std::min(dl, dr);
+            }
+            uint8_t* dst = &out.band_rgba[(size_t(y) * gw + size_t(x)) * 4u];
+            if (d <= 1.65f) {
+                std::memcpy(dst, row_fill[y].data(), 4u);
+            } else if (d <= 2.65f) {
+                const float t = (d - 1.65f) / 1.0f;
+                for (int c = 0; c < 3; ++c)
+                    dst[c] = uint8_t(float(row_edge[y][c]) * (1.f - 0.35f * t) + float(bg[c]) * (0.35f * t));
+                dst[3] = 255u;
+            } else {
+                std::memcpy(dst, bg, 4u);
+            }
+        }
+    }
+    return out;
 }
 
 void DumpRgba(const char* name, const std::vector<uint8_t>& rgba) {
@@ -248,10 +461,20 @@ bool FindMainMenuTextures(gxc::MainExit& out) {
     return out.opt_u != 0u && out.opt_s != 0u && out.frames[0] != 0u && out.frames[1] != 0u;
 }
 
-bool g_on_exit = false;
+int g_custom_sel = 0;  // 0 = game card (0..3), 4 = SAVE FILES, 5 = EXIT
 int g_prev_col = 3;  // bottom-row column last visited (1: 2P PLAY, 3: OPTIONS)
 int g_exit_frames = 0;
 uint32_t g_last_state = 0xFFFFFFFFu;
+bool g_exit_confirm = false;
+bool g_exit_confirm_yes = false;
+
+void PublishExitConfirm(int lang) {
+    AuroraExitConfirmState st{};
+    st.visible = g_exit_confirm;
+    st.selected_yes = g_exit_confirm_yes;
+    st.lang = lang;
+    aurora_set_exit_confirm_state(&st);
+}
 
 void SyncLanguageTextures(int lang) {
     if (lang < 0 || lang >= 5 || !g_art_ok[lang] || g_uploaded_lang == lang)
@@ -259,6 +482,8 @@ void SyncLanguageTextures(int lang) {
     gxc::set_opt_texture(4, kCardW, kCardH, g_exit_unsel[lang].data());
     gxc::set_opt_texture(5, kCardW, kCardH, g_exit_sel[lang].data());
     gxc::set_opt_texture(6, kCardW, kCardH, g_opt_unsel[lang].data());
+    gxc::set_opt_texture(7, kCardW, kCardH, g_save_unsel[lang].data());
+    gxc::set_opt_texture(8, kCardW, kCardH, g_save_sel[lang].data());
     g_uploaded_lang = lang;
 }
 
@@ -269,7 +494,8 @@ void MainMenuExitInit() {
     using namespace sh::disc;
     // Exact sh::g_settings.language order: 0 en (E), 1 de (G), 2 fr (F), 3 es (S), 4 it (I).
     static const char kLangDir[5] = {'E', 'G', 'F', 'S', 'I'};
-    static const char* const kWords[5] = {"EXIT", "ENDE", "SORTIR", "SALIR", "ESCI"};
+    static const char* const kExitWords[5] = {"EXIT", "ENDE", "SORTIR", "SALIR", "ESCI"};
+    static const char* const kSaveWords[5] = {"SAVE FILES", "DATEIEN", "FICHIERS", "ARCHIVOS", "FILE"};
 
     // Extract uppercase glyphs from E/adv_mainmenu.one (both unselected and selected textures).
     std::vector<uint8_t> en_txd;
@@ -295,6 +521,7 @@ void MainMenuExitInit() {
         {'N', "main_007", "main_092", 153, 168},
         {'S', "main_007", "main_092", 169, 184},
         {'C', "main_042", "main_052", 62, 76},
+        {'H', "main_042", "main_052", 77, 92},
         {'L', "main_042", "main_052", 111, 125},
         {'D', "main_039", "main_056", 196, 211},
     };
@@ -307,6 +534,29 @@ void MainMenuExitInit() {
             !ExtractSlice(ts, sp.x0, sp.x1, glyph_s[uint8_t(sp.ch)])) {
             Log("main_menu: failed to extract glyph '%c'", sp.ch);
             return;
+        }
+    }
+    Tex base_u, base_s;
+    if (!TxdTexture(en_txd, "main_007", base_u) || !TxdTexture(en_txd, "main_092", base_s))
+        return;
+    glyph_u[uint8_t(' ')] = MakeSpaceSlice(base_u);
+    glyph_s[uint8_t(' ')] = MakeSpaceSlice(base_s);
+    glyph_u[uint8_t('F')] = SynthesizeF(glyph_u[uint8_t('E')], base_u);
+    glyph_s[uint8_t('F')] = SynthesizeF(glyph_s[uint8_t('E')], base_s);
+    glyph_u[uint8_t('V')] = SynthesizeV(glyph_u[uint8_t('E')], base_u);
+    glyph_s[uint8_t('V')] = SynthesizeV(glyph_s[uint8_t('E')], base_s);
+
+    // Load native adv_window.one textures for the PC-style Exit confirmation dialog.
+    {
+        std::vector<uint8_t> win_txd;
+        const auto win_one = ReadAll(g_game_dir / "files" / "advertise" / "adv_window.one");
+        if (OneFile(win_one, "ADV_WINDOW.TXD", win_txd)) {
+            static const char* const kWinNames[6] = {"win_in", "line", "corner", "sel_on", "sel_of", "sel_ok"};
+            for (int i = 0; i < 6; ++i) {
+                Tex wt;
+                if (TxdTextureRgb5a3(win_txd, kWinNames[i], wt))
+                    aurora_set_adv_window_tex(i, wt.w, wt.h, wt.rgba.data());
+            }
         }
     }
 
@@ -322,11 +572,16 @@ void MainMenuExitInit() {
             opt_s.w != kCardW || opt_s.h != kCardH)
             continue;
 
-        std::vector<const GlyphSlice*> wu, ws;
-        for (const char* p = kWords[l]; *p; ++p) {
+        std::vector<const GlyphSlice*> wu, ws, su, ss;
+        for (const char* p = kExitWords[l]; *p; ++p) {
             const uint8_t c = uint8_t(std::toupper(static_cast<unsigned char>(*p)));
             wu.push_back(&glyph_u[c]);
             ws.push_back(&glyph_s[c]);
+        }
+        for (const char* p = kSaveWords[l]; *p; ++p) {
+            const uint8_t c = uint8_t(std::toupper(static_cast<unsigned char>(*p)));
+            su.push_back(&glyph_u[c]);
+            ss.push_back(&glyph_s[c]);
         }
 
         g_opt_unsel[l] = std::move(opt_u.rgba);
@@ -334,6 +589,11 @@ void MainMenuExitInit() {
         g_exit_sel[l] = BlankPill(opt_s);
         BlitWord(g_exit_unsel[l], wu);
         BlitWord(g_exit_sel[l], ws);
+
+        g_save_unsel[l] = BlankPill(Tex{kCardW, kCardH, g_opt_unsel[l]});
+        g_save_sel[l] = BlankPill(opt_s);
+        BlitWord(g_save_unsel[l], su);
+        BlitWord(g_save_sel[l], ss);
         g_art_ok[l] = true;
 
         if (dump) {
@@ -361,16 +621,29 @@ void hook_fn_1_4D50(PPCContext& ctx, uint8_t*) {
     const uint32_t obj = ctx.r[3];
     const uint32_t state = sh::Read32(obj + 0x28u);
     const uint32_t next_state = sh::Read32(obj + 0x60u);
+    const int lang = std::clamp(sh::g_settings.language, 0, 4);
+    const bool show_save = sh::g_settings.main_menu_save_files;
+    const bool show_exit = sh::g_settings.main_menu_exit;
     if (state != g_last_state) {
-        if (state != 5u)
-            g_on_exit = false;
+        if (state != 5u) {
+            g_custom_sel = 0;
+            g_exit_confirm = false;
+            PublishExitConfirm(lang);
+        }
         g_last_state = state;
     }
-    const int lang = std::clamp(sh::g_settings.language, 0, 4);
+    if ((g_custom_sel == 4 && !show_save) || (g_custom_sel == 5 && !show_exit))
+        g_custom_sel = 0;
     const bool top_level = (state == 5u) || (state == 1u && (next_state == 5u || next_state == 10u)) ||
                            (state == 2u) || (state == 10u) || (state == 14u);
-    if (!top_level || !g_art_ok[lang]) {
+    if (!top_level || !g_art_ok[lang] || (!show_save && !show_exit)) {
         gxc::g_main_exit.frame = 0u;
+        gxc::g_main_exit.show_save = false;
+        gxc::g_main_exit.show_exit = false;
+        if (g_exit_confirm) {
+            g_exit_confirm = false;
+            PublishExitConfirm(lang);
+        }
         return;
     }
     if (!FindMainMenuTextures(gxc::g_main_exit)) {
@@ -378,7 +651,9 @@ void hook_fn_1_4D50(PPCContext& ctx, uint8_t*) {
         return;
     }
     SyncLanguageTextures(lang);
-    gxc::g_main_exit.sel = g_on_exit ? 4 : int(sh::Read32(obj + 0x90u));
+    gxc::g_main_exit.show_save = show_save;
+    gxc::g_main_exit.show_exit = show_exit;
+    gxc::g_main_exit.sel = g_custom_sel != 0 ? g_custom_sel : int(sh::Read32(obj + 0x90u));
     gxc::g_main_exit.frame = gxc::g_hud_frame != 0u ? gxc::g_hud_frame : 1u;
 }
 
@@ -392,18 +667,86 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     const uint32_t r30_saved = ctx.r[30];
     const uint32_t r31_saved = ctx.r[31];
     const int lang = std::clamp(sh::g_settings.language, 0, 4);
-    if (!g_art_ok[lang] || gxc::g_main_exit.opt_u == 0u) {
-        g_on_exit = false;
+    const bool show_save = sh::g_settings.main_menu_save_files;
+    const bool show_exit = sh::g_settings.main_menu_exit;
+    if ((!show_save && !show_exit) || !g_art_ok[lang] || gxc::g_main_exit.opt_u == 0u) {
+        g_custom_sel = 0;
+        if (g_exit_confirm) {
+            g_exit_confirm = false;
+            PublishExitConfirm(lang);
+        }
         sub_900048C4_orig(ctx, base);
         return;
     }
 
-    if (!g_on_exit) {
+    if (g_exit_confirm) {
+        AdvanceAnim(ctx, base, obj);
+        const int act = aurora_exit_confirm_take_action();
+        if (act == 3) {
+            if (!g_exit_confirm_yes) {
+                g_exit_confirm_yes = true;
+                Sound(ctx, base, kSeCursor);
+            }
+        } else if (act == 4) {
+            if (g_exit_confirm_yes) {
+                g_exit_confirm_yes = false;
+                Sound(ctx, base, kSeCursor);
+            }
+        } else if (act == 1) {
+            Sound(ctx, base, kSeDecide);
+            g_exit_confirm = false;
+            PublishExitConfirm(lang);
+            g_exit_frames = 18;
+            ctx.r[30] = r30_saved;
+            ctx.r[31] = r31_saved;
+            return;
+        } else if (act == 2) {
+            Sound(ctx, base, kSeCancel);
+            g_exit_confirm = false;
+            PublishExitConfirm(lang);
+            ctx.r[30] = r30_saved;
+            ctx.r[31] = r31_saved;
+            return;
+        }
+
+        if (Dir(ctx, base, kLeft)) {
+            if (!g_exit_confirm_yes) {
+                g_exit_confirm_yes = true;
+                Sound(ctx, base, kSeCursor);
+            }
+        } else if (Dir(ctx, base, kRight)) {
+            if (g_exit_confirm_yes) {
+                g_exit_confirm_yes = false;
+                Sound(ctx, base, kSeCursor);
+            }
+        }
+        const uint32_t btn = Button(ctx, base);
+        if (btn == 2u) {
+            if (g_exit_confirm_yes) {
+                Sound(ctx, base, kSeDecide);
+                g_exit_confirm = false;
+                g_exit_frames = 18;
+            } else {
+                Sound(ctx, base, kSeCancel);
+                g_exit_confirm = false;
+            }
+        } else if (btn == 1u) {
+            Sound(ctx, base, kSeCancel);
+            g_exit_confirm = false;
+        }
+        PublishExitConfirm(lang);
+        ctx.r[30] = r30_saved;
+        ctx.r[31] = r31_saved;
+        return;
+    }
+
+    if (g_custom_sel == 0) {
         const int game_sel = int(sh::Read32(obj + 0x90u));
         if ((game_sel == 1 || game_sel == 3) && Dir(ctx, base, kDown)) {
             g_prev_col = game_sel;
-            g_on_exit = true;
-            gxc::g_main_exit.sel = 4;
+            const int target = (game_sel == 1) ? (show_save ? 4 : 5) : (show_exit ? 5 : 4);
+            g_custom_sel = target;
+            gxc::g_main_exit.sel = target;
             Sound(ctx, base, kSeCursor);
             if (game_sel != 3)
                 SelectCard(ctx, base, obj, 3u);
@@ -418,10 +761,12 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
         return;
     }
 
-    // Currently hovering Exit: Up returns to the previous lower card (2P PLAY or OPTIONS).
+    // Hovering row 2: SAVE FILES (sel == 4) or EXIT (sel == 5).
     if (Dir(ctx, base, kUp)) {
-        const uint32_t target = (g_prev_col == 1) ? 1u : 3u;
-        g_on_exit = false;
+        const uint32_t target = (g_custom_sel == 4 && show_save && show_exit) ? 1u
+                              : (g_custom_sel == 5 && show_save && show_exit) ? 3u
+                              : uint32_t(g_prev_col == 1 ? 1 : 3);
+        g_custom_sel = 0;
         gxc::g_main_exit.sel = int(target);
         Sound(ctx, base, kSeCursor);
         if (target != 3u)
@@ -431,15 +776,48 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
         ctx.r[31] = r31_saved;
         return;
     }
+    if (g_custom_sel == 4 && show_exit && Dir(ctx, base, kRight)) {
+        g_custom_sel = 5;
+        gxc::g_main_exit.sel = 5;
+        Sound(ctx, base, kSeCursor);
+        AdvanceAnim(ctx, base, obj);
+        ctx.r[30] = r30_saved;
+        ctx.r[31] = r31_saved;
+        return;
+    }
+    if (g_custom_sel == 5 && show_save && Dir(ctx, base, kLeft)) {
+        g_custom_sel = 4;
+        gxc::g_main_exit.sel = 4;
+        Sound(ctx, base, kSeCursor);
+        AdvanceAnim(ctx, base, obj);
+        ctx.r[30] = r30_saved;
+        ctx.r[31] = r31_saved;
+        return;
+    }
 
     AdvanceAnim(ctx, base, obj);
     const uint32_t btn = Button(ctx, base);
-    if (btn == 2u) {  // A or START: confirm Exit
-        Sound(ctx, base, kSeDecide);
-        g_exit_frames = 18;
+    if (btn == 2u) {  // A or START
+        if (g_custom_sel == 4) {
+            Sound(ctx, base, kSeDecide);
+            g_custom_sel = 0;
+            gxc::g_main_exit.sel = 0;
+            sh::Write32(obj + 0x48u, 1u);
+            sh::Write32(obj + 0x40u, 3u);
+            sh::Write32(obj + 0x2Cu, 2u);
+        } else if (g_custom_sel == 5) {
+            Sound(ctx, base, kSeDecide);
+            if (sh::g_settings.main_menu_exit_confirm) {
+                g_exit_confirm = true;
+                g_exit_confirm_yes = false;
+                PublishExitConfirm(lang);
+            } else {
+                g_exit_frames = 18;
+            }
+        }
     } else if (btn == 1u) {  // B: back to Title screen (matches loc_90004A34 in fn_1_47D8)
         Sound(ctx, base, kSeCancel);
-        g_on_exit = false;
+        g_custom_sel = 0;
         gxc::g_main_exit.sel = 0;
         sh::Write32(obj + 0x48u, 0u);
         sh::Write32(obj + 0x2Cu, 2u);

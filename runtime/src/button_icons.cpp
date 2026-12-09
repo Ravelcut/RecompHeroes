@@ -731,6 +731,15 @@ bool MenuEastIsBackForPort(uint32_t port) {
     return ResolveStyleForIndex(g_settings.button_style, idx) >= 2;
 }
 
+int ActiveButtonStyle(uint32_t port) {
+    if (g_settings.button_style >= 1 && g_settings.button_style <= 3)
+        return g_settings.button_style;
+    const int32_t idx = PADGetIndexForPort(port);
+    if (idx >= 0)
+        return ResolveStyleForIndex(g_settings.button_style, idx);
+    return g_style != 0 ? g_style : ResolveStyle(g_settings.button_style);
+}
+
 void ButtonIconsUpdate() {
 #ifdef _WIN32
     if (g_gdiplus == 0) {

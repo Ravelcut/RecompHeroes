@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -28,10 +29,68 @@
 
 namespace aurora::imgui {
 ImFont* g_menuFont = nullptr;
+ImFont* g_hudFont = nullptr;
 static float g_scale;
 static std::string g_imguiSettings{};
 static std::string g_imguiLog{};
 static bool g_useSdlRenderer = false;
+static std::mutex g_fontMutex;
+static std::vector<std::uint8_t> g_pendingFont;
+static bool g_fontPending = false;
+static constexpr ImWchar kFontRanges[] = {0x0020, 0x00FF, 0x2018, 0x2026, 0x2190, 0x2193, 0x25A0, 0x25CF, 0};
+
+static void load_default_fonts(ImGuiIO& io) {
+  io.Fonts->AddFontDefault();
+  for (const char* path : {"C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf"}) {
+    if (FILE* f = std::fopen(path, "rb")) {
+      std::fclose(f);
+      ImFontConfig cfg;
+      cfg.OversampleH = 2;
+      cfg.OversampleV = 2;
+      g_menuFont = io.Fonts->AddFontFromFileTTF(path, 44.f, &cfg, kFontRanges);
+      g_hudFont = io.Fonts->AddFontFromFileTTF(path, 48.f, &cfg, kFontRanges);
+      if (g_menuFont != nullptr)
+        break;
+    }
+  }
+}
+
+static void apply_pending_font() {
+  std::vector<std::uint8_t> bytes;
+  {
+    std::lock_guard lk{g_fontMutex};
+    if (!g_fontPending)
+      return;
+    g_fontPending = false;
+    bytes.swap(g_pendingFont);
+  }
+  ImGuiIO& io = ImGui::GetIO();
+  io.Fonts->Clear();
+  g_menuFont = nullptr;
+  g_hudFont = nullptr;
+  if (bytes.empty()) {
+    load_default_fonts(io);
+    return;
+  }
+  io.Fonts->AddFontDefault();
+  auto add_from_bytes = [&](float sz) -> ImFont* {
+    void* buf = IM_ALLOC(bytes.size());
+    std::memcpy(buf, bytes.data(), bytes.size());
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 2;
+    cfg.FontDataOwnedByAtlas = true;
+    return io.Fonts->AddFontFromMemoryTTF(buf, static_cast<int>(bytes.size()), sz, &cfg, kFontRanges);
+  };
+  g_menuFont = add_from_bytes(44.f);
+  g_hudFont = add_from_bytes(48.f);
+  if (g_menuFont == nullptr || g_hudFont == nullptr) {
+    io.Fonts->Clear();
+    g_menuFont = nullptr;
+    g_hudFont = nullptr;
+    load_default_fonts(io);
+  }
+}
 
 static std::vector<SDL_Texture*> g_sdlTextures;
 static std::vector<wgpu::Texture> g_wgpuTextures;
@@ -54,19 +113,7 @@ void create_context() noexcept {
   // menu reads them directly (its windows are not ImGui-navigable).
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
   // Default font stays first (FPS overlay etc.); a large system UI font for the options menu.
-  io.Fonts->AddFontDefault();
-  static const ImWchar kRanges[] = {0x0020, 0x00FF, 0x2190, 0x2193, 0x25A0, 0x25CF, 0};
-  for (const char* path : {"C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf"}) {
-    if (FILE* f = std::fopen(path, "rb")) {
-      std::fclose(f);
-      ImFontConfig cfg;
-      cfg.OversampleH = 2;
-      cfg.OversampleV = 2;
-      g_menuFont = io.Fonts->AddFontFromFileTTF(path, 44.f, &cfg, kRanges);
-      if (g_menuFont != nullptr)
-        break;
-    }
-  }
+  load_default_fonts(io);
 }
 
 void initialize() noexcept {
@@ -140,6 +187,7 @@ bool wants_capture_event(const SDL_Event& event) noexcept {
 
 void new_frame(const AuroraWindowSize& size) noexcept {
   ZoneScoped;
+  apply_pending_font();
   ImVec2 framebufferScale{
       size.width > 0 ? static_cast<float>(size.native_fb_width) / static_cast<float>(size.width) : 1.0f,
       size.height > 0 ? static_cast<float>(size.native_fb_height) / static_cast<float>(size.height) : 1.0f,
@@ -162,6 +210,10 @@ void new_frame(const AuroraWindowSize& size) noexcept {
         };
         framebufferScale = {renderScaleX, renderScaleY};
       }
+    }
+    if (!ImGui::GetIO().Fonts->IsBuilt()) {
+      ImGui_ImplSDLRenderer3_DestroyFontsTexture();
+      ImGui_ImplSDLRenderer3_CreateFontsTexture();
     }
     ImGui_ImplSDLRenderer3_NewFrame();
     g_scale = size.scale;
@@ -191,6 +243,15 @@ void new_frame(const AuroraWindowSize& size) noexcept {
   io.DisplayFramebufferScale = framebufferScale;
   ImGui::GetIO().DisplaySize = displaySize;
   ImGui::NewFrame();
+}
+
+extern "C" void aurora_set_shared_font(const uint8_t* ttf_bytes, uint32_t size) {
+  std::lock_guard lk{aurora::imgui::g_fontMutex};
+  if (ttf_bytes != nullptr && size > 0)
+    aurora::imgui::g_pendingFont.assign(ttf_bytes, ttf_bytes + size);
+  else
+    aurora::imgui::g_pendingFont.clear();
+  aurora::imgui::g_fontPending = true;
 }
 
 DrawData freeze() noexcept {

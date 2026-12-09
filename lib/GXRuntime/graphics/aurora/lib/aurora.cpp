@@ -1,4 +1,4 @@
-﻿#include <aurora/aurora.h>
+#include <aurora/aurora.h>
 
 #ifdef AURORA_ENABLE_GX
 #include "gfx/common.hpp"
@@ -530,15 +530,17 @@ bool begin_frame() noexcept {
     bg->AddRectFilled(ImVec2(0.f, 0.f), ImVec2(bw, ds.y), IM_COL32(0, 0, 0, 255));
     bg->AddRectFilled(ImVec2(ds.x - bw, 0.f), ImVec2(ds.x, ds.y), IM_COL32(0, 0, 0, 255));
   }
+  modern_hud::draw();
   if (g_fpsOverlay) {
     // FPS counter, top-left corner.
     char text[32];
     std::snprintf(text, sizeof text, "%.0f FPS", aurora::gfx::calculate_fps());
     ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImFont* fpsFont = imgui::g_hudFont != nullptr ? imgui::g_hudFont : ImGui::GetFont();
     const float size = 22.f * window::get_window_size().scale;
-    const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, text);
+    const ImVec2 ts = fpsFont->CalcTextSizeA(size, FLT_MAX, 0.f, text);
     dl->AddRectFilled(ImVec2(6.f, 6.f), ImVec2(14.f + ts.x, 10.f + ts.y), IM_COL32(0, 0, 0, 150), 4.f);
-    dl->AddText(ImGui::GetFont(), size, ImVec2(10.f, 8.f), IM_COL32(255, 255, 80, 255), text);
+    dl->AddText(fpsFont, size, ImVec2(10.f, 8.f), IM_COL32(255, 255, 80, 255), text);
   }
   if (g_recompMenu != nullptr) {
     // F11 or Alt+Enter: toggle fullscreen.

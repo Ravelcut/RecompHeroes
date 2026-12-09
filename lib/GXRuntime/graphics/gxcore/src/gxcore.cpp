@@ -35,6 +35,7 @@ std::uint32_t g_opt_alive_frame = 0;
 bool g_opt_pc_selected = false;
 PauseOpt g_pause_opt;
 MainExit g_main_exit;
+ModernHudSuppress g_modern_hud;
 namespace {
 // PE pixel format (BP 0x43 bits 0-2): only RGBA6_Z24 (1) keeps alpha in the EFB (Dolphin
 // EFBHasAlphaChannel). Never written = GXInit's RGB8_Z24.
@@ -56,7 +57,7 @@ struct OptTex {
   float scale = 1.f;  // texels per texel of the low-resolution art (HD art: 4)
   std::uint32_t levels = 1;  // mip levels stored back to back in gx
 };
-OptTex g_opt_tex[7];
+OptTex g_opt_tex[9];
 // Hexagon layout: everything moves left so the third upper hexagon fits (game's 4:3 NDC).
 constexpr float kOptLayoutDx = -0.10f;
 
@@ -2195,6 +2196,35 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           plan.opt_cy = 0.5f * (ndcy_min + ndcy_max) * yz;
         }
       }
+      // Modern 1P HUD suppression: suppress core textures AND top-left / bottom-left numeric digit quads.
+      if (hud && draw.texture.width != 0u && g_modern_hud.enabled && g_modern_hud.frame != 0u &&
+          g_hud_frame - g_modern_hud.frame <= 3u) {
+        const std::uint32_t a = draw.texture.address & 0x1FFFFFFFu;
+        const std::uint32_t n = std::min<std::uint32_t>(g_modern_hud.count, 64u);
+        for (std::uint32_t i = 0; i < n; ++i) {
+          if (g_modern_hud.addrs[i] == a) {
+            plan.modern_hud_suppress = true;
+            g_modern_hud.seen_frame = g_hud_frame;
+            break;
+          }
+        }
+        if (!plan.modern_hud_suppress && (ndcy_max - ndcy_min) < 0.24f) {
+          bool is_num = false;
+          const std::uint32_t nn = std::min<std::uint32_t>(g_modern_hud.num_count, 8u);
+          for (std::uint32_t i = 0; i < nn; ++i) {
+            if (g_modern_hud.num_addrs[i] == a) {
+              is_num = true;
+              break;
+            }
+          }
+          if (!is_num && draw.texture.width == 128u && draw.texture.height == 128u)
+            is_num = true;
+          const bool top_left_hud = (ndc_max < 0.20f && ndcy_min > 0.35f);
+          const bool bot_left_lives = (ndc_max < -0.25f && ndcy_max < -0.50f);
+          if (is_num && (top_left_hud || bot_left_lives))
+            plan.modern_hud_suppress = true;
+        }
+      }
     }
     c.projection[0][0] = pr[0] * xs;
     c.projection[0][2] = pr[1] * xs - x_shift;
@@ -3125,26 +3155,32 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
     const float opt_cx = s_have_col1 ? s_col1_cx : plan.opt_cx;
     const float lift_row0 = 0.06f * row_step;
     const float lift_row1 = 0.26f * row_step;
-    const float exit_dx = mid_cx - opt_cx;
-    const float exit_dy = lift_row1 - 0.80f * row_step;
+    const float row2_dy = lift_row1 - 0.80f * row_step;
+    const float save_dx = (s_have_col0 && s_have_col1) ? (s_col0_cx - opt_cx) : -0.60f;
+    const float exit_dx = g_main_exit.show_save ? 0.f : (mid_cx - opt_cx);
     if (plan.opt_role == kMainTab) {
       opt_move(plan, 0.f, is_row0 ? lift_row0 : lift_row1);
     } else if (plan.opt_role == kMainOpt) {
-      DrawPlan exit_card = plan;
-      opt_move(exit_card, exit_dx, exit_dy);
-      opt_move(plan, 0.f, lift_row1);
-      if (g_main_exit.sel == 4) {
-        if (g_opt_tex[6].h != 0u)
-          opt_set_custom(plan, 6u);
-        if (opt_set_custom(exit_card, 5u))
-          observer(exit_card, user);
-      } else {
-        if (opt_set_custom(exit_card, 4u))
+      if (g_main_exit.show_save) {
+        DrawPlan save_card = plan;
+        opt_move(save_card, save_dx, row2_dy);
+        if (opt_set_custom(save_card, g_main_exit.sel == 4 ? 8u : 7u))
+          observer(save_card, user);
+      }
+      if (g_main_exit.show_exit) {
+        DrawPlan exit_card = plan;
+        opt_move(exit_card, exit_dx, row2_dy);
+        if (opt_set_custom(exit_card, g_main_exit.sel == 5 ? 5u : 4u))
           observer(exit_card, user);
       }
+      opt_move(plan, 0.f, lift_row1);
+      if ((g_main_exit.sel == 4 || g_main_exit.sel == 5) && g_opt_tex[6].h != 0u)
+        opt_set_custom(plan, 6u);
     } else {
       if (g_main_exit.sel == 4)
-        opt_move(plan, exit_dx, exit_dy);
+        opt_move(plan, save_dx, row2_dy);
+      else if (g_main_exit.sel == 5)
+        opt_move(plan, exit_dx, row2_dy);
       else if (g_main_exit.sel == 0 || g_main_exit.sel == 2)
         opt_move(plan, 0.f, lift_row0);
       else
@@ -3269,7 +3305,8 @@ void GxCoreSink::on_consumed_draw(const ar::ConsumedDraw& draw,
     }
   }
   const bool mergeable = !s_no_merge && plan.ok && plan.opt_role == kOptNone && plan.sub_pass == 0u &&
-                         t_title_art == 0 && !(g_hide_ui_2d && plan.ui_2d) && (plan.ui_2d || !g_interp_no_merge_3d) &&
+                         t_title_art == 0 && !(g_hide_ui_2d && plan.ui_2d) && !(g_modern_hud.enabled && plan.ui_2d) &&
+                         (plan.ui_2d || !g_interp_no_merge_3d) &&
                          plan.vertices.size() == std::size_t(plan.vertex_count) * kVertexFloats;
   if (mergeable && self->merge_held_ && !self->held_title_ && self->held_sub_.empty() &&
       self->merge_.vertex_count + plan.vertex_count <= 0xFFFEu && same_plan_state(self->merge_, plan)) {
@@ -3296,6 +3333,11 @@ void GxCoreSink::on_consumed_draw(const ar::ConsumedDraw& draw,
   if (g_hide_ui_2d && plan.ui_2d) {
     // PC options menu up in a stage: its opaque backdrop covers the game, and the frames read
     // back for that backdrop must not hold the pause box.
+    t_plan_vertex_pool.swap(plan.vertices);
+    t_plan_index_pool.swap(plan.indices);
+    return;
+  }
+  if (plan.modern_hud_suppress) {
     t_plan_vertex_pool.swap(plan.vertices);
     t_plan_index_pool.swap(plan.indices);
     return;

@@ -39,6 +39,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -46,12 +48,17 @@
 #include <unordered_map>
 #include <vector>
 
+#include "platform.h"
 #include "runtime.h"
+
+extern "C" void aurora_set_shared_font(const uint8_t* ttf_bytes, uint32_t size);
+extern "C" void aurora_pcmenu_invalidate_font();
 
 namespace gxruntime::gxcore {  // gxcore.hpp (not on the runtime's include path)
 using HdFontAtlasFn = bool (*)(const std::uint8_t* lo, std::uint32_t width, std::uint32_t height,
                                std::uint8_t* hd4x);
 extern HdFontAtlasFn g_hd_font_atlas;
+extern unsigned g_texture_replace_generation;
 std::vector<std::uint8_t> upscale_ui_4x(const std::uint8_t* rgba, std::uint32_t width, std::uint32_t height);
 }  // namespace gxruntime::gxcore
 
@@ -110,6 +117,88 @@ float g_capH = 1.f, g_base = 0.f;  // Nunito 'H' at em 100: cap height, baseline
 std::mutex g_mutex;
 std::unordered_map<uint64_t, int> g_class;                    // cell mask hash -> letter (or -1)
 std::unordered_map<uint64_t, std::vector<uint8_t>> g_drawn;   // (letter, ink span) -> 96x96 alpha
+
+struct SharedFontEntry {
+    std::string name;
+    std::string path;
+    bool built_in = true;
+};
+std::mutex g_font_list_mutex;
+std::vector<SharedFontEntry> g_font_entries;
+bool g_font_list_scanned = false;
+std::string g_loaded_font_name;
+
+bool EqualsIgnoreCase(const std::string& a, const std::string& b) {
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+            return false;
+    return true;
+}
+
+void EnsureFontList() {
+    std::lock_guard lk(g_font_list_mutex);
+    if (g_font_list_scanned)
+        return;
+    g_font_list_scanned = true;
+    g_font_entries.push_back({"Nunito", "fonts/Nunito.ttf", true});
+    g_font_entries.push_back({"Liberation Sans Bold", "fonts/LiberationSans-Bold.ttf", true});
+    g_font_entries.push_back({"Liberation Sans", "fonts/LiberationSans-Regular.ttf", true});
+
+    const std::filesystem::path dir = plat::ExeDir() / "custom" / "fonts";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec))
+        return;
+    std::vector<SharedFontEntry> custom;
+    for (const auto& ent : std::filesystem::directory_iterator(dir, ec)) {
+        if (!ent.is_regular_file(ec))
+            continue;
+        std::string ext = ent.path().extension().string();
+        for (char& ch : ext)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext != ".ttf" && ext != ".otf")
+            continue;
+        std::string stem = ent.path().stem().string();
+        if (stem.empty())
+            continue;
+        bool dup = false;
+        for (const SharedFontEntry& e : g_font_entries)
+            if (EqualsIgnoreCase(e.name, stem)) {
+                dup = true;
+                break;
+            }
+        if (!dup)
+            custom.push_back({std::move(stem), ent.path().string(), false});
+    }
+    std::sort(custom.begin(), custom.end(),
+              [](const SharedFontEntry& a, const SharedFontEntry& b) { return a.name < b.name; });
+    for (SharedFontEntry& e : custom)
+        g_font_entries.push_back(std::move(e));
+}
+
+bool ReadFontBytes(const SharedFontEntry& e, std::vector<uint8_t>& out) {
+    out.clear();
+    if (e.built_in) {
+#ifndef _WIN32
+        if (e.path == "fonts/Nunito.ttf") {
+            if (PakFile("fonts/Nunito-Regular.ttf", out) && !out.empty())
+                return true;
+            out.clear();
+        }
+#endif
+        return PakFile(e.path, out) && !out.empty();
+    }
+    std::ifstream in(e.path, std::ios::binary | std::ios::ate);
+    if (!in)
+        return false;
+    const auto sz = in.tellg();
+    if (sz <= 0)
+        return false;
+    out.resize(static_cast<size_t>(sz));
+    in.seekg(0);
+    return bool(in.read(reinterpret_cast<char*>(out.data()), sz));
+}
 
 // Ink mask (alpha > threshold) -> bounding box and a kFw x kFh feature (area average).
 bool Feature(const uint8_t* m, int w, int h, float* f, int& x0, int& y0, int& x1, int& y1) {
@@ -282,32 +371,75 @@ void BuildRefs() {
         }
 }
 
+bool LoadOutputFontLocked(const std::vector<uint8_t>& bytes, const std::string& label) {
+    if (bytes.empty())
+        return false;
+    std::vector<uint8_t> tmp_bytes = bytes;
+    auto fonts = std::make_unique<PrivateFontCollection>();
+    if (fonts->AddMemoryFont(tmp_bytes.data(), INT(tmp_bytes.size())) != Ok || fonts->GetFamilyCount() < 1) {
+        Log("hd font: %s no se pudo cargar en GDI+", label.c_str());
+        return false;
+    }
+    auto fam = std::make_unique<FontFamily>();
+    INT found = 0;
+    fonts->GetFamilies(1, fam.get(), &found);
+    if (found < 1)
+        return false;
+    GraphicsPath p(FillModeWinding);
+    p.AddString(L"H", 1, fam.get(), FontStyleRegular, 100.f, PointF(0, 0), StringFormat::GenericTypographic());
+    RectF b;
+    p.GetBounds(&b);
+    if (b.Height <= 1.f)
+        return false;
+    g_drawn.clear();
+    g_font_bytes = std::move(tmp_bytes);
+    g_fonts = std::move(fonts);
+    g_nunito = std::move(fam);
+    g_capH = b.Height;
+    g_base = b.Y + b.Height;
+    g_ready = !g_refs.empty() && g_capH > 1.f;
+    g_loaded_font_name = label;
+    return true;
+}
+
 void Init() {
     static ULONG_PTR token = 0;
     GdiplusStartupInput in;
     if (GdiplusStartup(&token, &in, nullptr) != Ok)
         return;
-    if (!PakFile("fonts/Nunito.ttf", g_font_bytes) || g_font_bytes.empty()) {
-        Log("hd font: fonts/Nunito.ttf no esta en SonicHeroes.pak");
-        return;
-    }
-    g_fonts = std::make_unique<PrivateFontCollection>();
-    if (g_fonts->AddMemoryFont(g_font_bytes.data(), INT(g_font_bytes.size())) != Ok ||
-        g_fonts->GetFamilyCount() < 1) {
-        Log("hd font: Nunito no se pudo cargar");
-        return;
-    }
-    g_nunito = std::make_unique<FontFamily>();
-    INT found = 0;
-    g_fonts->GetFamilies(1, g_nunito.get(), &found);
-    GraphicsPath p(FillModeWinding);  // variable font: overlapping contours must not cancel out
-    p.AddString(L"H", 1, g_nunito.get(), FontStyleRegular, 100.f, PointF(0, 0), StringFormat::GenericTypographic());
-    RectF b;
-    p.GetBounds(&b);
-    g_capH = b.Height, g_base = b.Y + b.Height;
     BuildRefs();
-    g_ready = !g_refs.empty() && g_capH > 1.f;
-    Log("hd font: Nunito, %zu letras de referencia%s", g_refs.size(), g_ready ? "" : " (Arial no disponible)");
+    EnsureFontList();
+    int idx = 0;
+    {
+        std::lock_guard lk(g_font_list_mutex);
+        for (size_t i = 0; i < g_font_entries.size(); ++i)
+            if (EqualsIgnoreCase(g_font_entries[i].name, g_settings.font_name)) {
+                idx = int(i);
+                break;
+            }
+    }
+    SharedFontEntry entry;
+    {
+        std::lock_guard lk(g_font_list_mutex);
+        if (!g_font_entries.empty())
+            entry = g_font_entries[size_t(idx)];
+    }
+    std::vector<uint8_t> bytes;
+    if (!ReadFontBytes(entry, bytes)) {
+        std::lock_guard lk(g_font_list_mutex);
+        if (!g_font_entries.empty()) {
+            entry = g_font_entries[0];
+            ReadFontBytes(entry, bytes);
+        }
+    }
+    {
+        std::lock_guard lock(g_mutex);
+        LoadOutputFontLocked(bytes, entry.name);
+    }
+    if (!bytes.empty())
+        aurora_set_shared_font(bytes.data(), uint32_t(bytes.size()));
+    Log("hd font: %s, %zu letras de referencia%s", entry.name.c_str(), g_refs.size(),
+        g_ready ? "" : " (Arial no disponible)");
 }
 #else
 // Linux: the same pieces through stb_truetype (ImGui's copy, compiled static in this file).
@@ -512,28 +644,62 @@ void BuildRefs() {
         }
 }
 
-void Init() {
-    // Nunito.ttf is a variable font whose default instance is ExtraLight (wght 200); GDI+ draws the
-    // family's Regular named instance (wght 400). stb_truetype only reads the default outlines, so
-    // the pak also holds that instance made static (fonts/Nunito-Regular.ttf, same OFL font).
-    if (!PakFile("fonts/Nunito-Regular.ttf", g_nunito.bytes) || g_nunito.bytes.empty()) {
-        Log("hd font: fonts/Nunito-Regular.ttf no esta en SonicHeroes.pak: Nunito.ttf (mas fina)");
-        g_nunito.bytes.clear();
-        PakFile("fonts/Nunito.ttf", g_nunito.bytes);
+bool LoadOutputFontLocked(const std::vector<uint8_t>& bytes, const std::string& label) {
+    g_drawn.clear();
+    g_ready = false;
+    if (bytes.empty())
+        return false;
+    TtFont next;
+    next.bytes = bytes;
+    if (!TtLoad(next)) {
+        Log("hd font: %s no se pudo cargar", label.c_str());
+        return false;
     }
-    if (g_nunito.bytes.empty()) {
-        Log("hd font: fonts/Nunito.ttf no esta en SonicHeroes.pak");
-        return;
-    }
-    if (!TtLoad(g_nunito)) {
-        Log("hd font: Nunito no se pudo cargar");
-        return;
-    }
-    const Box b = TtBounds(TtGlyph(g_nunito, 'H', 100.f, 0.f, 0.f));
-    g_capH = b.h, g_base = b.y + b.h;
-    BuildRefs();
+    const Box b = TtBounds(TtGlyph(next, 'H', 100.f, 0.f, 0.f));
+    if (b.h <= 1.f)
+        return false;
+    g_nunito = std::move(next);
+    g_capH = b.h;
+    g_base = b.y + b.h;
     g_ready = !g_refs.empty() && g_capH > 1.f;
-    Log("hd font: Nunito, %zu letras de referencia%s", g_refs.size(), g_ready ? "" : " (Liberation Sans no disponible)");
+    g_loaded_font_name = label;
+    return true;
+}
+
+void Init() {
+    BuildRefs();
+    EnsureFontList();
+    int idx = 0;
+    {
+        std::lock_guard lk(g_font_list_mutex);
+        for (size_t i = 0; i < g_font_entries.size(); ++i)
+            if (EqualsIgnoreCase(g_font_entries[i].name, g_settings.font_name)) {
+                idx = int(i);
+                break;
+            }
+    }
+    SharedFontEntry entry;
+    {
+        std::lock_guard lk(g_font_list_mutex);
+        if (!g_font_entries.empty())
+            entry = g_font_entries[size_t(idx)];
+    }
+    std::vector<uint8_t> bytes;
+    if (!ReadFontBytes(entry, bytes)) {
+        std::lock_guard lk(g_font_list_mutex);
+        if (!g_font_entries.empty()) {
+            entry = g_font_entries[0];
+            ReadFontBytes(entry, bytes);
+        }
+    }
+    {
+        std::lock_guard lock(g_mutex);
+        LoadOutputFontLocked(bytes, entry.name);
+    }
+    if (!bytes.empty())
+        aurora_set_shared_font(bytes.data(), uint32_t(bytes.size()));
+    Log("hd font: %s, %zu letras de referencia%s", entry.name.c_str(), g_refs.size(),
+        g_ready ? "" : " (Liberation Sans no disponible)");
 }
 #endif
 
@@ -1256,6 +1422,66 @@ void HdFontPreload() {
 void HdFontInit() {
     gxruntime::gxcore::g_hd_font_atlas = HdFontAtlas;
     HdFontPreload();
+}
+
+int SharedFontCount() {
+    EnsureFontList();
+    std::lock_guard lk(g_font_list_mutex);
+    return int(g_font_entries.size());
+}
+
+const char* SharedFontName(int index) {
+    EnsureFontList();
+    std::lock_guard lk(g_font_list_mutex);
+    if (index < 0 || index >= int(g_font_entries.size()))
+        return "";
+    return g_font_entries[size_t(index)].name.c_str();
+}
+
+int SharedFontIndexByName(const std::string& name) {
+    EnsureFontList();
+    std::lock_guard lk(g_font_list_mutex);
+    for (size_t i = 0; i < g_font_entries.size(); ++i)
+        if (EqualsIgnoreCase(g_font_entries[i].name, name))
+            return int(i);
+    return 0;
+}
+
+void SharedFontApply(const std::string& name) {
+    std::call_once(g_once, Init);
+    EnsureFontList();
+    const int idx = SharedFontIndexByName(name);
+    SharedFontEntry entry;
+    {
+        std::lock_guard lk(g_font_list_mutex);
+        if (g_font_entries.empty())
+            return;
+        entry = g_font_entries[size_t(idx)];
+    }
+    {
+        std::lock_guard lock(g_mutex);
+        if (EqualsIgnoreCase(g_loaded_font_name, entry.name))
+            return;
+    }
+    std::vector<uint8_t> bytes;
+    if (!ReadFontBytes(entry, bytes))
+        return;
+    bool gdi_ok = false;
+    {
+        std::lock_guard lock(g_mutex);
+        gdi_ok = LoadOutputFontLocked(bytes, entry.name);
+        if (gdi_ok) {
+            for (Sheet& sh : g_sheets)
+                sh.hd.clear();
+        } else {
+            g_loaded_font_name = entry.name;
+        }
+    }
+    aurora_set_shared_font(bytes.data(), uint32_t(bytes.size()));
+    MenuAssetsInvalidateFont();
+    aurora_pcmenu_invalidate_font();
+    ++gxruntime::gxcore::g_texture_replace_generation;
+    Log("shared font: applied %s%s", entry.name.c_str(), gdi_ok ? "" : " (overlay only; GDI+ fallback kept)");
 }
 
 // The subtitle font for the PC menu (menu_assets.cpp): the three sheets stacked at 4x. The

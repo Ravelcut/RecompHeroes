@@ -100,9 +100,21 @@ struct MainExit {
   std::uint32_t opt_u = 0;       // OPTIONS unselected (main_007)
   std::uint32_t opt_s = 0;       // OPTIONS selected (main_092)
   std::uint32_t frames[2] = {};  // selection outline frames (main_022, main_027)
-  int sel = 0;                   // 0..3 game items, 4 Exit
+  int sel = 0;                   // 0..3 game items, 4 Save Files, 5 Exit
+  bool show_save = false;
+  bool show_exit = false;
 };
 extern MainExit g_main_exit;
+struct ModernHudSuppress {
+  bool enabled = false;
+  std::uint32_t frame = 0;       // g_hud_frame when runtime last updated this table
+  std::uint32_t seen_frame = 0;  // g_hud_frame when gxcore last matched a core HUD draw
+  std::uint32_t count = 0;
+  std::uint32_t addrs[64] = {};  // physical texel addresses (ea & 0x1FFFFFFFu)
+  std::uint32_t num_count = 0;
+  std::uint32_t num_addrs[8] = {};  // numeric font sheets (a_num_sa / a_num_sb)
+};
+extern ModernHudSuppress g_modern_hud;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
 // Same with a mip chain (art drawn smaller than its size, e.g. an HD icon): trilinear.
 void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);

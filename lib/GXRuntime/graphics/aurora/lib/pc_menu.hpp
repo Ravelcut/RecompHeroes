@@ -44,7 +44,62 @@ extern "C" struct AuroraRecompMenu {
   int* keyboard_player;       // keyboard on player 1 or 2; null = hidden
   bool* two_player_60;        // Otros: 2P split screen at 60 FPS; null = hidden
   bool* nitpick_team_blast_homing;  // Nitpick: allow homing attack on Team Blast capsules
+  bool* modern_hud;           // Native screen-space modern HUD prototype
+  int (*font_count)();        // Shared dynamic fonts available
+  const char* (*font_name_at)(int);
+  int (*font_get)();
+  void (*font_set)(int);
+  bool* hold_b_skip_cutscene;
+  bool* cutscene_skip_prompt;
+  bool* skip_ending_credits;
+  bool* main_menu_save_files;
+  bool* main_menu_exit;
+  bool* main_menu_exit_confirm;
 };
+
+// On-screen cutscene skip prompt state (runtime/src/skip_intro.cpp).
+extern "C" struct AuroraCutsceneSkipState {
+  bool visible;
+  bool hold_mode;   // true = Hold B ring, false = Press START
+  float progress;   // 0.0 .. 1.0
+  int32_t style;    // 1 = GameCube, 2 = Xbox, 3 = PlayStation
+  bool is_credits;
+  int32_t lang;     // 0 en, 1 de, 2 fr, 3 es, 4 it
+};
+extern "C" void aurora_set_cutscene_skip_state(const AuroraCutsceneSkipState* state);
+
+// PC-style Main Menu "Are you sure?" Exit modal state (runtime/src/main_menu_exit.cpp).
+extern "C" struct AuroraExitConfirmState {
+  bool visible;
+  bool selected_yes;
+  int32_t lang;     // 0 en, 1 de, 2 fr, 3 es, 4 it
+};
+extern "C" void aurora_set_exit_confirm_state(const AuroraExitConfirmState* state);
+// Returns: 0 none, 1 clicked Yes, 2 clicked No, 3 hovered Yes, 4 hovered No.
+extern "C" int aurora_exit_confirm_take_action();
+
+// Native adv_window.one RGBA8 textures (0=win_in, 1=line, 2=corner, 3=sel_on, 4=sel_of, 5=sel_ok).
+extern "C" void aurora_set_adv_window_tex(int slot, uint32_t w, uint32_t h, const uint8_t* rgba);
+
+// Live 1P gameplay HUD snapshot pushed from the game runtime (runtime/src/modern_hud.cpp).
+extern "C" struct AuroraHudState {
+  bool visible;
+  int32_t rings;
+  int32_t lives;
+  int32_t score;
+  int32_t minutes;
+  int32_t seconds;
+  int32_t centis;
+  float team_blast;         // 0.0 .. 1.0
+  float team_blast_active;  // > 0 while Team Blast is active
+  int32_t leader_kind;      // 0 = Speed, 1 = Fly, 2 = Power
+  uint32_t frame;
+  int32_t levels[3];        // 0..3 per formation kind (0=Speed, 1=Fly, 2=Power)
+  uint8_t locked[3];        // non-zero if formation kind is captured/unavailable
+};
+extern "C" void aurora_set_hud_state(const AuroraHudState* state);
+extern "C" void aurora_set_shared_font(const uint8_t* ttf_bytes, uint32_t size);
+extern "C" void aurora_pcmenu_invalidate_font();
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with
 // it). The menu asks once per image and uploads it at once; pixels are RGBA8, straight alpha.
@@ -92,13 +147,19 @@ extern "C" struct AuroraCoopState {
 struct ImFont;
 
 namespace aurora::imgui {
-// Large UI font for the options menu (Segoe UI Bold from Windows), or nullptr.
+// Large UI font for the options menu and shared dynamic HUD font, or nullptr.
 extern ImFont* g_menuFont;
+extern ImFont* g_hudFont;
 }
+
+namespace aurora::modern_hud {
+void draw();
+}  // namespace aurora::modern_hud
 
 namespace aurora::pcmenu {
 // Draws the PC options menu (and the Options-screen prompt) for this frame; handles its input.
 void draw(const AuroraRecompMenu* menu);
 bool is_open();
 void set_open(const AuroraRecompMenu* menu, bool open);
+uint64_t get_image_tex(const char* name, float* out_w, float* out_h);
 }  // namespace aurora::pcmenu

@@ -75,7 +75,7 @@ const char* T(const char* es) {
   }
 }
 
-enum class Kind { Toggle, Choice, Slider, Button };  // Button: centred label, opens its own panel
+enum class Kind { Toggle, Choice, Slider, Button, Submenu };  // Button: centred label; Submenu: opens child options
 
 struct Opt {
   const char* label;
@@ -86,6 +86,7 @@ struct Opt {
   std::vector<const char*> names;  // Toggle {off, on}; Choice: one per value
   int lo = 0, hi = 100, step = 5;  // Slider
   const char* box = nullptr;  // extra note under the description
+  std::vector<Opt> sub = {};  // Submenu child options
 };
 struct Category {
   const char* name;
@@ -325,53 +326,152 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     cats.push_back(std::move(lang));
   }
 
-  // Nitpicks: quirks of the original game, smoothed only on request (all off = the console game).
+  // Others: organized into submenus (Nitpicks & Gameplay, Cutscenes & Intro, Main Menu, HUD & Fonts).
   if (m.nitpick_team_select != nullptr) {
     Category nit{T("Otros"), "sec_other", {}};
-    auto [g, s] = toggle(m.nitpick_team_select);
-    nit.opts.push_back({T("Personajes completos al elegir equipo"),
-                        T("Al cambiar de equipo en la selección, el juego oculta durante 2 fotogramas los párpados, "
-                        "pestañas y alas de los personajes nuevos (Rouge sale un instante sin ellos). Activado: "
-                        "completos desde el primer fotograma. Desactivado: como el juego original."),
-                        Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1,
-                        T("Pequeños detalles del juego original que se pueden pulir. Desactivados: el juego tal "
-                        "cual es en la consola.")});
-    if (m.nitpick_ring_lod != nullptr) {
-      auto [g2, s2] = toggle(m.nitpick_ring_lod);
-      nit.opts.push_back({T("Anillos lejanos con modelo completo"),
-                          T("A partir de cierta distancia, el juego dibuja los anillos con un modelo de pocos "
-                          "polígonos (se ven planos y facetados). Activado: todos los anillos con el modelo "
-                          "completo a cualquier distancia. Desactivado: como el juego original."),
-                          Kind::Toggle, g2, s2, {T("No"), T("Sí")}, 0, 0, 1});
+
+    // 1. Nitpicks & Gameplay
+    {
+      Opt sub{T("Ajustes y jugabilidad"), T("Pequeños detalles del juego original y mejoras de jugabilidad."),
+              Kind::Submenu, [] { return 0; }, [](int) {}, {}};
+      {
+        auto [g, s] = toggle(m.nitpick_team_select);
+        sub.sub.push_back({T("Personajes completos al elegir equipo"),
+                           T("Al cambiar de equipo en la selección, el juego oculta durante 2 fotogramas los párpados, "
+                           "pestañas y alas de los personajes nuevos (Rouge sale un instante sin ellos). Activado: "
+                           "completos desde el primer fotograma. Desactivado: como el juego original."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1,
+                           T("Pequeños detalles del juego original que se pueden pulir. Desactivados: el juego tal "
+                           "cual es en la consola.")});
+      }
+      if (m.nitpick_ring_lod != nullptr) {
+        auto [g2, s2] = toggle(m.nitpick_ring_lod);
+        sub.sub.push_back({T("Anillos lejanos con modelo completo"),
+                           T("A partir de cierta distancia, el juego dibuja los anillos con un modelo de pocos "
+                           "polígonos (se ven planos y facetados). Activado: todos los anillos con el modelo "
+                           "completo a cualquier distancia. Desactivado: como el juego original."),
+                           Kind::Toggle, g2, s2, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.nitpick_team_blast_homing != nullptr) {
+        auto [g6, s6] = toggle(m.nitpick_team_blast_homing);
+        sub.sub.push_back({T("Arreglar Homing Attack en cápsulas del suelo"),
+                           T("Algunas cápsulas del suelo (y las flotantes de Team Blast) no se pueden fijar con el "
+                           "Homing Attack en el juego original. Activado: los personajes rápidos pueden fijarlas y "
+                           "atacarlas con Homing Attack. Desactivado: como el juego original."),
+                           Kind::Toggle, g6, s6, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.two_player_60 != nullptr) {
+        auto [g5, s5] = toggle(m.two_player_60);
+        sub.sub.push_back({T("2 jugadores a 60 FPS"),
+                           T("En el modo 2 jugadores (pantalla partida) el juego va a 30 FPS. Activado: a 60 FPS, "
+                           "a la misma velocidad de juego. Desactivado: como el juego original."),
+                           Kind::Toggle, g5, s5, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.pad_led != nullptr) {
+        auto [g3, s3] = toggle(m.pad_led);
+        sub.sub.push_back({T("Luz del mando por equipo"),
+                           T("Mandos con luz (PS4, PS5 y otros): en las fases, el color del líder (azul velocidad, "
+                           "amarillo vuelo, rojo potencia). En la selección de historia, el del equipo."),
+                           Kind::Toggle, g3, s3, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      nit.opts.push_back(std::move(sub));
     }
-    if (m.nitpick_team_blast_homing != nullptr) {
-      auto [g6, s6] = toggle(m.nitpick_team_blast_homing);
-      nit.opts.push_back({T("Homing Attack en cápsulas de Team Blast"),
-                          T("Las cápsulas flotantes de Team Blast no se pueden fijar con el Homing Attack en el "
-                          "juego original. Activado: los personajes rápidos pueden fijarlas y atacarlas con "
-                          "Homing Attack. Desactivado: como el juego original."),
-                          Kind::Toggle, g6, s6, {T("No"), T("Sí")}, 0, 0, 1});
+
+    // 2. Cutscenes & Intro
+    {
+      Opt sub{T("Cinemáticas e intro"), T("Opciones para saltar logos, cinemáticas y créditos."),
+              Kind::Submenu, [] { return 0; }, [](int) {}, {}};
+      if (m.skip_intro != nullptr) {
+        auto [g, s] = toggle(m.skip_intro);
+        sub.sub.push_back({T("Saltar logos"),
+                           T("Al arrancar, sin los logos: directo a PULSA START. Desactivado: como el juego original."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.hold_b_skip_cutscene != nullptr) {
+        auto [g, s] = toggle(m.hold_b_skip_cutscene);
+        sub.sub.push_back({T("Mantener B para saltar cinemáticas"),
+                           T("Muestra un anillo de carga al estilo Frontiers/BOTW al mantener B (o Círculo en PlayStation) "
+                           "para saltar cinemáticas CGI y del motor."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.cutscene_skip_prompt != nullptr) {
+        auto [g, s] = toggle(m.cutscene_skip_prompt);
+        sub.sub.push_back({T("Aviso en pantalla al saltar"),
+                           T("Muestra el botón e indicador de carga en la esquina inferior derecha durante las cinemáticas."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.skip_ending_credits != nullptr) {
+        auto [g, s] = toggle(m.skip_ending_credits);
+        sub.sub.push_back({T("Saltar vídeos finales y créditos"),
+                           T("Permite saltar las cinemáticas finales y los créditos tras completar la historia."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (!sub.sub.empty())
+        nit.opts.push_back(std::move(sub));
     }
-    if (m.two_player_60 != nullptr) {
-      auto [g5, s5] = toggle(m.two_player_60);
-      nit.opts.push_back({T("2 jugadores a 60 FPS"),
-                          T("En el modo 2 jugadores (pantalla partida) el juego va a 30 FPS. Activado: a 60 FPS, "
-                          "a la misma velocidad de juego. Desactivado: como el juego original."),
-                          Kind::Toggle, g5, s5, {T("No"), T("Sí")}, 0, 0, 1});
+
+    // 3. Main Menu
+    if (m.main_menu_save_files != nullptr || m.main_menu_exit != nullptr || m.main_menu_exit_confirm != nullptr) {
+      Opt sub{T("Menú principal"), T("Personaliza los botones adicionales del menú principal."),
+              Kind::Submenu, [] { return 0; }, [](int) {}, {}};
+      if (m.main_menu_save_files != nullptr) {
+        auto [g, s] = toggle(m.main_menu_save_files);
+        sub.sub.push_back({T("Botón SAVE FILES en el menú"),
+                           T("Añade la opción SAVE FILES debajo de 2P PLAY en el menú principal para cambiar de archivo "
+                           "de guardado directamente."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.main_menu_exit != nullptr) {
+        auto [g, s] = toggle(m.main_menu_exit);
+        sub.sub.push_back({T("Botón EXIT en el menú principal"),
+                           T("Añade un botón para cerrar el juego desde el menú principal."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.main_menu_exit_confirm != nullptr) {
+        auto [g, s] = toggle(m.main_menu_exit_confirm);
+        sub.sub.push_back({T("Confirmación al salir (EXIT)"),
+                           T("Muestra una ventana preguntando si estás seguro antes de cerrar el juego desde el menú principal."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (!sub.sub.empty())
+        nit.opts.push_back(std::move(sub));
     }
-    if (m.pad_led != nullptr) {
-      auto [g3, s3] = toggle(m.pad_led);
-      nit.opts.push_back({T("Luz del mando por equipo"),
-                          T("Mandos con luz (PS4, PS5 y otros): en las fases, el color del líder (azul velocidad, "
-                          "amarillo vuelo, rojo potencia). En la selección de historia, el del equipo."),
-                          Kind::Toggle, g3, s3, {T("No"), T("Sí")}, 0, 0, 1});
+
+    // 4. HUD & Fonts
+    {
+      Opt sub{T("HUD y fuentes"), T("Configura el HUD moderno nativo y la fuente compartida."),
+              Kind::Submenu, [] { return 0; }, [](int) {}, {}};
+      if (m.modern_hud != nullptr) {
+        auto [g, s] = toggle(m.modern_hud);
+        sub.sub.push_back({T("HUD nativo (Prototipo)"),
+                           T("Sustituye el HUD clásico de 1 jugador (puntuación, tiempo, anillos, vidas y Team Blast) "
+                           "por una interfaz moderna dibujada directamente sobre la pantalla a resolución nativa."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.hd_font != nullptr) {
+        auto [g, s] = toggle(m.hd_font);
+        sub.sub.push_back({T("Fuente HD"),
+                           T("Los textos del juego (menús, diálogos, pistas) se redibujan en alta resolución con la "
+                           "fuente Nunito. Desactivada: la fuente original de la consola."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.font_count != nullptr && m.font_name_at != nullptr && m.font_get != nullptr && m.font_set != nullptr) {
+        const int n = m.font_count();
+        if (n > 0) {
+          std::vector<const char*> fnames;
+          fnames.reserve(static_cast<size_t>(n));
+          for (int i = 0; i < n; ++i)
+            fnames.push_back(m.font_name_at(i));
+          sub.sub.push_back({T("Fuente compartida"),
+                             T("Fuente utilizada en el HUD nativo, contador de FPS, menús PC y textos HD del juego. "
+                             "Puedes añadir fuentes .ttf/.otf propias en la carpeta custom\\fonts\\."),
+                             Kind::Choice, m.font_get, m.font_set, std::move(fnames), 0, 0, 1});
+        }
+      }
+      if (!sub.sub.empty())
+        nit.opts.push_back(std::move(sub));
     }
-    if (m.skip_intro != nullptr) {
-      auto [g4, s4] = toggle(m.skip_intro);
-      nit.opts.push_back({T("Saltar logos"),
-                          T("Al arrancar, sin los logos: directo a PULSA START. Desactivado: como el juego original."),
-                          Kind::Toggle, g4, s4, {T("No"), T("Sí")}, 0, 0, 1});
-    }
+
     cats.push_back(std::move(nit));
   }
 
@@ -413,6 +513,7 @@ bool change(Opt& o, int dir) {
     nv = std::clamp(v + dir * o.step, o.lo, o.hi);
     break;
   case Kind::Button:
+  case Kind::Submenu:
     return false;
   }
   if (nv == v)
@@ -423,7 +524,7 @@ bool change(Opt& o, int dir) {
 
 std::string value_text(const Opt& o) {
   const int v = o.get();
-  if (o.kind == Kind::Button)
+  if (o.kind == Kind::Button || o.kind == Kind::Submenu)
     return "";
   if (o.kind == Kind::Slider)
     return std::to_string(v) + " %";
@@ -491,6 +592,11 @@ int g_catTarget = 0;  // unwrapped section index: the carousel turns past the en
 float g_catPos = 0.f, g_catFrom = 0.f;
 double g_catTime = -10.0;
 int g_catDir = 0;
+int g_sub = -1;
+int g_subSavedRow = 0;
+float g_subSavedScroll = 0.f;
+double g_subTime = -10.0;
+int g_subDir = 0;
 float g_scroll = 0.f, g_scrollTarget = 0.f, g_selY = 0.f;
 bool g_snap = true;  // first frame after opening / a section change: no glide
 bool g_pad = false;      // the last input came from a gamepad (prompt icons)
@@ -579,9 +685,21 @@ struct SubFont {
 SubFont g_fonts[2];  // [hd]
 std::atomic<int> g_fontDone[2] = {0, 0};  // loader: 1 ok, 2 failed
 AuroraMenuFont* g_fontData[2] = {nullptr, nullptr};
+std::atomic<uint32_t> g_fontGen{0};
+uint32_t g_loadedFontGen = 0;
 
 SubFont* font_for(bool hd) {
   SubFont& f = g_fonts[hd ? 1 : 0];
+  if (hd && f.state != 1) {
+    const uint32_t gen = g_fontGen.load(std::memory_order_acquire);
+    if (g_loadedFontGen != gen) {
+      g_loadedFontGen = gen;
+      f = SubFont{};
+      g_fontDone[1].store(0, std::memory_order_relaxed);
+      delete g_fontData[1];
+      g_fontData[1] = nullptr;
+    }
+  }
   if (f.state == 0) {
     const AuroraMenuAssets* a = g_assets.load();
     if (a == nullptr || a->font == nullptr) {
@@ -1160,6 +1278,8 @@ void open_menu(const AuroraRecompMenu* m) {
   g_snap = true;
   g_catPos = g_catFrom = static_cast<float>(g_catTarget);
   g_catTime = -10.0;
+  g_sub = -1;
+  g_subTime = -10.0;
   g_scrollTarget = 0.f;
   g_cap = Cap::Arm;
   g_capFrames = 0;
@@ -1172,6 +1292,8 @@ void finish_close(const AuroraRecompMenu* m) {
   g_closing = false;
   g_coop = false;
   g_coopMenu = false;
+  g_sub = -1;
+  g_subTime = -10.0;
   g_cap = Cap::Idle;
   g_unblock = true;  // PADBlockInput(false) once the close button is released
   if (m != nullptr && m->save != nullptr)
@@ -1181,6 +1303,20 @@ void finish_close(const AuroraRecompMenu* m) {
 }  // namespace
 
 bool is_open() { return g_open; }
+
+uint64_t get_image_tex(const char* name, float* out_w, float* out_h) {
+  if (name == nullptr)
+    return 0;
+  take_loaded();
+  const Tex& t = image(name);
+  if (t.state != 2 || t.h <= 0.f)
+    return 0;
+  if (out_w != nullptr)
+    *out_w = t.w;
+  if (out_h != nullptr)
+    *out_h = t.h;
+  return static_cast<uint64_t>(t.id);
+}
 
 void set_open(const AuroraRecompMenu* m, bool open) {
   if (open) {
@@ -1328,21 +1464,56 @@ void draw(const AuroraRecompMenu* mp) {
   const int ncat = static_cast<int>(cats.size());
   auto wrap_cat = [&](int i) { return ((i % ncat) + ncat) % ncat; };
   g_cat = wrap_cat(g_catTarget);
-  g_row = std::clamp(g_row, 0, static_cast<int>(cats[g_cat].opts.size()) - 1);
+  if (g_sub >= static_cast<int>(cats[g_cat].opts.size()) || g_sub < 0 ||
+      cats[g_cat].opts[g_sub].kind != Kind::Submenu || cats[g_cat].opts[g_sub].sub.empty()) {
+    g_sub = -1;
+  }
+  std::vector<Opt>* activeOpts = (g_sub >= 0) ? &cats[g_cat].opts[g_sub].sub : &cats[g_cat].opts;
+  g_row = std::clamp(g_row, 0, static_cast<int>(activeOpts->size()) - 1);
   bool changed = false;
   if (g_testPress) {
     g_testPress = false;
-    changed |= change(cats[g_cat].opts[g_row], +1);
+    changed |= change((*activeOpts)[g_row], +1);
   }
   auto switch_cat = [&](int dir) {
     g_catFrom = g_catPos;
     g_catTarget += dir;
     g_catTime = now;
     g_catDir = dir;
+    g_sub = -1;
     snd(1);
     g_cat = wrap_cat(g_catTarget);
     g_row = 0;
     g_scroll = g_scrollTarget = g_selY = 0.f;
+    activeOpts = &cats[g_cat].opts;
+  };
+  auto enter_sub = [&](int idx) {
+    if (idx < 0 || idx >= static_cast<int>(cats[g_cat].opts.size()))
+      return;
+    Opt& parent = cats[g_cat].opts[idx];
+    if (parent.kind != Kind::Submenu || parent.sub.empty())
+      return;
+    g_subSavedRow = g_row;
+    g_subSavedScroll = g_scrollTarget;
+    g_sub = idx;
+    g_row = 0;
+    g_scroll = g_scrollTarget = g_selY = 0.f;
+    g_subTime = now;
+    g_subDir = +1;
+    snd(2);
+    activeOpts = &parent.sub;
+  };
+  auto exit_sub = [&] {
+    if (g_sub < 0)
+      return;
+    g_sub = -1;
+    g_row = std::clamp(g_subSavedRow, 0, static_cast<int>(cats[g_cat].opts.size()) - 1);
+    g_scroll = g_scrollTarget = g_subSavedScroll;
+    g_selY = static_cast<float>(g_row);
+    g_subTime = now;
+    g_subDir = -1;
+    snd(4);
+    activeOpts = &cats[g_cat].opts;
   };
   auto change_row = [&](Opt& o, int dir) {
     if (change(o, dir)) {
@@ -1364,15 +1535,20 @@ void draw(const AuroraRecompMenu* mp) {
       coop_input(mp, now, start_close);
   } else if (!g_closing) {
     const ImGuiKey pad_back = pad_back_style(m) >= 2 ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceLeft;
-    if (pressed({ImGuiKey_Escape, pad_back, ImGuiKey_Backspace, ImGuiKey_F1, ImGuiKey_GamepadBack}, false)) {
+    if (pressed({ImGuiKey_F1}, false)) {
       start_close();
+    } else if (pressed({ImGuiKey_Escape, pad_back, ImGuiKey_Backspace, ImGuiKey_GamepadBack}, false)) {
+      if (g_sub >= 0)
+        exit_sub();
+      else
+        start_close();
     } else if (pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp}, false)) {
       switch_cat(-1);
     } else if (pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown, ImGuiKey_Tab}, false)) {
       switch_cat(+1);
     } else {
-      Category& c = cats[g_cat];
-      const int n = static_cast<int>(c.opts.size());
+      std::vector<Opt>& opts = *activeOpts;
+      const int n = static_cast<int>(opts.size());
       const int rowBefore = g_row;
       if (pressed({ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp, ImGuiKey_UpArrow, ImGuiKey_W}))
         g_row = (g_row + n - 1) % n;
@@ -1382,17 +1558,27 @@ void draw(const AuroraRecompMenu* mp) {
         g_row = std::clamp(g_row - static_cast<int>(io.MouseWheel), 0, n - 1);
       if (g_row != rowBefore)
         snd(1);
-      Opt& o = c.opts[g_row];
-      if (pressed({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, ImGuiKey_A}))
-        change_row(o, -1);
-      if (pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D}))
-        change_row(o, +1);
-      // Opened with A on the game's PC hexagon: that press must not also change a value.
-      if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::IsKeyDown(ImGuiKey_Enter) &&
-          !ImGui::IsKeyDown(ImGuiKey_Space))
-        g_confirmArmed = true;
-      if (g_confirmArmed && pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space}, false)) {
-        change_row(o, +1);
+      Opt& o = opts[g_row];
+      if (o.kind == Kind::Submenu) {
+        if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::IsKeyDown(ImGuiKey_Enter) &&
+            !ImGui::IsKeyDown(ImGuiKey_Space))
+          g_confirmArmed = true;
+        if (pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D}) ||
+            (g_confirmArmed && pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space}, false))) {
+          enter_sub(g_row);
+        }
+      } else {
+        if (pressed({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, ImGuiKey_A}))
+          change_row(o, -1);
+        if (pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D}))
+          change_row(o, +1);
+        // Opened with A on the game's PC hexagon: that press must not also change a value.
+        if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::IsKeyDown(ImGuiKey_Enter) &&
+            !ImGui::IsKeyDown(ImGuiKey_Space))
+          g_confirmArmed = true;
+        if (g_confirmArmed && pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space}, false)) {
+          change_row(o, +1);
+        }
       }
     }
   }
@@ -1428,7 +1614,8 @@ void draw(const AuroraRecompMenu* mp) {
   auto hover = [&](ImVec2 a, ImVec2 b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
 
   Category& cur = cats[g_cat];
-  const int nrows = static_cast<int>(cur.opts.size());
+  std::vector<Opt>& curOpts = *activeOpts;
+  const int nrows = static_cast<int>(curOpts.size());
   g_row = std::clamp(g_row, 0, nrows - 1);
   {
     // Keep the selected row off the window's edge rows when the list scrolls.
@@ -1591,12 +1778,21 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   // ---- 6. Option rows ----
+  int pendingSub = -1;
+  bool pendingSubBack = false;
   if (g_coop)
     coop_body(dl, m, L, now, cA);
   else {
-  const float rowE = ease_out(static_cast<float>(now - g_catTime) / 0.22f);
+  const bool useSubAnim = g_subTime > g_catTime;
+  const float rowE = ease_out(static_cast<float>(now - (useSubAnim ? g_subTime : g_catTime)) / 0.22f);
   const float rowsA = cA * rowE;
-  const float slide = static_cast<float>(g_catDir) * 90.f * (1.f - rowE);
+  const float slide = static_cast<float>(useSubAnim ? g_subDir : g_catDir) * 90.f * (1.f - rowE);
+  if (g_sub >= 0 && g_sub < static_cast<int>(cur.opts.size())) {
+    const std::string crumb = std::string(cur.name) + "  >  " + cur.opts[g_sub].label;
+    const float ck = 1.25f * s;
+    const ImVec2 cp = P(L.nameX + slide * 0.4f, 336.f);
+    text(dl, cp, ck, rgba(170, 212, 255, 0.95f * rowsA), crumb.c_str());
+  }
   const float listY1 = L.listY0 + L.pitch * L.rows;
   {
     const ImVec2 ca = ImVec2(0.f, P(0, L.listY0).y), cb = ImVec2(P(L.sbX0 - 6.f, 0).x, P(0, listY1).y);
@@ -1610,7 +1806,7 @@ void draw(const AuroraRecompMenu* mp) {
     }
     const float kName = 1.65f * s, kValue = 1.65f * s;  // option text a bit smaller than the mockup (user)
     for (int i = 0; i < nrows; ++i) {
-      Opt& opt = cur.opts[i];
+      Opt& opt = curOpts[i];
       const float top = L.listY0 + L.pitch * (static_cast<float>(i) - g_scroll);
       const float cy = top + L.pitch * 0.5f;
       if (cy < L.listY0 - L.pitch || cy > listY1 + L.pitch)
@@ -1630,7 +1826,9 @@ void draw(const AuroraRecompMenu* mp) {
         if (moved || click)
           g_row = i;
         if (click) {
-          if (opt.kind == Kind::Toggle)
+          if (opt.kind == Kind::Submenu)
+            pendingSub = i;
+          else if (opt.kind == Kind::Toggle)
             change_row(opt, 1);
           else
             change_row(opt, mouse.x < P(L.valueCX, 0).x ? -1 : 1);
@@ -1667,7 +1865,17 @@ void draw(const AuroraRecompMenu* mp) {
       }
       // Value.
       const float kick = sel && now - g_kickTime < 0.15 ? 1.f - static_cast<float>(now - g_kickTime) / 0.15f : 0.f;
-      if (opt.kind == Kind::Slider) {
+      if (opt.kind == Kind::Submenu) {
+        const float cx = L.arrowR + slide;
+        const float ar = 15.f;
+        const ImVec2 tip = P(cx + 12.f, cy), u = P(cx - 8.f, cy - ar), d = P(cx - 8.f, cy + ar);
+        const ImVec2 so(3.f * s, 3.f * s);
+        const ImU32 ac = sel ? rgba(255, 224, 96, a) : rgba(200, 215, 245, 0.8f * a);
+        ImVec2 pts[3] = {u, tip, d};
+        ImVec2 ptsS[3] = {u + so, tip + so, d + so};
+        dl->AddPolyline(ptsS, 3, rgba(0, 0, 10, 0.55f * a), ImDrawFlags_None, 4.f * s);
+        dl->AddPolyline(pts, 3, ac, ImDrawFlags_None, 4.f * s);
+      } else if (opt.kind == Kind::Slider) {
         const float f = static_cast<float>(opt.get() - opt.lo) / static_cast<float>(std::max(1, opt.hi - opt.lo));
         // The mockup's slider (shadow, thin rest of the line, thick filled part, handle), shortened
         // to leave room for the value in % at its right end.
@@ -1769,15 +1977,19 @@ void draw(const AuroraRecompMenu* mp) {
       const ImVec2 aa(a.x + pad, cy - ah * 0.5f);
       back_arrow(dl, aa + ImVec2(so, so), aw, ah, shadow, ath);
       back_arrow(dl, aa, aw, ah, white, ath);
-      if (click && hover(a, b))
-        start_close();
+      if (click && hover(a, b)) {
+        if (g_sub >= 0)
+          pendingSubBack = true;
+        else
+          start_close();
+      }
     };
     pill(P(L.promptR, 0).x, P(0, L.backY).y);
   }
 
   // ---- Notes: the selected option's note (both games), the mods restart warning ----
   if (!g_coop) {
-    const Opt& opt = cur.opts[g_row];
+    const Opt& opt = curOpts[g_row];
     if (opt.box != nullptr) {
       const float k = 1.3f * s;
       const std::vector<std::string> lines = wrap(opt.box, k, L.noteW * s);
@@ -1798,6 +2010,10 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   toast(1.f);
+  if (pendingSub >= 0)
+    enter_sub(pendingSub);
+  else if (pendingSubBack)
+    exit_sub();
   if (changed && m.apply != nullptr)
     m.apply();
 }
@@ -1830,6 +2046,7 @@ void aurora_pcmenu_set_status(const char* text) {
 }
 // The runtime's art for the menu (runtime/src/menu_assets.cpp).
 void aurora_pcmenu_set_assets(const AuroraMenuAssets* assets) { aurora::pcmenu::g_assets = assets; }
+void aurora_pcmenu_invalidate_font() { aurora::pcmenu::g_fontGen.fetch_add(1, std::memory_order_release); }
 // While the menu is up (not fading out): the game's 2D is not drawn in stages (runtime, gxcore).
 bool aurora_pcmenu_hide_game_ui() { return aurora::pcmenu::g_open && !aurora::pcmenu::g_closing; }
 }

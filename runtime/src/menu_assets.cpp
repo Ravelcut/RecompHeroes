@@ -439,6 +439,11 @@ void Preload() {
 
 }  // namespace
 
+void MenuAssetsInvalidateFont() {
+    std::lock_guard lock(g_mutex);
+    g_fonts.erase(true);
+}
+
 void MenuAssetsInit() {
     static const AuroraMenuAssets kAssets{&CbImage, &CbWord, &CbFont};
     aurora_pcmenu_set_assets(&kAssets);

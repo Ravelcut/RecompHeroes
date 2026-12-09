@@ -264,7 +264,8 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     sh::ApplyHudMode();  // every frame: the goal / results screen switches the HUD to plain 4:3
     sh::PadLedFrame();
     sh::CoopFrame();
-    sh::SkipIntroFrame();
+    sh::SkipIntroFrame(ctx, base);
+    sh::ModernHudFrame(ctx, base);
     if (const char* note = dol_aurora_interp_note())  // pace guard decisions (#96)
         Log("%s", note);
     g_present_count++;
@@ -464,21 +465,21 @@ void wrap_fn_1_810C(PPCContext& ctx, uint8_t* base) {
     sub_900081F8_orig(ctx, base);
 }
 
-// Team Blast capsules: in item_table across all stage RELs, index 7 is o_sfa (SFP RING).
-// - Floating item balloons (TObjItembaloon / TObjScrollItembaloon) initialise C_COLLI via
+// Capsule Homing Attack nitpick (nitpick_team_blast_homing / nitpick_ground_capsule_homing):
+// - Floating Team Blast balloons (TObjItembaloon / TObjScrollItembaloon) initialise C_COLLI via
 //   Init__7C_COLLIFP8CCL_INFOiUc with a unique sphere CCL_INFO (kind=0, form=0, push=0xFF,
 //   damage=0xE0, attr=0x00008000, center=(0,0,0), a=12.0f) and list id=4, count=1, without setting
-//   homing-target flag 0x40 on colli+0x8. Team Blast balloons have item index 7 at this+0xB8
+//   homing-target flag 0x40 on colli+0x8. Team Blast balloons have item index 7 (o_sfa) at this+0xB8
 //   (colli+0x88).
 // - Grounded item boxes (TObjItembox) initialise C_COLLI via fn_8003BF04 (id=5, count=1) with a
 //   unique CCL_INFO (kind=21, form=0, push=0xFF, damage=0xE0, attr=0x00000000, center=(0,9,0),
 //   a=8.0f). Their SETDATA_PARAM[1] (this+0xEC / colli+0xBC) suppresses flag 0x40 when non-zero
 //   (HOMING : OFF), while ItemboxPlayer still clears 0x40 when enclosed in a cage/wall collider.
-// Nitpick nitpick_team_blast_homing enables Speed Homing Attack for both.
+// When enabled, clears HOMING : OFF on all grounded item boxes and enables 0x40 on Team Blast balloons.
 namespace {
 constexpr uint8_t kTeamBlastItemId = 7u;
 
-struct TeamBlastItembox {
+struct GroundItembox {
     uint32_t colli;
     uint32_t param_ea;
     uint8_t orig_b1;
@@ -486,7 +487,7 @@ struct TeamBlastItembox {
 
 std::mutex g_tb_mutex;
 std::vector<uint32_t> g_tb_balloon_collis;
-std::vector<TeamBlastItembox> g_tb_itemboxes;
+std::vector<GroundItembox> g_ground_itemboxes;
 
 bool IsValidGuestPtr(uint32_t ea, uint32_t size) {
     return ea >= 0x80000000u && ea < 0x81800000u && sh::GuestPtr(ea, size) != nullptr;
@@ -526,15 +527,13 @@ bool IsItemboxInfo(uint8_t* base, uint32_t info) {
            ppc_ld32(base, info + 0x10u) == 0u && ppc_ld32(base, info + 0x14u) == 0x41000000u;
 }
 
-bool IsLiveTeamBlastItembox(uint8_t* base, uint32_t colli, uint32_t param_ea) {
+bool IsLiveGroundItembox(uint8_t* base, uint32_t colli, uint32_t param_ea) {
     if (colli < 0x80000030u || !IsValidGuestPtr(colli - 0x30u, 0xF0u))
         return false;
     if (ppc_ld16(base, colli + 0x0u) != 5u || ppc_ld16(base, colli + 0xAu) != 1u)
         return false;
     const uint32_t info = ppc_ld32(base, colli + 0x10u);
     if (!IsValidGuestPtr(info, 0x30u) || !IsItemboxInfo(base, info))
-        return false;
-    if (ppc_ld8(base, colli + 0x88u) != kTeamBlastItemId)
         return false;
     const uint32_t setdata = ppc_ld32(base, colli - 0x8u);
     return IsValidGuestPtr(setdata, 0x30u) && ppc_ld32(base, setdata + 0x2Cu) == param_ea;
@@ -567,31 +566,30 @@ void wrap_fn_8003BF04(PPCContext& ctx, uint8_t* base) {
     const uint32_t count = ctx.r[5];
     const uint32_t id = ctx.r[6];
     uint32_t param_ea = 0u;
-    bool is_tb_box = false;
+    bool is_ground_box = false;
     if (id == 5u && count == 1u && colli >= 0x80000030u && IsValidGuestPtr(colli - 0x30u, 0xF0u) &&
-        IsValidGuestPtr(ccl_info, 0x30u) && IsItemboxInfo(base, ccl_info) &&
-        ppc_ld8(base, colli + 0x88u) == kTeamBlastItemId) {
+        IsValidGuestPtr(ccl_info, 0x30u) && IsItemboxInfo(base, ccl_info)) {
         const uint32_t setdata = ppc_ld32(base, colli - 0x8u);
         if (IsValidGuestPtr(setdata, 0x30u)) {
             param_ea = ppc_ld32(base, setdata + 0x2Cu);
-            if (IsValidGuestPtr(param_ea, 2u) && ppc_ld8(base, param_ea + 0u) == kTeamBlastItemId)
-                is_tb_box = true;
+            if (IsValidGuestPtr(param_ea, 2u))
+                is_ground_box = true;
         }
     }
     sub_8003BF04_orig(ctx, base);
-    if (is_tb_box && ctx.r[3] != 0xFFFFFFFFu) {
+    if (is_ground_box && ctx.r[3] != 0xFFFFFFFFu) {
         uint8_t orig_b1 = 0u;
         {
             std::lock_guard<std::mutex> lock(g_tb_mutex);
-            auto it = std::find_if(g_tb_itemboxes.begin(), g_tb_itemboxes.end(),
-                                   [param_ea](const TeamBlastItembox& e) { return e.param_ea == param_ea; });
-            if (it != g_tb_itemboxes.end()) {
+            auto it = std::find_if(g_ground_itemboxes.begin(), g_ground_itemboxes.end(),
+                                   [param_ea](const GroundItembox& e) { return e.param_ea == param_ea; });
+            if (it != g_ground_itemboxes.end()) {
                 it->colli = colli;
                 orig_b1 = it->orig_b1;
             } else {
                 orig_b1 = ppc_ld8(base, param_ea + 1u);
                 if (orig_b1 != 0u)
-                    g_tb_itemboxes.push_back({colli, param_ea, orig_b1});
+                    g_ground_itemboxes.push_back({colli, param_ea, orig_b1});
             }
         }
         if (orig_b1 != 0u) {
@@ -610,7 +608,7 @@ void sh::ApplyTeamBlastHoming() {
     if (!sh::StageLoaded()) {
         std::lock_guard<std::mutex> lock(g_tb_mutex);
         g_tb_balloon_collis.clear();
-        g_tb_itemboxes.clear();
+        g_ground_itemboxes.clear();
         return;
     }
     const bool on = sh::g_settings.nitpick_team_blast_homing;
@@ -626,15 +624,15 @@ void sh::ApplyTeamBlastHoming() {
         ppc_st16(g_base, colli + 0x8u, uint16_t(on ? (fl | 0x40u) : (fl & ~0x40u)));
         ++i;
     }
-    for (size_t i = 0; i < g_tb_itemboxes.size();) {
-        TeamBlastItembox& entry = g_tb_itemboxes[i];
-        if (!IsValidGuestPtr(entry.param_ea, 2u) || ppc_ld8(g_base, entry.param_ea + 0u) != kTeamBlastItemId) {
-            g_tb_itemboxes[i] = g_tb_itemboxes.back();
-            g_tb_itemboxes.pop_back();
+    for (size_t i = 0; i < g_ground_itemboxes.size();) {
+        GroundItembox& entry = g_ground_itemboxes[i];
+        if (!IsValidGuestPtr(entry.param_ea, 2u)) {
+            g_ground_itemboxes[i] = g_ground_itemboxes.back();
+            g_ground_itemboxes.pop_back();
             continue;
         }
         ppc_st8(g_base, entry.param_ea + 1u, on ? 0u : entry.orig_b1);
-        if (entry.colli != 0u && IsLiveTeamBlastItembox(g_base, entry.colli, entry.param_ea)) {
+        if (entry.colli != 0u && IsLiveGroundItembox(g_base, entry.colli, entry.param_ea)) {
             ppc_st32(g_base, entry.colli + 0xBCu, on ? 0u : uint32_t(int32_t(int8_t(entry.orig_b1))));
             if (!on) {
                 const uint16_t fl = ppc_ld16(g_base, entry.colli + 0x8u);
@@ -659,7 +657,7 @@ void hook_OSUnlink(PPCContext& ctx, uint8_t*) {
     if (!sh::StageLoaded()) {
         std::lock_guard<std::mutex> lock(g_tb_mutex);
         g_tb_balloon_collis.clear();
-        g_tb_itemboxes.clear();
+        g_ground_itemboxes.clear();
     }
 }
 

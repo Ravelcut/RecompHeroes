@@ -71,6 +71,17 @@ struct AuroraRecompMenu {
     int* keyboard_player;  // 1 or 2
     bool* two_player_60;
     bool* nitpick_team_blast_homing;
+    bool* modern_hud;
+    int (*font_count)();
+    const char* (*font_name_at)(int);
+    int (*font_get)();
+    void (*font_set)(int);
+    bool* hold_b_skip_cutscene;
+    bool* cutscene_skip_prompt;
+    bool* skip_ending_credits;
+    bool* main_menu_save_files;
+    bool* main_menu_exit;
+    bool* main_menu_exit_confirm;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 }
@@ -119,8 +130,12 @@ const char kDefaultIni[] =
     "pillarbox_2d = true\n"
     "; menus_4_3: en 16:9/auto, muestra los menus en 4:3 (bandas laterales)\n"
     "menus_4_3 = true\n"
-    "; hd_font: textos del juego redibujados en HD con la fuente Nunito\n"
+    "; hd_font: textos del juego redibujados en HD con la fuente compartida\n"
     "hd_font = false\n"
+    "; font: fuente compartida (Nunito, Liberation Sans Bold, Liberation Sans o archivo en custom/fonts/)\n"
+    "font = Nunito\n"
+    "; modern_hud: HUD nativo en pantalla (prototipo, sustituye el HUD clasico de 1P)\n"
+    "modern_hud = false\n"
     "; subtitle_bg: fondo detras de los subtitulos: no (como el juego), translucent o black\n"
     "subtitle_bg = no\n"
     "; subtitle_size: tamano de los subtitulos en % (50 a 100; 100 = como el juego)\n"
@@ -183,12 +198,24 @@ const char kDefaultIni[] =
     "; nitpick_ring_lod: los anillos lejanos mantienen el modelo completo\n"
     ";   (el juego los cambia por un modelo de pocos poligonos a partir de cierta distancia)\n"
     "nitpick_ring_lod = false\n"
-    "; nitpick_team_blast_homing: permite atacar con Homing Attack a las capsulas de Team Blast\n"
-    "nitpick_team_blast_homing = false\n"
+    "; nitpick_ground_capsule_homing: permite atacar con Homing Attack a todas las capsulas del suelo (y las flotantes de Team Blast)\n"
+    "nitpick_ground_capsule_homing = false\n"
     "; two_player_60fps: modo 2 jugadores (pantalla partida) a 60 FPS (el juego: 30)\n"
     "two_player_60fps = true\n"
     "; skip_intro: al arrancar, sin logos: directo a PULSA START\n"
-    "skip_intro = false\n";
+    "skip_intro = false\n"
+    "; hold_b_skip: mantener B (Xbox/GC) o Circulo (PS) para saltar cinematicas\n"
+    "hold_b_skip = true\n"
+    "; cutscene_skip_prompt: muestra el aviso de saltar en pantalla durante las cinematicas\n"
+    "cutscene_skip_prompt = true\n"
+    "; skip_ending_credits: permite saltar videos finales y creditos\n"
+    "skip_ending_credits = true\n"
+    "; main_menu_save_files: boton SAVE FILES bajo 2P PLAY en el menu principal\n"
+    "main_menu_save_files = true\n"
+    "; main_menu_exit: boton EXIT en el menu principal\n"
+    "main_menu_exit = true\n"
+    "; main_menu_exit_confirm: ventana de confirmacion antes de salir desde EXIT\n"
+    "main_menu_exit_confirm = true\n";
 
 std::string Trim(std::string s) {
     while (!s.empty() && isspace((unsigned char)s.back()))
@@ -287,7 +314,7 @@ void SettingsLoad(const std::filesystem::path& path) {
             continue;
         std::string k = Trim(line.substr(0, eq)), v = Trim(line.substr(eq + 1));
         std::transform(k.begin(), k.end(), k.begin(), ::tolower);
-        if (k != "mods_disabled")  // folder names: kept as written
+        if (k != "mods_disabled" && k != "font")  // folder/font names: kept as written
             std::transform(v.begin(), v.end(), v.begin(), [](char ch) { return (char)std::tolower((unsigned char)ch); });
         kv[k] = v;
     }
@@ -351,6 +378,10 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.menus_4x3 = ParseBool(it->second);
     if (auto it = kv.find("hd_font"); it != kv.end())
         s.hd_font = ParseBool(it->second);
+    if (auto it = kv.find("font"); it != kv.end() && !it->second.empty())
+        s.font_name = it->second;
+    if (auto it = kv.find("modern_hud"); it != kv.end())
+        s.modern_hud = ParseBool(it->second);
     if (auto it = kv.find("subtitle_bg"); it != kv.end())
         s.subtitle_bg = it->second == "black" ? 2 : it->second == "translucent" ? 1 : 0;
     if (auto it = kv.find("subtitle_size"); it != kv.end())
@@ -359,12 +390,26 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.nitpick_team_select = ParseBool(it->second);
     if (auto it = kv.find("nitpick_ring_lod"); it != kv.end())
         s.nitpick_ring_lod = ParseBool(it->second);
-    if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
+    if (auto it = kv.find("nitpick_ground_capsule_homing"); it != kv.end())
+        s.nitpick_team_blast_homing = ParseBool(it->second);
+    else if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
         s.nitpick_team_blast_homing = ParseBool(it->second);
     if (auto it = kv.find("two_player_60fps"); it != kv.end())
         s.two_player_60 = ParseBool(it->second);
     if (auto it = kv.find("skip_intro"); it != kv.end())
         s.skip_intro = ParseBool(it->second);
+    if (auto it = kv.find("hold_b_skip"); it != kv.end())
+        s.hold_b_skip_cutscene = ParseBool(it->second);
+    if (auto it = kv.find("cutscene_skip_prompt"); it != kv.end())
+        s.cutscene_skip_prompt = ParseBool(it->second);
+    if (auto it = kv.find("skip_ending_credits"); it != kv.end())
+        s.skip_ending_credits = ParseBool(it->second);
+    if (auto it = kv.find("main_menu_save_files"); it != kv.end())
+        s.main_menu_save_files = ParseBool(it->second);
+    if (auto it = kv.find("main_menu_exit"); it != kv.end())
+        s.main_menu_exit = ParseBool(it->second);
+    if (auto it = kv.find("main_menu_exit_confirm"); it != kv.end())
+        s.main_menu_exit_confirm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
         s.pad_led = ParseBool(it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())
@@ -443,6 +488,8 @@ void SettingsSave() {
         {"pillarbox_2d", s.pillarbox_2d ? "true" : "false"},
         {"menus_4_3", s.menus_4x3 ? "true" : "false"},
         {"hd_font", s.hd_font ? "true" : "false"},
+        {"font", s.font_name},
+        {"modern_hud", s.modern_hud ? "true" : "false"},
         {"subtitle_bg", s.subtitle_bg == 2 ? "black" : s.subtitle_bg == 1 ? "translucent" : "no"},
         {"subtitle_size", std::to_string(s.subtitle_size)},
         {"renderer", s.renderer == 2 ? "d3d12" : s.renderer == 1 ? "d3d11" : s.renderer == 4 ? "vulkan" : "auto"},
@@ -468,9 +515,15 @@ void SettingsSave() {
         {"mods_disabled", s.mods_disabled},
         {"nitpick_team_select", s.nitpick_team_select ? "true" : "false"},
         {"nitpick_ring_lod", s.nitpick_ring_lod ? "true" : "false"},
-        {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
+        {"nitpick_ground_capsule_homing", s.nitpick_team_blast_homing ? "true" : "false"},
         {"two_player_60fps", s.two_player_60 ? "true" : "false"},
         {"skip_intro", s.skip_intro ? "true" : "false"},
+        {"hold_b_skip", s.hold_b_skip_cutscene ? "true" : "false"},
+        {"cutscene_skip_prompt", s.cutscene_skip_prompt ? "true" : "false"},
+        {"skip_ending_credits", s.skip_ending_credits ? "true" : "false"},
+        {"main_menu_save_files", s.main_menu_save_files ? "true" : "false"},
+        {"main_menu_exit", s.main_menu_exit ? "true" : "false"},
+        {"main_menu_exit_confirm", s.main_menu_exit_confirm ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
     };
     std::vector<std::string> lines;
@@ -524,6 +577,13 @@ void ApplyFrameRate(bool reask) {
     }
 }
 
+static int FontGet() { return SharedFontIndexByName(g_settings.font_name); }
+static void FontSet(int idx) {
+    const char* n = SharedFontName(idx);
+    if (n != nullptr && *n != 0)
+        g_settings.font_name = n;
+}
+
 void SettingsApplyRenderer() {
     // RecompLauncher Big Picture starts full screen for that run (main.cpp) without touching the ini:
     // there only a change of the full screen option itself switches mode.
@@ -557,6 +617,7 @@ void SettingsApplyRenderer() {
     applied_hd_font = (int)g_settings.hd_font;
     if (g_settings.hd_font)
         HdFontPreload();  // reference letters off the render thread
+    SharedFontApply(g_settings.font_name);
     gxruntime::gxcore::g_ui_filter = g_settings.hud_filter;
     gxruntime::gxcore::g_subtitle_bg = g_settings.subtitle_bg;
     gxruntime::gxcore::g_subtitle_scale = float(std::clamp(g_settings.subtitle_size, 50, 100)) / 100.f;
@@ -580,7 +641,10 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,
                 &g_settings.nitpick_ring_lod, &g_settings.frame_rate, &g_settings.pad_led,
                 &g_settings.skip_intro, &g_settings.menus_4x3, &g_settings.hud_layout,
-                &g_settings.keyboard_player, &g_settings.two_player_60, &g_settings.nitpick_team_blast_homing};
+                &g_settings.keyboard_player, &g_settings.two_player_60, &g_settings.nitpick_team_blast_homing,
+                &g_settings.modern_hud, &SharedFontCount, &SharedFontName, &FontGet, &FontSet,
+                &g_settings.hold_b_skip_cutscene, &g_settings.cutscene_skip_prompt, &g_settings.skip_ending_credits,
+                &g_settings.main_menu_save_files, &g_settings.main_menu_exit, &g_settings.main_menu_exit_confirm};
         aurora_set_recomp_menu(&menu);
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
         PcMenuInit();
