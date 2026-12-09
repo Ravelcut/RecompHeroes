@@ -9,6 +9,7 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <thread>
 #include <cstdlib>
 #include <vector>
@@ -463,6 +464,88 @@ void wrap_fn_1_810C(PPCContext& ctx, uint8_t* base) {
     sub_900081F8_orig(ctx, base);
 }
 
+// Floating item balloons (TObjItembaloon / TObjScrollItembaloon) initialise C_COLLI via
+// Init__7C_COLLIFP8CCL_INFOiUc with a unique sphere CCL_INFO signature (kind=0, form=0,
+// push=0xFF, damage=0xE0, attr=0x00008000, center=(0,0,0), a=12.0f) and list id=4, count=1,
+// without setting homing-target flag 0x40 on colli+0x8. Team Blast balloons have item index 4 at
+// this+0xB8 (colli+0x88). Nitpick nitpick_team_blast_homing: mark those colliders with 0x40u so
+// Speed characters can target floating Team Blast capsules with Homing Attack.
+namespace {
+std::mutex g_tb_mutex;
+std::vector<uint32_t> g_tb_balloon_collis;
+
+bool IsValidGuestPtr(uint32_t ea, uint32_t size) {
+    return ea >= 0x80000000u && ea < 0x81800000u && sh::GuestPtr(ea, size) != nullptr;
+}
+
+bool IsBalloonInfoHeader(uint8_t* base, uint32_t info) {
+    return ppc_ld8(base, info + 0u) == 0u && ppc_ld8(base, info + 1u) == 0u && ppc_ld8(base, info + 2u) == 0xFFu &&
+           ppc_ld8(base, info + 3u) == 0xE0u && ppc_ld32(base, info + 4u) == 0x00008000u;
+}
+
+bool IsTeamBlastBalloonInit(uint8_t* base, uint32_t colli, uint32_t ccl_info, uint32_t count, uint32_t id) {
+    if (id != 4u || count != 1u || !IsValidGuestPtr(colli, 0x89u) || !IsValidGuestPtr(ccl_info, 0x30u))
+        return false;
+    if (!IsBalloonInfoHeader(base, ccl_info))
+        return false;
+    if (ppc_ld32(base, ccl_info + 0x8u) != 0u || ppc_ld32(base, ccl_info + 0xCu) != 0u ||
+        ppc_ld32(base, ccl_info + 0x10u) != 0u || ppc_ld32(base, ccl_info + 0x14u) != 0x41400000u)
+        return false;
+    return ppc_ld8(base, colli + 0x88u) == 4u;
+}
+
+bool IsLiveTeamBlastBalloon(uint8_t* base, uint32_t colli) {
+    if (!IsValidGuestPtr(colli, 0x89u))
+        return false;
+    if (ppc_ld16(base, colli + 0x0u) != 4u || ppc_ld16(base, colli + 0xAu) != 1u)
+        return false;
+    const uint32_t info = ppc_ld32(base, colli + 0x10u);
+    if (!IsValidGuestPtr(info, 0x30u) || !IsBalloonInfoHeader(base, info))
+        return false;
+    return ppc_ld8(base, colli + 0x88u) == 4u;
+}
+}  // namespace
+
+PPC_EXTERN_FUNC(sub_8003C200_orig);
+void wrap_Init__7C_COLLIFP8CCL_INFOiUc(PPCContext& ctx, uint8_t* base) {
+    const uint32_t colli = ctx.r[3];
+    const uint32_t ccl_info = ctx.r[4];
+    const uint32_t count = ctx.r[5];
+    const uint32_t id = ctx.r[6];
+    const bool is_tb = IsTeamBlastBalloonInit(base, colli, ccl_info, count, id);
+    sub_8003C200_orig(ctx, base);
+    if (is_tb && ctx.r[3] != 0xFFFFFFFFu) {
+        {
+            std::lock_guard<std::mutex> lock(g_tb_mutex);
+            if (std::find(g_tb_balloon_collis.begin(), g_tb_balloon_collis.end(), colli) == g_tb_balloon_collis.end())
+                g_tb_balloon_collis.push_back(colli);
+        }
+        if (sh::g_settings.nitpick_team_blast_homing)
+            ppc_st16(base, colli + 0x8u, uint16_t(ppc_ld16(base, colli + 0x8u) | 0x40u));
+    }
+}
+
+void sh::ApplyTeamBlastHoming() {
+    if (!sh::StageLoaded()) {
+        std::lock_guard<std::mutex> lock(g_tb_mutex);
+        g_tb_balloon_collis.clear();
+        return;
+    }
+    const bool on = sh::g_settings.nitpick_team_blast_homing;
+    std::lock_guard<std::mutex> lock(g_tb_mutex);
+    for (size_t i = 0; i < g_tb_balloon_collis.size();) {
+        const uint32_t colli = g_tb_balloon_collis[i];
+        if (!IsLiveTeamBlastBalloon(g_base, colli)) {
+            g_tb_balloon_collis[i] = g_tb_balloon_collis.back();
+            g_tb_balloon_collis.pop_back();
+            continue;
+        }
+        const uint16_t fl = ppc_ld16(g_base, colli + 0x8u);
+        ppc_st16(g_base, colli + 0x8u, uint16_t(on ? (fl | 0x40u) : (fl & ~0x40u)));
+        ++i;
+    }
+}
+
 namespace sh {
 void RelLinked(uint32_t header, uint32_t bss);
 void RelUnlinked(uint32_t header);
@@ -470,7 +553,13 @@ void RelUnlinked(uint32_t header);
 
 // OSLink(module, bss): record where each section of the module lives before the guest relocates it.
 void hook_OSLink(PPCContext& ctx, uint8_t*) { sh::RelLinked(ctx.r[3], ctx.r[4]); }
-void hook_OSUnlink(PPCContext& ctx, uint8_t*) { sh::RelUnlinked(ctx.r[3]); }
+void hook_OSUnlink(PPCContext& ctx, uint8_t*) {
+    sh::RelUnlinked(ctx.r[3]);
+    if (!sh::StageLoaded()) {
+        std::lock_guard<std::mutex> lock(g_tb_mutex);
+        g_tb_balloon_collis.clear();
+    }
+}
 
 
 #include <set>

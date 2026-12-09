@@ -344,6 +344,14 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                           "completo a cualquier distancia. Desactivado: como el juego original."),
                           Kind::Toggle, g2, s2, {T("No"), T("Sí")}, 0, 0, 1});
     }
+    if (m.nitpick_team_blast_homing != nullptr) {
+      auto [g6, s6] = toggle(m.nitpick_team_blast_homing);
+      nit.opts.push_back({T("Homing Attack en cápsulas de Team Blast"),
+                          T("Las cápsulas flotantes de Team Blast no se pueden fijar con el Homing Attack en el "
+                          "juego original. Activado: los personajes rápidos pueden fijarlas y atacarlas con "
+                          "Homing Attack. Desactivado: como el juego original."),
+                          Kind::Toggle, g6, s6, {T("No"), T("Sí")}, 0, 0, 1});
+    }
     if (m.two_player_60 != nullptr) {
       auto [g5, s5] = toggle(m.two_player_60);
       nit.opts.push_back({T("2 jugadores a 60 FPS"),
