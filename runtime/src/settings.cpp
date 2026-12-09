@@ -70,6 +70,7 @@ struct AuroraRecompMenu {
     int* hud_layout;       // replaces the hud_wide choice: 4:3 / 16:10 / 16:9
     int* keyboard_player;  // 1 or 2
     bool* two_player_60;
+    bool* nitpick_team_blast_homing;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 }
@@ -182,6 +183,8 @@ const char kDefaultIni[] =
     "; nitpick_ring_lod: los anillos lejanos mantienen el modelo completo\n"
     ";   (el juego los cambia por un modelo de pocos poligonos a partir de cierta distancia)\n"
     "nitpick_ring_lod = false\n"
+    "; nitpick_team_blast_homing: permite atacar con Homing Attack a las capsulas flotantes de Team Blast\n"
+    "nitpick_team_blast_homing = false\n"
     "; two_player_60fps: modo 2 jugadores (pantalla partida) a 60 FPS (el juego: 30)\n"
     "two_player_60fps = true\n"
     "; skip_intro: al arrancar, sin logos: directo a PULSA START\n"
@@ -356,6 +359,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.nitpick_team_select = ParseBool(it->second);
     if (auto it = kv.find("nitpick_ring_lod"); it != kv.end())
         s.nitpick_ring_lod = ParseBool(it->second);
+    if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
+        s.nitpick_team_blast_homing = ParseBool(it->second);
     if (auto it = kv.find("two_player_60fps"); it != kv.end())
         s.two_player_60 = ParseBool(it->second);
     if (auto it = kv.find("skip_intro"); it != kv.end())
@@ -463,6 +468,7 @@ void SettingsSave() {
         {"mods_disabled", s.mods_disabled},
         {"nitpick_team_select", s.nitpick_team_select ? "true" : "false"},
         {"nitpick_ring_lod", s.nitpick_ring_lod ? "true" : "false"},
+        {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
         {"two_player_60fps", s.two_player_60 ? "true" : "false"},
         {"skip_intro", s.skip_intro ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
@@ -541,6 +547,7 @@ void SettingsApplyRenderer() {
     gxruntime::gxcore::g_texgen_normal_source = g_settings.model_shine;
     ApplyHudMode();
     ApplyRingLod();
+    ApplyTeamBlastHoming();
     ButtonIconsUpdate();
     gxruntime::gxcore::g_texture_smooth = g_settings.texture_smooth;
     gxruntime::gxcore::g_movie_pillarbox = g_settings.pillarbox_2d;
@@ -573,7 +580,7 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,
                 &g_settings.nitpick_ring_lod, &g_settings.frame_rate, &g_settings.pad_led,
                 &g_settings.skip_intro, &g_settings.menus_4x3, &g_settings.hud_layout,
-                &g_settings.keyboard_player, &g_settings.two_player_60};
+                &g_settings.keyboard_player, &g_settings.two_player_60, &g_settings.nitpick_team_blast_homing};
         aurora_set_recomp_menu(&menu);
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
         PcMenuInit();
