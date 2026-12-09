@@ -131,6 +131,9 @@ struct Frame {
     std::vector<Again> again;
     aurora::gfx::gxcore::CaptureFlat* flat = nullptr;
     bool first_blended = false;        // its first present used blended constants
+    // Its in-between presents' blended draws and their morphed vertex bytes (the same for all of
+    // them: worked out once by the first present, not by each from the scattered entries).
+    std::uint64_t again_pushes = 0, again_morph = 0;
 };
 
 // Timeline (#70): each game frame is shown from a fixed time after its VI retrace (at), not from when
@@ -274,6 +277,34 @@ bool flipped(const gxc::DrawPlan& a, const gxc::DrawPlan& b) {
     }
     // Orthographic <-> perspective (row 3 is (0,0,-1,0) or (0,0,0,1)).
     return std::fabs(a.constants.projection[3][3] - b.constants.projection[3][3]) > 0.5f;
+}
+
+// What flipped() reads of a previous frame's draw, packed (pair_frames tests it against many
+// candidates: read from the plans, each a cache miss).
+struct FlipInfo {
+    float rows[3][3];
+    float p33;
+};
+
+void flip_info(const gxc::DrawPlan& a, FlipInfo& f) {
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            f.rows[r][c] = a.constants.posnormalmatrix[r][c];
+    f.p33 = a.constants.projection[3][3];
+}
+
+// flipped(a, b) with a's part packed: the same arithmetic.
+bool flipped(const FlipInfo& a, const gxc::DrawPlan& b) {
+    for (int r = 0; r < 3; ++r) {
+        const float* ra = a.rows[r];
+        const float* rb = b.constants.posnormalmatrix[r];
+        const float d = ra[0] * rb[0] + ra[1] * rb[1] + ra[2] * rb[2];
+        const float la = ra[0] * ra[0] + ra[1] * ra[1] + ra[2] * ra[2];
+        const float lb = rb[0] * rb[0] + rb[1] * rb[1] + rb[2] * rb[2];
+        if (la > 1e-12f && lb > 1e-12f && d <= 0.f)
+            return true;
+    }
+    return std::fabs(a.p33 - b.constants.projection[3][3]) > 0.5f;
 }
 
 // A jump of the position between the two frames' matrices.
@@ -506,13 +537,20 @@ void pair_frames() {
     // Where a previous draw would be now if it stood still (the camera's motion applied).
     // Worked out once per previous draw (the scans below visit each many times, and the plans lie
     // far apart in memory).
+    // Its vertex fingerprint and matrix rows too, packed (s_fp, s_flip).
     static std::vector<float> s_pt;
+    static std::vector<std::uint64_t> s_fp;
+    static std::vector<FlipInfo> s_flip;
     s_pt.resize(3 * g_prev->n);
+    s_fp.resize(g_prev->n);
+    s_flip.resize(g_prev->n);
     for (std::size_t j = 0; j < g_prev->n; ++j) {
         float* tj = &s_pt[3 * j];
         const Entry& q = g_prev->e[j];
         if (q.copy || !q.blend)
             continue;
+        s_fp[j] = q.fp16;
+        flip_info(q.plan, s_flip[j]);
         translation(q.plan, tj);
         if (g_cam_ok) {
             const float x = tj[0], y = tj[1], z = tj[2];
@@ -551,6 +589,10 @@ void pair_frames() {
         // The candidates exactly there first (positions only); the vertices are compared only when
         // there are several (a single one is taken whatever its vertices: same result, without the
         // scattered vertex reads).
+        // The first one there with the same vertex fingerprint is taken at once: the same sampled
+        // positions (vert_dist 0, what the pick below looks for first), known from the fingerprints
+        // alone. Before, every draw went on through its key's other candidates (some 30 a draw,
+        // about 2000 draws a frame) and then read both draws' vertices to confirm it.
         static std::vector<int> exact;
         exact.clear();
         int scanned = 0, hit = -1;
@@ -559,22 +601,18 @@ void pair_frames() {
                 continue;
             float tj[3];
             predicted(j, tj);
-            if (dist2(t, tj) <= 1e-2f)
-                exact.push_back(j);
-            if (++scanned >= 256)
-                break;
-        }
-        if (exact.size() == 1) {
-            hit = exact[0];
-        } else if (!exact.empty() && e.fp16 != 0) {
-            // The loop below takes the first one with vert_dist 0 when there is one. vert_dist 0
-            // means the same sampled positions, so the same fp16: only those are measured.
-            for (int j : exact)
-                if (g_prev->e[j].fp16 == e.fp16 && vert_dist(g_prev->e[j].plan, e.plan) == 0.f) {
+            if (dist2(t, tj) <= 1e-2f) {
+                if (e.fp16 != 0 && s_fp[j] == e.fp16) {
                     hit = j;
                     break;
                 }
+                exact.push_back(j);
+            }
+            if (++scanned >= 256)
+                break;
         }
+        if (hit < 0 && exact.size() == 1)
+            hit = exact[0];
         if (hit < 0 && exact.size() > 1) {
             // Several exactly there: the one with the nearest vertices (equal for static meshes: the
             // first one stays).
@@ -629,7 +667,7 @@ void pair_frames() {
             predicted(j, tj);
             const float d = dist2(t, tj);
             if (used[j]) {
-                if (twin < 0 && d <= 1e-2f && !flipped(g_prev->e[j].plan, e.plan))
+                if (twin < 0 && d <= 1e-2f && !flipped(s_flip[j], e.plan))
                     twin = j;
                 continue;
             }
@@ -637,7 +675,7 @@ void pair_frames() {
                 best = j;
                 best_d = d;
             }
-            if ((best_ok < 0 || d < best_ok_d) && !flipped(g_prev->e[j].plan, e.plan)) {
+            if ((best_ok < 0 || d < best_ok_d) && !flipped(s_flip[j], e.plan)) {
                 best_ok = j;
                 best_ok_d = d;
             }
@@ -652,7 +690,7 @@ void pair_frames() {
         if (best >= 0 && js != best && js >= 0 && js < static_cast<std::ptrdiff_t>(g_prev->n)) {
             const int j = static_cast<int>(js);
             const Entry& q = g_prev->e[j];
-            if (!used[j] && !q.copy && q.blend && q.key == e.key && !flipped(q.plan, e.plan)) {
+            if (!used[j] && !q.copy && q.blend && q.key == e.key && !flipped(s_flip[j], e.plan)) {
                 float tj[3];
                 predicted(j, tj);
                 if (std::sqrt(dist2(t, tj)) <= std::sqrt(best_d) + kSeqSlack)
@@ -1445,11 +1483,17 @@ void draw_first(float alpha) {
     aurora::gfx::gxcore::capture_flat_clear(g_cur->flat);
     {
         std::uint32_t pos = 0;
+        g_cur->again_pushes = g_cur->again_morph = 0;
         for (Frame::Again& a : g_cur->again) {
             a.how = 0;
             if (a.kind == 0)
                 continue;
             const Entry& e = g_cur->e[a.i];
+            if (a.kind == 2) {
+                ++g_cur->again_pushes;
+                if (e.morph || e.vlerp)
+                    g_cur->again_morph += e.plan.vertices.size() * sizeof(float);
+            }
             a.how = (a.kind == 1 || e.vsame) ? 1 : 2;
             a.fb = pos;
             a.fe = pos = aurora::gfx::gxcore::capture_flat_append(g_cur->flat, e.cap);
@@ -1510,14 +1554,8 @@ void draw_again(float alpha) {
     std::uint64_t pushes = 0, morph_bytes = 0;
     if (use_list) {
         if (blend_on_est || g_cur->first_blended) {
-            for (const Frame::Again& a : g_cur->again) {
-                if (a.kind != 2)
-                    continue;
-                ++pushes;
-                const Entry& e = g_cur->e[a.i];
-                if (e.morph || e.vlerp)
-                    morph_bytes += e.plan.vertices.size() * sizeof(float);
-            }
+            pushes = g_cur->again_pushes;
+            morph_bytes = g_cur->again_morph;
         }
     } else {
         for (std::size_t i = 0; i < g_cur->n; ++i) {
