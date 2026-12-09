@@ -321,12 +321,14 @@ double pace_wait(std::int64_t retrace_ns, std::int64_t now_ns, double* lat_out) 
 }
 
 void feed(const std::uint8_t* p, std::size_t n) {
-    // SH_INTERP_PUMP_PIECE (1 por defecto): con interpolación, un present intermedio también entre trozos del parseo si le
-    // toca (antes solo entre trozos de FIFO publicados por el juego); 0 = no; 2 = solo en los frames de
-    // juego impares (verificación).
+    // SH_INTERP_PUMP_PIECE (0 por defecto = no): con interpolación, un present intermedio también entre trozos del parseo si
+    // le toca; 2 = solo en los frames de juego impares (verificación). Apagado desde 2026-12-09: con el FIFO del
+    // juego primero solo pintaba el primer present del frame nuevo, dentro del parseo del siguiente: +1,1-1,5 ms
+    // de parseo (Seaside Hill a 165, exe release: 4,0-4,4 ms con él, 2,6-3,3 ms sin él) y las vallas del juego
+    // esperaban a ese present.
     static const int s_pump = [] {
         const char* v = std::getenv("SH_INTERP_PUMP_PIECE");
-        return v != nullptr ? std::atoi(v) : 1;
+        return v != nullptr ? std::atoi(v) : 0;
     }();
     while (n != 0) {
         const std::size_t k = n < kFeedPiece ? n : kFeedPiece;
