@@ -89,6 +89,7 @@ void PadLedNoteStory(uint32_t task);  // story select task (ADV_STORY) ran this 
 bool MovieLoaded();
 bool RelLoaded(const char* name);  // machine.cpp: that REL module is linked (not stale)
 void ButtonIconsUpdate();  // button_icons.cpp: apply style (and auto-detect)  // HUD-at-edges only while a level (stage REL) is loaded  // write pending card changes now (exit)
+bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: Xbox/PS style uses East (B/Circle) as Back in menus
 void DevicesInit();
 void DevicesUpdate(uint64_t now_tb);  // fire due timed events
 bool ExternalInterruptPending();

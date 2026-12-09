@@ -169,7 +169,7 @@ float east_icon(ImDrawList* dl, int style, int xkey, ImVec2 c, float h, float a,
         return w;
     return key_cap(dl, c, h * 0.8f, key_name(xkey).c_str(), a, measure);
   }
-  const char* n = style == 3 ? "btn_ps_circle" : style == 2 ? "btn_xb_b" : "btn_gc_x";
+  const char* n = style == 3 ? "btn_ps_square" : style == 2 ? "btn_xb_x" : "btn_gc_x";
   if (const float w = art(dl, n, c, h, a, measure); w > 0.f)
     return w;
   return face_icon(dl, c, h * 0.45f, style, false, rgba(255, 255, 255, a), std::max(1.f, h * 0.06f), measure);
@@ -295,7 +295,7 @@ void coop_preload(double now) {
   if (s_done || now < 4.0 || g_assets.load() == nullptr)
     return;
   s_done = true;
-  for (const char* n : {"btn_pad_1", "btn_pad_2", "btn_keyboard", "btn_ps_circle", "btn_xb_b", "btn_gc_x",
+  for (const char* n : {"btn_pad_1", "btn_pad_2", "btn_keyboard", "btn_ps_square", "btn_xb_x", "btn_gc_x",
                         "btn_kb_u", "btn_ps_options", "btn_xb_menu", "btn_gc_start", "btn_kb_enter"})
     image(n);
   for (int p = 0; p < 2; ++p)
@@ -384,14 +384,15 @@ void coop_panel(ImDrawList* dl, const AuroraRecompMenu& m, ImVec2 ds, double now
   }
 }
 
-// Opening from the panel: the east face button on any controller, or the keyboard's GameCube X key.
-bool coop_open_pressed(const AuroraCoopState& st) {
+// Opening from the panel: GameCube X (east) or Xbox X / PS Square (west), or keyboard X key.
+bool coop_open_pressed(const AuroraRecompMenu& m, const AuroraCoopState& st) {
+  const SDL_GamepadButton btn = pad_style(m, st) >= 2 ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_EAST;
   bool any = false;
   for (int k = 0; k < 4; ++k) {
     bool held = false;
     if (k < st.pads)
       if (SDL_Gamepad* g = SDL_GetGamepadFromID(static_cast<SDL_JoystickID>(st.pad_id[k])); g != nullptr)
-        held = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_EAST);
+        held = SDL_GetGamepadButton(g, btn);
     any |= held && !g_coopPrevX[k];
     g_coopPrevX[k] = held;
   }
@@ -493,9 +494,8 @@ void coop_input(const AuroraRecompMenu* mp, double now, const std::function<void
       set_open(mp, false);
     return;
   }
-  if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
-               ImGuiKey_GamepadBack},
-              false)) {
+  const ImGuiKey pad_back = (mp != nullptr && pad_back_style(*mp) >= 2) ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceLeft;
+  if (pressed({ImGuiKey_Escape, pad_back, ImGuiKey_Backspace, ImGuiKey_F1, ImGuiKey_GamepadBack}, false)) {
     start_close();  // nothing changes
     return;
   }

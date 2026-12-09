@@ -270,7 +270,12 @@ void SiLatchPads() {
             continue;
         }
         const DolPadState& p = pads[ch];
-        const uint32_t buttons = (p.button & 0x1F7Fu);
+        uint32_t buttons = (p.button & 0x1F7Fu);
+        if (!StageLoaded() && MenuEastIsBackForPort(ch)) {
+            const uint32_t b = buttons & 0x0200u;
+            const uint32_t x = buttons & 0x0400u;
+            buttons = (buttons & ~0x0600u) | (x >> 1) | (b << 1);
+        }
         g_si_in_h[ch] = (buttons << 16) | 0x00800000u | ((uint32_t)(uint8_t)(p.stick_x + 128) << 8) |
                         (uint8_t)(p.stick_y + 128);
         g_si_in_l[ch] = ((uint32_t)(uint8_t)(p.substick_x + 128) << 24) |

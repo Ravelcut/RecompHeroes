@@ -61,7 +61,7 @@ constexpr uint32_t kSeCursor = 0xE007u, kSeDecide = 0xE008u;
 constexpr uint32_t kPadPorts = 0x802408F8u;  // controller port of player 1 / player 2
 constexpr uint32_t kPadState = 0x8029BBD0u;  // pad state per port (0x4C bytes): +0x48 repeat record, +0x50 pressed
 constexpr uint32_t kTxdDict = 0x8042C3F0u;   // the stage HUD texture dictionary (game_disp)
-constexpr uint32_t kDown = 4u, kUp = 8u, kStart = 0x1000u;
+constexpr uint32_t kDown = 4u, kUp = 8u, kA = 0x100u, kB = 0x200u, kX = 0x400u, kStart = 0x1000u;
 constexpr int kExtraRows = 29;  // rows the box art gains: the game's spacing between its lines
 
 // ---- The art ----
@@ -626,7 +626,7 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
     if (busy || g_cur.swallow > 0) {
         if (g_cur.swallow > 0)
             --g_cur.swallow;
-        sh::Write32(pad + 0x50u, sh::Read32(pad + 0x50u) & ~kStart);
+        sh::Write32(pad + 0x50u, sh::Read32(pad + 0x50u) & ~(kStart | kA | kB | kX));
     } else {
         const int before = g_cur.sel;
         if (Dir(ctx, base, pad + 0x48u, kDown)) {
@@ -645,12 +645,27 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
         if (g_cur.sel != before)
             Sound(ctx, base, kSeCursor);
         const uint32_t pressed = sh::Read32(pad + 0x50u);
-        if (g_cur.sel == 2 && (pressed & kStart) != 0u) {
-            // Options: the game must not see this START (its cursor is on Quit).
-            sh::Write32(pad + 0x50u, pressed & ~kStart);
-            Sound(ctx, base, kSeDecide);
-            aurora_pcmenu_request_open();
-            g_cur.wait_open = 30;
+        const uint32_t kBack = sh::MenuEastIsBackForPort(port) ? kX : kB;
+        if ((pressed & kStart) != 0u) {
+            if (fresh) {
+                sh::Write32(pad + 0x50u, pressed & ~kStart);
+            } else {
+                g_cur.sel = 0;
+                sh::Write32(pad + 0x50u, (pressed & ~(kA | kBack)) | kStart);
+            }
+        } else if ((pressed & kBack) != 0u) {
+            g_cur.sel = 0;
+            sh::Write32(pad + 0x50u, (pressed & ~(kA | kBack)) | kStart);
+        } else if ((pressed & kA) != 0u) {
+            if (g_cur.sel == 2) {
+                // Options: the game must not see this confirm (its cursor is on Quit).
+                sh::Write32(pad + 0x50u, pressed & ~(kA | kStart));
+                Sound(ctx, base, kSeDecide);
+                aurora_pcmenu_request_open();
+                g_cur.wait_open = 30;
+            } else {
+                sh::Write32(pad + 0x50u, (pressed & ~kA) | kStart);
+            }
         }
     }
     g_cur.written = g_cur.sel == 3 ? 2u : uint32_t(g_cur.sel);
