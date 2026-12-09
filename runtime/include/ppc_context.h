@@ -289,12 +289,17 @@ PPC_FORCEINLINE double ppc_fres(double v) { return ppc_round_single(1.0 / v); }
 PPC_FORCEINLINE double ppc_frsqrte(double v) { return 1.0 / std::sqrt(v); }
 
 // Quantized paired-single load/store (psq_l / psq_st) per GQR.
+// 2^e as a float for the GQR scale range (e in -32..32): a power of two is exact, so x * ppc_pow2f(e)
+// gives the same correctly rounded value as std::ldexp(x, e) without the libm call (~1.3 % of the
+// game thread in levels).
+PPC_FORCEINLINE float ppc_pow2f(int32_t e) { return std::bit_cast<float>((uint32_t)(127 + e) << 23); }
 PPC_FORCEINLINE float ppc_dequant(uint8_t* base, uint32_t ea, uint32_t type, int32_t scale) {
+    const float k = ppc_pow2f(-scale);
     switch (type) {
-    case 4: return std::ldexp((float)ppc_ld8(base, ea), -scale);
-    case 5: return std::ldexp((float)ppc_ld16(base, ea), -scale);
-    case 6: return std::ldexp((float)(int8_t)ppc_ld8(base, ea), -scale);
-    case 7: return std::ldexp((float)(int16_t)ppc_ld16(base, ea), -scale);
+    case 4: return (float)ppc_ld8(base, ea) * k;
+    case 5: return (float)ppc_ld16(base, ea) * k;
+    case 6: return (float)(int8_t)ppc_ld8(base, ea) * k;
+    case 7: return (float)(int16_t)ppc_ld16(base, ea) * k;
     default: return std::bit_cast<float>(ppc_ld32(base, ea));
     }
 }
@@ -327,7 +332,7 @@ PPC_FORCEINLINE T ppc_quant_clamp(float v, float lo, float hi) {
 
 PPC_FORCEINLINE void ppc_quant_store(uint8_t* base, uint32_t ea, uint32_t type, int32_t scale,
                                      double value) {
-    const float v = std::ldexp((float)value, scale);
+    const float v = (float)value * ppc_pow2f(scale);
     switch (type) {
     case 4: ppc_st8(base, ea, ppc_quant_clamp<uint8_t>(v, 0.0f, 255.0f)); break;
     case 5: ppc_st16(base, ea, ppc_quant_clamp<uint16_t>(v, 0.0f, 65535.0f)); break;
