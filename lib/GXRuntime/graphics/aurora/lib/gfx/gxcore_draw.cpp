@@ -1201,6 +1201,16 @@ static Range push_vs_constants(const gxc::VertexShaderConstants* vs, bool storag
   return storage ? push_uniform_strided(bytes, sizeof(*vs), kVsStride) : push_uniform(bytes, sizeof(*vs));
 }
 
+// submit_draw_plan_vs: the plan's VS constants replaced by these for that submit.
+static const gxc::VertexShaderConstants* g_vsOverride = nullptr;
+
+bool submit_draw_plan_vs(const gxc::DrawPlan& plan, const gxc::VertexShaderConstants& vs) {
+  g_vsOverride = &vs;
+  const bool ok = submit_draw_plan(plan);
+  g_vsOverride = nullptr;
+  return ok;
+}
+
 bool submit_draw_plan(const gxc::DrawPlan& plan) {
   if (!gxc::g_prof_on)
     return submit_draw_plan_impl(plan);
@@ -1909,13 +1919,13 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     s_haveVs = s_havePs = false;
   }
   Range uniformRange;
-  if (s_haveVs && s_lastVsStorage == vsStorage &&
-      std::memcmp(&s_lastVs, &plan.constants, sizeof(plan.constants)) == 0) {
+  const gxc::VertexShaderConstants& vsc = g_vsOverride != nullptr ? *g_vsOverride : plan.constants;
+  if (s_haveVs && s_lastVsStorage == vsStorage && std::memcmp(&s_lastVs, &vsc, sizeof(vsc)) == 0) {
     uniformRange = s_lastVsRange;
   } else {
-    uniformRange = push_vs_constants(&plan.constants, vsStorage);
+    uniformRange = push_vs_constants(&vsc, vsStorage);
     s_lastVsStorage = vsStorage;
-    std::memcpy(&s_lastVs, &plan.constants, sizeof(plan.constants));
+    std::memcpy(&s_lastVs, &vsc, sizeof(vsc));
     s_lastVsRange = uniformRange;
     s_haveVs = true;
   }

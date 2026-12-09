@@ -1507,15 +1507,17 @@ void draw_first(float alpha) {
         if (blends(e))
             set_blend_masks(e);  // for this present and the in-between ones
         if (blend_on && blends(e)) {
-            const gxc::VertexShaderConstants latest = e.plan.constants;
-            blend_entry(e.plan.constants, e, latest, alpha);
+            // Blended into a copy submitted in place of the plan's (the plan keeps the latest ones;
+            // before: blended in the plan, then the latest copied back, 2.3 KB twice per draw).
+            static gxc::VertexShaderConstants s_blended;
+            s_blended = e.plan.constants;
+            blend_entry(s_blended, e, e.plan.constants, alpha);
             e.vlerp = e.morph && morph_verts(g_lv, e, alpha);
             if (e.vlerp)
                 e.plan.vertices.swap(g_lv);
-            aurora::gfx::gxcore::submit_draw_plan(e.plan);
+            aurora::gfx::gxcore::submit_draw_plan_vs(e.plan, s_blended);
             if (e.vlerp)
                 e.plan.vertices.swap(g_lv);
-            e.plan.constants = latest;
         } else {
             aurora::gfx::gxcore::submit_draw_plan(e.plan);
         }

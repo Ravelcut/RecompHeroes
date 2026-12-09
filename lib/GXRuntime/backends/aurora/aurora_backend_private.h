@@ -24,6 +24,7 @@
 #if GXRUNTIME_HAS_AURORA_RECOMP
 namespace aurora::gfx::gxcore {
 bool submit_draw_plan(const gxruntime::gxcore::DrawPlan& plan);
+bool submit_draw_plan_vs(const gxruntime::gxcore::DrawPlan& plan, const gxruntime::gxcore::VertexShaderConstants& vs);
 void copy_efb_to_texture(const gxruntime::gxcore::EfbCopyCommand& cmd);
 void reset_texture_cache();
 }
