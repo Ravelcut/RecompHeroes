@@ -969,11 +969,9 @@ Layout make_layout(const AuroraRecompMenu& m, ImVec2 ds) {
 }
 
 // ---- Button prompts: the last device used, in the button_style setting's look ----
-// style: 0 keyboard, 1 GameCube, 2 Xbox, 3 PlayStation. Positional pad mapping (aurora pad.cpp):
-// south = A, west = B (back, as in the game's menus), east = X, north = Y (help).
-int prompt_style(const AuroraRecompMenu& m) {
-  if (!g_pad)
-    return 0;
+// style: 0 keyboard, 1 GameCube, 2 Xbox, 3 PlayStation. GameCube menus use West (B) as Back;
+// Xbox/PlayStation menus use East (Xbox B / PS Circle) as Back.
+int pad_back_style(const AuroraRecompMenu& m) {
   const int s = m.button_style != nullptr ? *m.button_style : 0;
   if (s >= 1 && s <= 3)
     return s;
@@ -989,6 +987,12 @@ int prompt_style(const AuroraRecompMenu& m) {
   default:
     return 1;
   }
+}
+
+int prompt_style(const AuroraRecompMenu& m) {
+  if (!g_pad)
+    return 0;
+  return pad_back_style(m);
 }
 
 const char* shoulder_label(int style, bool right) {
@@ -1023,11 +1027,10 @@ float face_icon(ImDrawList* dl, ImVec2 c, float r, int style, bool help, ImU32 c
       dl->AddTriangle(ImVec2(c.x, c.y - a), ImVec2(c.x + a * 0.95f, c.y + a * 0.62f),
                       ImVec2(c.x - a * 0.95f, c.y + a * 0.62f), col, th);
     } else {
-      const float a = r * 0.42f;
-      dl->AddRect(ImVec2(c.x - a, c.y - a), ImVec2(c.x + a, c.y + a), col, 0.f, 0, th);
+      dl->AddCircle(c, r * 0.44f, col, 32, th);
     }
   } else {
-    const char* l = style == 2 ? (help ? "Y" : "X") : (help ? "Y" : "B");
+    const char* l = style == 2 ? (help ? "Y" : "B") : (help ? "Y" : "B");
     const float k = r / 11.f;
     text(dl, ImVec2(c.x - text_w(l, k) * 0.5f, c.y - mid_off(k)), k, col, l, false);
   }
@@ -1070,8 +1073,8 @@ const char* btn_name(int style, int which) {
   static const char* const kNames[4][4] = {
       {"btn_kb_q", "btn_kb_e", "btn_kb_i", "btn_kb_esc"},
       {"btn_gc_l", "btn_gc_r", "btn_gc_y", "btn_gc_b"},
-      {"btn_xb_lb", "btn_xb_rb", "btn_xb_y", "btn_xb_x"},
-      {"btn_ps_l1", "btn_ps_r1", "btn_ps_triangle", "btn_ps_square"},
+      {"btn_xb_lb", "btn_xb_rb", "btn_xb_y", "btn_xb_b"},
+      {"btn_ps_l1", "btn_ps_r1", "btn_ps_triangle", "btn_ps_circle"},
   };
   return kNames[std::clamp(style, 0, 3)][std::clamp(which, 0, 3)];
 }
@@ -1275,7 +1278,7 @@ void draw(const AuroraRecompMenu* mp) {
       const AuroraCoopState st = coop_state();
       bool testOpen = false;
       coop_test(mp, st, now, &testOpen);
-      const bool press = coop_open_pressed(st);
+      const bool press = coop_open_pressed(m, st);
       if (st.panel && (press || testOpen) && !g_unblock) {
         coop_begin(mp, now);
         return;
@@ -1354,15 +1357,14 @@ void draw(const AuroraRecompMenu* mp) {
     set_open(mp, false);
   };
 
-  // Input: pad, keyboard. Back (west face button, as in the game's menus: GameCube B, PS square),
-  // also east, Esc, Backspace, F1, SELECT.
+  // Input: pad, keyboard. Back (GameCube west B, Xbox/PS east B/Circle), also Esc, Backspace,
+  // F1, SELECT.
   if (g_coop) {
     if (!g_closing)
       coop_input(mp, now, start_close);
   } else if (!g_closing) {
-    if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
-                 ImGuiKey_GamepadBack},
-                false)) {
+    const ImGuiKey pad_back = pad_back_style(m) >= 2 ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceLeft;
+    if (pressed({ImGuiKey_Escape, pad_back, ImGuiKey_Backspace, ImGuiKey_F1, ImGuiKey_GamepadBack}, false)) {
       start_close();
     } else if (pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp}, false)) {
       switch_cat(-1);
