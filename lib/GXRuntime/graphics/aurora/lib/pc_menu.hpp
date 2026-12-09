@@ -43,7 +43,7 @@ extern "C" struct AuroraRecompMenu {
   int* hud_layout;            // HUD mode 0 4:3, 1 16:10, 2 16:9 (replaces the hud_wide choice); null = hud_wide
   int* keyboard_player;       // keyboard on player 1 or 2; null = hidden
   bool* two_player_60;        // Otros: 2P split screen at 60 FPS; null = hidden
-  bool* nitpick_team_blast_homing;  // Nitpick: allow homing attack on floating Team Blast capsules
+  bool* nitpick_team_blast_homing;  // Nitpick: allow homing attack on Team Blast capsules
 };
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with

@@ -183,7 +183,7 @@ const char kDefaultIni[] =
     "; nitpick_ring_lod: los anillos lejanos mantienen el modelo completo\n"
     ";   (el juego los cambia por un modelo de pocos poligonos a partir de cierta distancia)\n"
     "nitpick_ring_lod = false\n"
-    "; nitpick_team_blast_homing: permite atacar con Homing Attack a las capsulas flotantes de Team Blast\n"
+    "; nitpick_team_blast_homing: permite atacar con Homing Attack a las capsulas de Team Blast\n"
     "nitpick_team_blast_homing = false\n"
     "; two_player_60fps: modo 2 jugadores (pantalla partida) a 60 FPS (el juego: 30)\n"
     "two_player_60fps = true\n"

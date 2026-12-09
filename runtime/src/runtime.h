@@ -163,7 +163,7 @@ struct Settings {
     // Nitpicks: quirks of the original game, smoothed only on request (default off = original).
     bool nitpick_team_select = false;  // team select characters complete from their first frame
     bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
-    bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack floating Team Blast capsules
+    bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
     bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
     bool show_fps = true;      // FPS counter, top-left
     int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
