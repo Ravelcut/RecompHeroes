@@ -3091,8 +3091,10 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
       s_have_row0 = s_have_row1 = s_have_col0 = s_have_col1 = false;
     s_main_seen = g_hud_frame;
     const std::uint32_t a = plan.tex_address & 0x1FFFFFFFu;
+    bool is_row0 = false;
     if (plan.opt_role == kMainTab) {
       if (a == (g_main_exit.tabs[0] & 0x1FFFFFFFu) || a == (g_main_exit.tabs[1] & 0x1FFFFFFFu)) {
+        is_row0 = true;
         s_row0_cy = plan.opt_cy;
         s_have_row0 = true;
         s_col0_cx = plan.opt_cx;
@@ -3103,6 +3105,7 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
         s_col0_cx = plan.opt_cx;
         s_have_col0 = true;
       } else {
+        is_row0 = true;
         s_row0_cy = plan.opt_cy;
         s_have_row0 = true;
         s_col1_cx = plan.opt_cx;
@@ -3120,15 +3123,16 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
       row_step = h * 0.92f;
     const float mid_cx = (s_have_col0 && s_have_col1) ? 0.5f * (s_col0_cx + s_col1_cx) : 0.f;
     const float opt_cx = s_have_col1 ? s_col1_cx : plan.opt_cx;
-    const float lift = 0.35f * row_step;
+    const float lift_row0 = 0.06f * row_step;
+    const float lift_row1 = 0.26f * row_step;
     const float exit_dx = mid_cx - opt_cx;
-    const float exit_dy = lift - row_step;
+    const float exit_dy = lift_row1 - 0.80f * row_step;
     if (plan.opt_role == kMainTab) {
-      opt_move(plan, 0.f, lift);
+      opt_move(plan, 0.f, is_row0 ? lift_row0 : lift_row1);
     } else if (plan.opt_role == kMainOpt) {
       DrawPlan exit_card = plan;
       opt_move(exit_card, exit_dx, exit_dy);
-      opt_move(plan, 0.f, lift);
+      opt_move(plan, 0.f, lift_row1);
       if (g_main_exit.sel == 4) {
         if (g_opt_tex[6].h != 0u)
           opt_set_custom(plan, 6u);
@@ -3141,8 +3145,10 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
     } else {
       if (g_main_exit.sel == 4)
         opt_move(plan, exit_dx, exit_dy);
+      else if (g_main_exit.sel == 0 || g_main_exit.sel == 2)
+        opt_move(plan, 0.f, lift_row0);
       else
-        opt_move(plan, 0.f, lift);
+        opt_move(plan, 0.f, lift_row1);
     }
     break;
   }

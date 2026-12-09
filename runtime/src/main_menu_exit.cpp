@@ -3,12 +3,12 @@
 // Sonic Heroes' Main Menu lays out 4 folder-tab cards (266x116) in a 2x2 grid:
 //   [0: 1P PLAY]   [2: EXTRA]
 //   [1: 2P PLAY]   [3: OPTIONS]
-// fn_1_45A4 runs the per-frame top-level cursor (obj+0x80) and button actions, while fn_1_4D50 is
-// ADV_MAINMENU::OnExec (obj+0x28 state). Here we wrap fn_1_45A4 so pressing Down on either lower
-// card (1 or 3) moves to a 5th state (Exit, sel=4) while keeping the game's underlying cursor on 3
-// (or 1) so the game stays idle; Up returns to the previous lower card, A/START plays the decide
-// sound and performs a clean shutdown (MemoryCardFlush + ClearCachesOnExit + ExitNow), B cancels back
-// to the title screen as usual, and Y (help) is ignored on Exit.
+// fn_1_47D8 runs the per-frame top-level cursor (obj+0x90, grid obj+0x2C4, group 4), while
+// fn_1_4D50 is ADV_MAINMENU::OnExec (obj+0x28 state). Here we wrap fn_1_47D8 so pressing Down on
+// either lower card (1 or 3) moves to a 5th state (Exit, sel=4) while keeping the game's
+// underlying cursor on 3 (or 1) so the game stays idle; Up returns to the previous lower card,
+// A/START plays the decide sound and performs a clean shutdown (MemoryCardFlush + ClearCachesOnExit
+// + ExitNow), B cancels back to the title screen as usual, and Y (help) is ignored on Exit.
 //
 // Art is synthesized at startup from the user's own adv_mainmenu.one (nothing of the disc is
 // shipped): letters from EXTRA / OPTIONS / CHALLENGE / SUPER HARD are copied onto a blanked pill
@@ -56,10 +56,10 @@ bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out);
 PPC_EXTERN_FUNC(sub_800A92E0);  // pad repeat/edge direction query
 PPC_EXTERN_FUNC(sub_800A9398);  // pad action query: 1=B, 2=A/START, 3=Y
 PPC_EXTERN_FUNC(sub_800B52E8);  // sound manager PlaySE
-PPC_EXTERN_FUNC(sub_90004028);  // ADV_MAINMENU back to Title
 PPC_EXTERN_FUNC(sub_90004114);  // ADV_MAINMENU group commit (fn_1_4028)
 PPC_EXTERN_FUNC(sub_90004144);  // ADV_MAINMENU cursor animation select (fn_1_4058)
 PPC_EXTERN_FUNC(sub_900043C4);  // ADV_MAINMENU advance frame animation (fn_1_42D8)
+PPC_EXTERN_FUNC(sub_900117F0);  // cursor glow helper (called by fn_1_47D8 after fn_1_4028)
 PPC_EXTERN_FUNC(sub_90011ACC);  // cursor grid SetById
 
 namespace {
@@ -176,24 +176,28 @@ void Sound(PPCContext& ctx, uint8_t* base, uint32_t se) {
 void SelectCard(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t cell) {
     {
         Frame f(ctx);
-        ctx.r[3] = obj + 0x94u, ctx.r[4] = cell;
+        ctx.r[3] = obj + 0x2C4u, ctx.r[4] = cell;
         sub_90011ACC(ctx, base);
     }
     {
         Frame f(ctx);
-        ctx.r[3] = obj, ctx.r[4] = 0u, ctx.r[5] = cell;
+        ctx.r[3] = obj, ctx.r[4] = 4u, ctx.r[5] = cell;
         sub_90004144(ctx, base);
     }
     {
         Frame f(ctx);
-        ctx.r[3] = obj, ctx.r[4] = 0u;
+        ctx.r[3] = obj, ctx.r[4] = 4u;
         sub_90004114(ctx, base);
+    }
+    {
+        Frame f(ctx);
+        sub_900117F0(ctx, base);
     }
 }
 
 void AdvanceAnim(PPCContext& ctx, uint8_t* base, uint32_t obj) {
     Frame f(ctx);
-    ctx.r[3] = obj, ctx.r[4] = 0u;
+    ctx.r[3] = obj, ctx.r[4] = 4u;
     sub_900043C4(ctx, base);
 }
 
@@ -356,13 +360,15 @@ void hook_fn_1_4D50(PPCContext& ctx, uint8_t*) {
     }
     const uint32_t obj = ctx.r[3];
     const uint32_t state = sh::Read32(obj + 0x28u);
+    const uint32_t next_state = sh::Read32(obj + 0x60u);
     if (state != g_last_state) {
-        if (state != 6u || g_last_state == 6u)
+        if (state != 5u)
             g_on_exit = false;
         g_last_state = state;
     }
     const int lang = std::clamp(sh::g_settings.language, 0, 4);
-    const bool top_level = (state < 5u || state == 6u || state == 7u);
+    const bool top_level = (state == 5u) || (state == 1u && (next_state == 5u || next_state == 10u)) ||
+                           (state == 2u) || (state == 10u) || (state == 14u);
     if (!top_level || !g_art_ok[lang]) {
         gxc::g_main_exit.frame = 0u;
         return;
@@ -372,13 +378,13 @@ void hook_fn_1_4D50(PPCContext& ctx, uint8_t*) {
         return;
     }
     SyncLanguageTextures(lang);
-    gxc::g_main_exit.sel = g_on_exit ? 4 : int(sh::Read32(obj + 0x80u));
+    gxc::g_main_exit.sel = g_on_exit ? 4 : int(sh::Read32(obj + 0x90u));
     gxc::g_main_exit.frame = gxc::g_hud_frame != 0u ? gxc::g_hud_frame : 1u;
 }
 
-// fn_1_45A4: ADV_MAINMENU top-level cursor handler (state 6).
-PPC_EXTERN_FUNC(sub_90004690_orig);
-void wrap_fn_1_45A4(PPCContext& ctx, uint8_t* base) {
+// fn_1_47D8: ADV_MAINMENU top-level Main Menu cursor handler (state 5).
+PPC_EXTERN_FUNC(sub_900048C4_orig);
+void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     if (g_exit_frames > 0)
         return;
 
@@ -388,12 +394,12 @@ void wrap_fn_1_45A4(PPCContext& ctx, uint8_t* base) {
     const int lang = std::clamp(sh::g_settings.language, 0, 4);
     if (!g_art_ok[lang] || gxc::g_main_exit.opt_u == 0u) {
         g_on_exit = false;
-        sub_90004690_orig(ctx, base);
+        sub_900048C4_orig(ctx, base);
         return;
     }
 
     if (!g_on_exit) {
-        const int game_sel = int(sh::Read32(obj + 0x80u));
+        const int game_sel = int(sh::Read32(obj + 0x90u));
         if ((game_sel == 1 || game_sel == 3) && Dir(ctx, base, kDown)) {
             g_prev_col = game_sel;
             g_on_exit = true;
@@ -407,8 +413,8 @@ void wrap_fn_1_45A4(PPCContext& ctx, uint8_t* base) {
             return;
         }
         ctx.r[3] = obj;
-        sub_90004690_orig(ctx, base);
-        gxc::g_main_exit.sel = int(sh::Read32(obj + 0x80u));
+        sub_900048C4_orig(ctx, base);
+        gxc::g_main_exit.sel = int(sh::Read32(obj + 0x90u));
         return;
     }
 
@@ -431,13 +437,12 @@ void wrap_fn_1_45A4(PPCContext& ctx, uint8_t* base) {
     if (btn == 2u) {  // A or START: confirm Exit
         Sound(ctx, base, kSeDecide);
         g_exit_frames = 18;
-    } else if (btn == 1u) {  // B: back to Title screen
+    } else if (btn == 1u) {  // B: back to Title screen (matches loc_90004A34 in fn_1_47D8)
         Sound(ctx, base, kSeCancel);
         g_on_exit = false;
         gxc::g_main_exit.sel = 0;
-        Frame f(ctx);
-        ctx.r[3] = obj;
-        sub_90004028(ctx, base);
+        sh::Write32(obj + 0x48u, 0u);
+        sh::Write32(obj + 0x2Cu, 2u);
     }
     ctx.r[30] = r30_saved;
     ctx.r[31] = r31_saved;
