@@ -120,6 +120,7 @@ bool g_game_done = false;
 std::atomic<bool> g_active{false};
 std::thread::id g_render_thread;
 unsigned long g_render_os_tid = 0;
+unsigned long g_present_os_tid = 0;  // SH_PROF ...:present
 unsigned long g_game_os_tid = 0;
 void (*g_present_callback)() = nullptr;
 std::int64_t (*g_retrace_source)() = nullptr;
@@ -527,6 +528,7 @@ namespace {
 void present_main() {
 #if defined(_WIN32)
     SetThreadDescription(GetCurrentThread(), L"SH present");
+    g_present_os_tid = GetCurrentThreadId();
 #endif
     static const int s_precise_us = [] {  // as on the render thread (SH_INTERP_PRECISE)
         const char* v = std::getenv("SH_INTERP_PRECISE");
@@ -592,6 +594,7 @@ void dol_aurora_set_retrace_source(long long (*source)(void)) {
 // OS thread id of the render thread (Windows; 0 elsewhere): the hang watchdog walks its stack.
 unsigned long dol_aurora_render_tid() { return gx_aurora::g_render_os_tid; }
 unsigned long dol_aurora_game_tid() { return gx_aurora::g_game_os_tid; }
+unsigned long dol_aurora_present_tid() { return gx_aurora::g_present_os_tid; }
 
 void dol_aurora_render_status(unsigned long long* beat, int* phase) {
     *beat = gx_aurora::g_render_beat.load(std::memory_order_relaxed);

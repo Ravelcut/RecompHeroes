@@ -48,6 +48,7 @@ extern "C" {
 extern "C" void dol_aurora_render_status(unsigned long long* beat, int* phase);  // aurora_gx_thread.cpp
 extern "C" unsigned long dol_aurora_render_tid();
 extern "C" unsigned long dol_aurora_game_tid();
+extern "C" unsigned long dol_aurora_present_tid();
 extern "C" unsigned long aurora_render_worker_tid();
 
 namespace sh {
@@ -292,9 +293,37 @@ void LogThreadStack(unsigned long tid, const char* tag = "render", bool ours_onl
 #endif
 
 #ifdef _WIN32
-// SH_PROF="start:secs[:game]": sampling profiler. From start (s after launch) for secs, every ms
-// the render (or game) thread is suspended and its stack walked; prof.txt gets the hottest
-// functions, self (top frame) and inclusive (anywhere in the first 24 frames).
+#ifdef SH_PGO_GEN
+extern "C" int __llvm_profile_write_file(void);
+#endif
+
+// Walks a suspended thread's stack with the OS unwind tables (no dbghelp, no allocation: StackWalk64
+// while the thread was suspended inside the heap or dbghelp could deadlock the sampler). Code without
+// unwind data (driver JIT, shader compilers) is taken for a leaf, which can lead the walk to a bad
+// stack address: the read faults are caught and the walk stops there (before, they killed the game
+// when the render thread was sampled in a level).
+static void SampleStack(CONTEXT ctx, DWORD64* pcs, int max) {
+    __try {
+        for (int n = 0; n < max && ctx.Rip != 0; ++n) {
+            pcs[n] = ctx.Rip;
+            DWORD64 base = 0;
+            PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
+            if (fe == nullptr) {  // leaf: return address on top of the stack
+                ctx.Rip = *reinterpret_cast<const DWORD64*>(ctx.Rsp);
+                ctx.Rsp += 8;
+            } else {
+                void* hd = nullptr;
+                DWORD64 ef = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fe, &ctx, &hd, &ef, nullptr);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+
+// SH_PROF="start:secs[:game|worker|present]": sampling profiler. From start (s after launch) for secs,
+// every ms the render (or game, render worker, present) thread is suspended and its stack walked;
+// prof.txt gets the hottest functions, self (top frame) and inclusive (anywhere in the first 24 frames).
 void StartSampler() {
     const char* env = std::getenv("SH_PROF");
     if (env == nullptr)
@@ -305,9 +334,13 @@ void StartSampler() {
         return;
     const bool game = std::strcmp(which, "game") == 0;
     const bool worker = std::strcmp(which, "worker") == 0;
-    std::thread([start, secs, game, worker] {
+    const bool present = std::strcmp(which, "present") == 0;
+    std::thread([start, secs, game, worker, present] {
         std::this_thread::sleep_for(std::chrono::milliseconds(int(start * 1000)));
-        const unsigned long tid = game ? dol_aurora_game_tid() : worker ? aurora_render_worker_tid() : dol_aurora_render_tid();
+        const unsigned long tid = game      ? dol_aurora_game_tid()
+                                  : worker  ? aurora_render_worker_tid()
+                                  : present ? dol_aurora_present_tid()
+                                            : dol_aurora_render_tid();
         HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
         if (th == nullptr)
             return;
@@ -324,23 +357,8 @@ void StartSampler() {
             if (SuspendThread(th) != (DWORD)-1) {
                 CONTEXT ctx{};
                 ctx.ContextFlags = CONTEXT_FULL;
-                if (GetThreadContext(th, &ctx)) {
-                    // Unwind with the OS tables (no dbghelp, no allocation): StackWalk64 while the
-                    // thread was suspended inside the heap or dbghelp could deadlock the sampler.
-                    for (int n = 0; n < 24 && ctx.Rip != 0; ++n) {
-                        pcs[n] = ctx.Rip;
-                        DWORD64 base = 0;
-                        PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
-                        if (fe == nullptr) {  // leaf: return address on top of the stack
-                            ctx.Rip = *reinterpret_cast<const DWORD64*>(ctx.Rsp);
-                            ctx.Rsp += 8;
-                        } else {
-                            void* hd = nullptr;
-                            DWORD64 ef = 0;
-                            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fe, &ctx, &hd, &ef, nullptr);
-                        }
-                    }
-                }
+                if (GetThreadContext(th, &ctx))
+                    SampleStack(ctx, pcs.data(), 24);
                 ResumeThread(th);
                 samples.push_back(pcs);
             }
@@ -766,6 +784,17 @@ static int RunGameImpl() {
     StartHangWatchdog();
 #ifdef _WIN32
     StartSampler();
+#endif
+#ifdef SH_PGO_GEN
+    // Instrumented build (SH_PGO_GEN): SH_PGO_DUMP=secs writes the profile then (LLVM_PROFILE_FILE);
+    // test runs end by being killed, before the runtime would write it at exit.
+    if (const char* e = std::getenv("SH_PGO_DUMP")) {
+        const double secs = std::atof(e);
+        std::thread([secs] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(int(secs * 1000)));
+            __llvm_profile_write_file();
+        }).detach();
+    }
 #endif
 
     std::filesystem::path game = exe_dir / "game";
