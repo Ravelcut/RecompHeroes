@@ -50,6 +50,7 @@ const char* SymbolName(uint32_t address);
 void ThreadsInit();
 void OptionsHexInit();                // PC hexagon art for the game's Options screen
 void PauseOptionsInit();              // pause menu Options line art (pause_options.cpp)
+void MainMenuExitInit();              // main menu Exit button art (main_menu_exit.cpp)
 void hle_OSSaveContextImpl(PPCContext& ctx);
 void hle_OSLoadContextImpl(PPCContext& ctx);
 // Per-fiber interrupt delivery frames (setjmp based).

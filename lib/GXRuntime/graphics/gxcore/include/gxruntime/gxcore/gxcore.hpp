@@ -78,7 +78,9 @@ extern unsigned g_watch_count;
 extern std::uint32_t g_opt_alive_frame;  // g_hud_frame when the options selection last ran
 extern bool g_opt_pc_selected;           // cursor on the PC hexagon
 // slot 0: icon (RGBA8), slot 1: title shown while the PC hexagon is selected,
-// slot 2: pause menu "Options" word, slot 3: pause menu box art one line taller.
+// slot 2: pause menu "Options" word, slot 3: pause menu box art one line taller,
+// slot 4: main menu Exit (unselected), slot 5: main menu Exit (selected),
+// slot 6: main menu Options (unselected, native language).
 // In-stage pause menu Options line (runtime pause_options.cpp): the game's box art and its
 // Restart / Quit words are recognised by their texel addresses (physical) while the game's pause
 // cursor runs; the box is drawn one line taller, "Options" in the Quit line, Quit one line lower.
@@ -89,6 +91,18 @@ struct PauseOpt {
   int sel = 0;                       // highlighted line: 0 Continue, 1 Restart, 2 Options, 3 Quit
 };
 extern PauseOpt g_pause_opt;
+// Main menu Exit button (runtime main_menu_exit.cpp): recognises the four main menu tabs and
+// selection outline by physical texel address, lifts the 2x2 grid slightly, and draws a centered
+// 5th Exit button underneath.
+struct MainExit {
+  std::uint32_t frame = 0;       // g_hud_frame when ADV_MAINMENU top-level last ran (0: inactive)
+  std::uint32_t tabs[6] = {};    // 0/1: 1P(u/s), 2/3: 2P(u/s), 4/5: EXTRA(u/s)
+  std::uint32_t opt_u = 0;       // OPTIONS unselected (main_007)
+  std::uint32_t opt_s = 0;       // OPTIONS selected (main_092)
+  std::uint32_t frames[2] = {};  // selection outline frames (main_022, main_027)
+  int sel = 0;                   // 0..3 game items, 4 Exit
+};
+extern MainExit g_main_exit;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
 // Same with a mip chain (art drawn smaller than its size, e.g. an HD icon): trilinear.
 void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);

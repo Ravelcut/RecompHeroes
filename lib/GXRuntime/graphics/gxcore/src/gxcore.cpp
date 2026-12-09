@@ -34,6 +34,7 @@ unsigned g_watch_count = 0;
 std::uint32_t g_opt_alive_frame = 0;
 bool g_opt_pc_selected = false;
 PauseOpt g_pause_opt;
+MainExit g_main_exit;
 namespace {
 // PE pixel format (BP 0x43 bits 0-2): only RGBA6_Z24 (1) keeps alpha in the EFB (Dolphin
 // EFBHasAlphaChannel). Never written = GXInit's RGB8_Z24.
@@ -55,7 +56,7 @@ struct OptTex {
   float scale = 1.f;  // texels per texel of the low-resolution art (HD art: 4)
   std::uint32_t levels = 1;  // mip levels stored back to back in gx
 };
-OptTex g_opt_tex[4];
+OptTex g_opt_tex[7];
 // Hexagon layout: everything moves left so the third upper hexagon fits (game's 4:3 NDC).
 constexpr float kOptLayoutDx = -0.10f;
 
@@ -88,7 +89,7 @@ void append_gx_rgba8(std::vector<std::uint8_t>& gx, const std::uint8_t* rgba, st
 
 void set_opt_texture_scaled(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba,
                             float scale) {
-  if (slot >= 4u || rgba == nullptr || w == 0u || h == 0u)
+  if (slot >= std::size(g_opt_tex) || rgba == nullptr || w == 0u || h == 0u)
     return;
   OptTex t;
   t.w = (w + 3u) & ~3u;
@@ -99,7 +100,7 @@ void set_opt_texture_scaled(unsigned slot, std::uint32_t w, std::uint32_t h, con
   g_opt_tex[slot] = std::move(t);
 }
 void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba) {
-  if (slot >= 4u || rgba == nullptr || w == 0u || h == 0u)
+  if (slot >= std::size(g_opt_tex) || rgba == nullptr || w == 0u || h == 0u)
     return;
   OptTex t;
   t.w = (w + 3u) & ~3u;
@@ -2165,6 +2166,35 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           plan.opt_cy = 0.5f * (ndcy_min + ndcy_max) * yz;
         }
       }
+      // Main menu Exit button (runtime main_menu_exit.cpp): 2x2 grid (1P/2P on left, Extra/Options
+      // on right) lifted slightly, with a 5th Exit card centered underneath.
+      if (hud && draw.texture.width != 0u && g_main_exit.frame != 0u && g_hud_frame - g_main_exit.frame <= 3u) {
+        const std::uint32_t a = draw.texture.address & 0x1FFFFFFFu;
+        std::uint8_t role = kOptNone;
+        for (int i = 0; i < 6; ++i) {
+          if (g_main_exit.tabs[i] != 0u && a == (g_main_exit.tabs[i] & 0x1FFFFFFFu)) {
+            role = kMainTab;
+            break;
+          }
+        }
+        if (role == kOptNone && ((g_main_exit.opt_u != 0u && a == (g_main_exit.opt_u & 0x1FFFFFFFu)) ||
+                                 (g_main_exit.opt_s != 0u && a == (g_main_exit.opt_s & 0x1FFFFFFFu)))) {
+          role = kMainOpt;
+        } else if (role == kOptNone &&
+                   ((g_main_exit.frames[0] != 0u && a == (g_main_exit.frames[0] & 0x1FFFFFFFu)) ||
+                    (g_main_exit.frames[1] != 0u && a == (g_main_exit.frames[1] & 0x1FFFFFFFu)))) {
+          role = kMainFrame;
+        }
+        if (role != kOptNone) {
+          plan.opt_role = role;
+          plan.opt_xs = xs;
+          plan.opt_left = xs * ndc_min + x_shift;
+          plan.opt_w = xs * (ndc_max - ndc_min);
+          plan.opt_h = (ndcy_max - ndcy_min) * yz;
+          plan.opt_cx = xs * 0.5f * (ndc_min + ndc_max) + x_shift;
+          plan.opt_cy = 0.5f * (ndcy_min + ndcy_max) * yz;
+        }
+      }
     }
     c.projection[0][0] = pr[0] * xs;
     c.projection[0][2] = pr[1] * xs - x_shift;
@@ -2748,6 +2778,8 @@ void opt_set(DrawPlan& p, const OptTexBind& b) {
 }
 // Our own RGBA8 art in place of the draw's texture (same sampler/TEV setup).
 bool opt_set_custom(DrawPlan& p, unsigned slot) {
+  if (slot >= std::size(g_opt_tex))
+    return false;
   const OptTex& t = g_opt_tex[slot];
   if (t.gx.empty())
     return false;
@@ -3049,6 +3081,71 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
     if (g_pause_opt.sel == 3 && g_pause_line > 0.f)
       opt_move(plan, 0.f, -g_pause_line);
     break;
+  case kMainTab:
+  case kMainOpt:
+  case kMainFrame: {
+    static std::uint32_t s_main_seen = ~0u;
+    static float s_row0_cy = 0.f, s_row1_cy = 0.f, s_col0_cx = 0.f, s_col1_cx = 0.f;
+    static bool s_have_row0 = false, s_have_row1 = false, s_have_col0 = false, s_have_col1 = false;
+    if (s_main_seen == ~0u || g_hud_frame - s_main_seen > 10u)
+      s_have_row0 = s_have_row1 = s_have_col0 = s_have_col1 = false;
+    s_main_seen = g_hud_frame;
+    const std::uint32_t a = plan.tex_address & 0x1FFFFFFFu;
+    if (plan.opt_role == kMainTab) {
+      if (a == (g_main_exit.tabs[0] & 0x1FFFFFFFu) || a == (g_main_exit.tabs[1] & 0x1FFFFFFFu)) {
+        s_row0_cy = plan.opt_cy;
+        s_have_row0 = true;
+        s_col0_cx = plan.opt_cx;
+        s_have_col0 = true;
+      } else if (a == (g_main_exit.tabs[2] & 0x1FFFFFFFu) || a == (g_main_exit.tabs[3] & 0x1FFFFFFFu)) {
+        s_row1_cy = plan.opt_cy;
+        s_have_row1 = true;
+        s_col0_cx = plan.opt_cx;
+        s_have_col0 = true;
+      } else {
+        s_row0_cy = plan.opt_cy;
+        s_have_row0 = true;
+        s_col1_cx = plan.opt_cx;
+        s_have_col1 = true;
+      }
+    } else if (plan.opt_role == kMainOpt) {
+      s_row1_cy = plan.opt_cy;
+      s_have_row1 = true;
+      s_col1_cx = plan.opt_cx;
+      s_have_col1 = true;
+    }
+    const float h = plan.opt_h > 0.f ? plan.opt_h : 0.35f;
+    float row_step = (s_have_row0 && s_have_row1) ? std::fabs(s_row0_cy - s_row1_cy) : h * 0.92f;
+    if (row_step < h * 0.5f || row_step > h * 2.0f)
+      row_step = h * 0.92f;
+    const float mid_cx = (s_have_col0 && s_have_col1) ? 0.5f * (s_col0_cx + s_col1_cx) : 0.f;
+    const float opt_cx = s_have_col1 ? s_col1_cx : plan.opt_cx;
+    const float lift = 0.35f * row_step;
+    const float exit_dx = mid_cx - opt_cx;
+    const float exit_dy = lift - row_step;
+    if (plan.opt_role == kMainTab) {
+      opt_move(plan, 0.f, lift);
+    } else if (plan.opt_role == kMainOpt) {
+      DrawPlan exit_card = plan;
+      opt_move(exit_card, exit_dx, exit_dy);
+      opt_move(plan, 0.f, lift);
+      if (g_main_exit.sel == 4) {
+        if (g_opt_tex[6].h != 0u)
+          opt_set_custom(plan, 6u);
+        if (opt_set_custom(exit_card, 5u))
+          observer(exit_card, user);
+      } else {
+        if (opt_set_custom(exit_card, 4u))
+          observer(exit_card, user);
+      }
+    } else {
+      if (g_main_exit.sel == 4)
+        opt_move(plan, exit_dx, exit_dy);
+      else
+        opt_move(plan, 0.f, lift);
+    }
+    break;
+  }
   default:
     break;
   }

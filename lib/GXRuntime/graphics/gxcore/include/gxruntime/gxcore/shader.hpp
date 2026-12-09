@@ -484,6 +484,9 @@ enum : std::uint8_t {
   kPauseHead,       // pause menu box art (drawn one line taller)
   kPauseQuit,       // pause menu Quit word ("Options" drawn in its place, Quit one line lower)
   kPauseBar,        // pause menu selection bar (one line lower while Quit is selected)
+  kMainTab,         // main menu 1P / 2P / Extra tab (lifted slightly)
+  kMainOpt,         // main menu Options tab (lifted slightly + centered Exit emitted below)
+  kMainFrame,       // main menu selection outline frame (lifted or moved onto Exit)
 };
 struct DrawPlan {
   bool ok = false;

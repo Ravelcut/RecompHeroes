@@ -128,6 +128,7 @@ void PcMenuInit() {
     gxc::g_watch_count = 2;
     OptionsHexInit();
     PauseOptionsInit();
+    MainMenuExitInit();
     MenuAssetsInit();
     ParseSetAt();
 }
