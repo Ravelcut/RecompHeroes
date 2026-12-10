@@ -2398,9 +2398,9 @@ void pump_body();
 // frame's first present is still to come (that goes first). SH_INTERP_PREPAIR=0: off (A/B).
 void try_pre_pair() {
     static const bool s_off = [] { const char* e = std::getenv("SH_INTERP_PREPAIR"); return e != nullptr && *e == '0'; }();
-    // Clock path only: with cadence (FIFO back-pressure, Linux under Xvfb) it cut the presents to a
-    // quarter (96 -> 26/s), cause not found yet.
-    if (s_off || cadence_on() || !g_cur->valid || g_first_pending)
+    // Cadence too: a 26 presents/s run under Linux/Xvfb (cadence) was the test machine (WSL with a full
+    // disk); three interleaved A/B pairs there were even (109 vs 109 presents/s, fewer full-slot skips).
+    if (s_off || !g_cur->valid || g_first_pending)
         return;
     // Nothing to present before the new frame (cadence waiting for it): any time is slack.
     const bool waiting = g_done && !(g_uncapped && !cadence_on());
