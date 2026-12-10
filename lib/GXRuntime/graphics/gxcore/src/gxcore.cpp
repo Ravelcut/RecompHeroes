@@ -2300,10 +2300,18 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
       row = bits(mat_idx_b, 6, 6 * (i - 4u));
       row_known = true;
     }
+    // An ST texgen (projection 0) reads only two rows: games load those as a 2x4 matrix
+    // (GXLoadTexMtxImm GX_MTX2x4, 8 words), so the third row may never have been written.
+    // Requiring it turned Sonic's shine matrix at the start of Ocean Palace into the identity
+    // (faint, patchy shine until the game loaded a 3x4 there).
     float rows[3][4];
     bool resolved = row_known;
-    for (std::uint32_t k = 0; k < 3u; ++k)
-      resolved = load_matrix_row(draw, row + k, rows[k]) && resolved;
+    const std::uint32_t used_rows = key.tex_gens[i].projection != 0u ? 3u : 2u;
+    for (std::uint32_t k = 0; k < 3u; ++k) {
+      const bool ok = load_matrix_row(draw, row + k, rows[k]);
+      if (k < used_rows)
+        resolved = ok && resolved;
+    }
     if (!resolved) {
       // Never-written matrix memory: pass raw ST through (identity) and
       // count it loudly instead of collapsing every UV to zero.
