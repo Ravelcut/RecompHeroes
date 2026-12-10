@@ -833,8 +833,8 @@ u32 PADRead(PADStatus* status) {
         yl = static_cast<Sint16>(-(yl + 1u) / 256u);
       }
 
-      status[i].stickX = static_cast<int8_t>(xl);
-      status[i].stickY = static_cast<int8_t>(yl);
+      status[i].stickX = static_cast<int8_t>(dominant_axis_value(xl, status[i].stickX, -127, 127));
+      status[i].stickY = static_cast<int8_t>(dominant_axis_value(yl, status[i].stickY, -127, 127));
 
       const auto xrPos = _get_axis_value(controller, PAD_AXIS_RIGHT_X_POS);
       const auto xrNeg = _get_axis_value(controller, PAD_AXIS_RIGHT_X_NEG);
@@ -861,8 +861,8 @@ u32 PADRead(PADStatus* status) {
         yr = static_cast<Sint16>(-(yr + 1u) / 256u);
       }
 
-      status[i].substickX = static_cast<int8_t>(xr);
-      status[i].substickY = static_cast<int8_t>(yr);
+      status[i].substickX = static_cast<int8_t>(dominant_axis_value(xr, status[i].substickX, -127, 127));
+      status[i].substickY = static_cast<int8_t>(dominant_axis_value(yr, status[i].substickY, -127, 127));
 
       Sint16 tl = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_L));
       Sint16 tr = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_R));

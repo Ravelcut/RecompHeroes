@@ -82,6 +82,8 @@ struct AuroraRecompMenu {
     bool* main_menu_save_files;
     bool* main_menu_exit;
     bool* main_menu_exit_confirm;
+    int* keyboard_preset;
+    bool* menu_keep_bgm;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 }
@@ -187,6 +189,8 @@ const char kDefaultIni[] =
     "; keyboard_player: jugador que maneja el teclado: 1, o 2 (teclado + mando = dos jugadores; el\n"
     ";                  mando pasa a ser el jugador 1). Con dos mandos, cada uno es un jugador.\n"
     "keyboard_player = 1\n"
+    "; keyboard_preset: distribucion de teclas: default (WASD + J/K/U/I) o legacy (PC 2004: flechas + Espacio/X/B/Y/Z/Shift/Ctrl)\n"
+    "keyboard_preset = default\n"
     "; buttons: iconos de botones: auto (segun el mando), gamecube, xbox o playstation\n"
     "buttons = auto\n"
     "; mods: carga la carpeta mods\\ (packs de texturas de Dolphin y archivos del disco)\n"
@@ -215,7 +219,9 @@ const char kDefaultIni[] =
     "; main_menu_exit: boton EXIT en el menu principal\n"
     "main_menu_exit = true\n"
     "; main_menu_exit_confirm: ventana de confirmacion antes de salir desde EXIT\n"
-    "main_menu_exit_confirm = true\n";
+    "main_menu_exit_confirm = true\n"
+    "; menu_keep_bgm: mantener la musica del menu dentro de Opciones y Archivos de guardado\n"
+    "menu_keep_bgm = true\n";
 
 std::string Trim(std::string s) {
     while (!s.empty() && isspace((unsigned char)s.back()))
@@ -372,6 +378,8 @@ void SettingsLoad(const std::filesystem::path& path) {
     s.hud_wide = s.hud_layout != 0;
     if (auto it = kv.find("keyboard_player"); it != kv.end())
         s.keyboard_player = std::atoi(it->second.c_str()) == 2 ? 2 : 1;
+    if (auto it = kv.find("keyboard_preset"); it != kv.end())
+        s.keyboard_preset = (it->second == "legacy" || it->second == "pc" || it->second == "1") ? 1 : 0;
     if (auto it = kv.find("pillarbox_2d"); it != kv.end())
         s.pillarbox_2d = ParseBool(it->second);
     if (auto it = kv.find("menus_4_3"); it != kv.end())
@@ -410,6 +418,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.main_menu_exit = ParseBool(it->second);
     if (auto it = kv.find("main_menu_exit_confirm"); it != kv.end())
         s.main_menu_exit_confirm = ParseBool(it->second);
+    if (auto it = kv.find("menu_keep_bgm"); it != kv.end())
+        s.menu_keep_bgm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
         s.pad_led = ParseBool(it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())
@@ -498,6 +508,7 @@ void SettingsSave() {
         {"directinput", s.directinput},
         {"hud", std::array<const char*, 3>{"4:3", "16:10", "16:9"}[std::clamp(s.hud_layout, 0, 2)]},
         {"keyboard_player", std::to_string(CoopIniKeyboardPlayer())},
+        {"keyboard_preset", s.keyboard_preset == 1 ? "legacy" : "default"},
         {"model_shine", s.model_shine ? "true" : "false"},
         {"hud_filter", s.hud_filter == 0 ? "original" : s.hud_filter == 2 ? "scale2x" : "bilinear"},
         {"texture_filter", s.texture_smooth ? "smooth" : "original"},
@@ -524,6 +535,7 @@ void SettingsSave() {
         {"main_menu_save_files", s.main_menu_save_files ? "true" : "false"},
         {"main_menu_exit", s.main_menu_exit ? "true" : "false"},
         {"main_menu_exit_confirm", s.main_menu_exit_confirm ? "true" : "false"},
+        {"menu_keep_bgm", s.menu_keep_bgm ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
     };
     std::vector<std::string> lines;
@@ -644,7 +656,8 @@ void SettingsApplyRenderer() {
                 &g_settings.keyboard_player, &g_settings.two_player_60, &g_settings.nitpick_team_blast_homing,
                 &g_settings.modern_hud, &SharedFontCount, &SharedFontName, &FontGet, &FontSet,
                 &g_settings.hold_b_skip_cutscene, &g_settings.cutscene_skip_prompt, &g_settings.skip_ending_credits,
-                &g_settings.main_menu_save_files, &g_settings.main_menu_exit, &g_settings.main_menu_exit_confirm};
+                &g_settings.main_menu_save_files, &g_settings.main_menu_exit, &g_settings.main_menu_exit_confirm,
+                &g_settings.keyboard_preset, &g_settings.menu_keep_bgm};
         aurora_set_recomp_menu(&menu);
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
         PcMenuInit();

@@ -151,6 +151,7 @@ struct Settings {
     int hud_layout = 0;        // HUD in levels: 0 = 4:3 (console), 1 = 16:10 area, 2 = 16:9 (window edges)
     bool modern_hud = false;   // Native screen-space modern HUD prototype (replaces 1P core GC HUD)
     int keyboard_player = 1;   // keyboard controls player 1 or 2 (2: keyboard + pad = two players)
+    int keyboard_preset = 0;   // 0 = Default (WASD + J/K/U/I), 1 = PC Legacy (Arrows + Space/X/B/Y/Z/Shift/Ctrl)
     bool two_player_60 = true;   // Otros: split screen (2P) at 60 FPS; off = the game's 30
     int music_volume = 100;    // per-category volumes 0..100 (times the master volume)
     int sfx_volume = 100;
@@ -178,6 +179,7 @@ struct Settings {
     bool main_menu_save_files = true;  // show SAVE FILES button under 2P PLAY in Main Menu
     bool main_menu_exit = true;        // show EXIT button in Main Menu
     bool main_menu_exit_confirm = true;  // show PC-style "Are you sure?" modal when EXIT is pressed
+    bool menu_keep_bgm = true;           // play SNG_SYS4.ADX inside Options & Save Files (instead of silence)
     bool show_fps = true;      // FPS counter, top-left
     int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
     bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select

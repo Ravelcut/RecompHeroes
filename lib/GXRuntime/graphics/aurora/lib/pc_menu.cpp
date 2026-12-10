@@ -297,6 +297,15 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                        Kind::Choice, [kp] { return *kp == 2 ? 1 : 0; }, [kp](int v) { *kp = v == 1 ? 2 : 1; },
                        {T("Jugador 1"), T("Jugador 2")}, 0, 0, 1});
   }
+  if (m.keyboard_preset != nullptr) {
+    auto [g, s] = integer(m.keyboard_preset);
+    ui.opts.push_back({T("Controles de teclado"),
+                       T("Elige la distribución de teclas. Predeterminado: WASD mover, J saltar, K acción, U/I cambiar "
+                       "líder, Q Team Blast, E/R cámara, TFGH mirar, Enter pausa. Clásico (PC): flechas mover, "
+                       "Espacio saltar, X acción, B/Y cambiar líder, Z Team Blast, Shift izq./der. cámara, Ctrl vista "
+                       "en primera persona, Enter pausa."),
+                       Kind::Choice, g, s, {T("Predeterminado"), T("Clásico (PC)")}, 0, 0, 1});
+  }
   cats.push_back(std::move(ui));
 
   Category snd{T("Sonido"), "sec_sound", {}};
@@ -411,7 +420,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     }
 
     // 3. Main Menu
-    if (m.main_menu_save_files != nullptr || m.main_menu_exit != nullptr || m.main_menu_exit_confirm != nullptr) {
+    if (m.main_menu_save_files != nullptr || m.main_menu_exit != nullptr || m.main_menu_exit_confirm != nullptr ||
+        m.menu_keep_bgm != nullptr) {
       Opt sub{T("Menú principal"), T("Personaliza los botones adicionales del menú principal."),
               Kind::Submenu, [] { return 0; }, [](int) {}, {}};
       if (m.main_menu_save_files != nullptr) {
@@ -431,6 +441,13 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         auto [g, s] = toggle(m.main_menu_exit_confirm);
         sub.sub.push_back({T("Confirmación al salir (EXIT)"),
                            T("Muestra una ventana preguntando si estás seguro antes de cerrar el juego desde el menú principal."),
+                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      if (m.menu_keep_bgm != nullptr) {
+        auto [g, s] = toggle(m.menu_keep_bgm);
+        sub.sub.push_back({T("Música en Opciones y Guardado"),
+                           T("Reproduce la música de Opciones y Archivos de guardado (como en PC) en lugar de "
+                             "silenciarla. La sala de audio sigue pausándola."),
                            Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
       }
       if (!sub.sub.empty())

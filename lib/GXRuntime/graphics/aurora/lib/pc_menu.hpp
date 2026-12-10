@@ -55,6 +55,8 @@ extern "C" struct AuroraRecompMenu {
   bool* main_menu_save_files;
   bool* main_menu_exit;
   bool* main_menu_exit_confirm;
+  int* keyboard_preset;
+  bool* menu_keep_bgm;
 };
 
 // On-screen cutscene skip prompt state (runtime/src/skip_intro.cpp).
