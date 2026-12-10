@@ -382,7 +382,12 @@ void StartSampler() {
             }
             return names.emplace(fn, nm).first->second;
         };
-        std::unordered_map<std::string, unsigned> self, incl, lines;
+        std::unordered_map<std::string, unsigned> self, incl, lines, under_self, under_child;
+        // SH_PROF_UNDER=<part of a function name>: also what the samples inside that function spend
+        // (their top frame) and its direct callees.
+        const char* under_env = std::getenv("SH_PROF_UNDER");
+        const std::string under = under_env != nullptr ? under_env : "";
+        unsigned under_n = 0;
         for (const auto& s : samples) {
             if (s[0] != 0) {
                 IMAGEHLP_LINE64 ln{};
@@ -393,6 +398,18 @@ void StartSampler() {
                     char key[300];
                     std::snprintf(key, sizeof key, "%s:%lu", f ? f + 1 : ln.FileName, ln.LineNumber);
                     ++lines[key];
+                }
+            }
+            if (!under.empty()) {
+                for (int i = 0; i < 24 && s[i] != 0; ++i) {
+                    DWORD64 fn = 0;
+                    if (name_of(s[i], fn).find(under) == std::string::npos)
+                        continue;
+                    ++under_n;
+                    DWORD64 f0 = 0;
+                    ++under_self[name_of(s[0], f0)];
+                    ++under_child[i > 0 ? name_of(s[i - 1], f0) : std::string("(propio)")];
+                    break;
                 }
             }
             std::vector<std::string> seen;
@@ -422,6 +439,12 @@ void StartSampler() {
         dump("propio", self);
         dump("inclusivo", incl);
         dump("lineas (propio)", lines);
+        if (!under.empty()) {
+            std::fprintf(out, "== bajo %s: %u muestras (%.2f%%)\n", under.c_str(), under_n,
+                         samples.empty() ? 0.0 : 100.0 * under_n / samples.size());
+            dump("bajo: propio", under_self);
+            dump("bajo: hijos directos", under_child);
+        }
         std::fclose(out);
     }).detach();
 }

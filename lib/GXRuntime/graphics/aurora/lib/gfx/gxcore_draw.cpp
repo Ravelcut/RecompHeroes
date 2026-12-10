@@ -1194,6 +1194,87 @@ bool geom_place(const gxc::DrawPlan& plan, Range& vertRange, Range& idxRange, bo
 } // namespace
 
 static bool submit_draw_plan_impl(const gxc::DrawPlan& plan);
+
+// Frame interpolation: the texel hashes of the next game frame's textures, worked out ahead on the
+// present thread (in the slack between two presents, prehash_plan) and taken by that frame's first
+// present (prehash_use) instead of hashing there: on 4 slow cores about a third of its submit time.
+namespace {
+struct PreHash {
+  uint64_t token;
+  uint64_t hash;
+};
+absl::flat_hash_map<uint64_t, PreHash> g_preHash;  // texel memo key -> hash
+uint64_t g_preToken = 0;  // the frame being hashed ahead
+uint64_t g_preUse = 0;    // the frame whose hashes the current submits may take (0: none)
+
+uint32_t mip_levels_of(uint32_t mode0, uint32_t mode1) {
+  const uint32_t minf = (mode0 >> 5) & 7u;
+  if (!(minf == 1u || minf == 2u || minf == 5u || minf == 6u))
+    return 1u;
+  return std::min(((mode1 >> 8) & 0xFFu) / 16u + 1u, 11u);
+}
+
+// The bytes resolve_texture_handle hashes: level 0 and the readable mip levels after it.
+uint32_t texel_span(uint32_t tsize, uint32_t format, uint32_t width, uint32_t height, uint32_t available,
+                    uint32_t levels) {
+  uint32_t level_count = 1;
+  uint32_t total = gx_level_size(format, width, height);
+  for (uint32_t l = 1; l < levels && l < 11u; ++l) {
+    const uint32_t lw = std::max(width >> l, 1u), lh = std::max(height >> l, 1u);
+    if (lw == 1u && lh == 1u && (width >> l) == 0u && (height >> l) == 0u)
+      break;
+    const uint32_t ls = gx_level_size(format, lw, lh);
+    if (total + ls > available)
+      break;
+    total += ls;
+    level_count = l + 1u;
+  }
+  if (level_count > 1u)
+    tsize = total;
+  return std::min(tsize, available);
+}
+
+uint64_t texel_memo_key(uint32_t address, uint32_t size, uint32_t format) {
+  return (uint64_t)address << 32 ^ (uint64_t)size << 4 ^ (uint64_t)format;
+}
+
+void prehash_one(uint32_t address, uint32_t tsize, uint32_t format, uint32_t width, uint32_t height,
+                 const void* data, uint32_t available, uint32_t levels) {
+  if (data == nullptr || g_efbCopyTextures.contains(address))
+    return;
+  const uint32_t size = texel_span(tsize, format, width, height, available, levels);
+  PreHash& p = g_preHash[texel_memo_key(address, size, format)];
+  if (p.token == g_preToken)
+    return;
+  p = {g_preToken, XXH3_64bits(data, size)};
+}
+} // namespace
+
+void prehash_begin() {
+  ++g_preToken;
+  if (g_preHash.size() > 65536)
+    g_preHash.clear();
+}
+
+void prehash_plan(const gxc::DrawPlan& plan) {
+  if (!plan.ok)
+    return;
+  if (plan.texmap_mask == 0u) {
+    if (plan.has_texture)
+      prehash_one(plan.tex_address, plan.tex_size, plan.tex_format, plan.tex_width, plan.tex_height,
+                  plan.tex_data, plan.tex_available, mip_levels_of(plan.tex_mode0, plan.tex_mode1));
+    return;
+  }
+  for (uint32_t t = 0; t < 8u; ++t) {
+    const gxc::PlanTexture& pt = plan.textures[t];
+    if ((plan.texmap_mask & (1u << t)) != 0u && pt.valid)
+      prehash_one(pt.address, pt.size, pt.format, pt.width, pt.height, pt.data, pt.available,
+                  mip_levels_of(pt.mode0, pt.mode1));
+  }
+}
+
+void prehash_use(bool on) { g_preUse = on ? g_preToken : 0; }
+
 // Constantes VS de un draw: en el búfer de uniformes con la alineación de uniformes (offset
 // dinámico) o, en modo storage, en un múltiplo de su tamaño (índice = offset / tamaño).
 static Range push_vs_constants(const gxc::VertexShaderConstants* vs, bool storage) {
@@ -1415,7 +1496,9 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     if (memo.frame == g_texHashFrame && g_texHashFrame != 0) {
       content_hash = memo.hash;
     } else {
-      content_hash = XXH3_64bits(bytes, size);
+      const auto pre = g_preUse != 0 ? g_preHash.find(memoKey) : g_preHash.end();
+      content_hash = pre != g_preHash.end() && pre->second.token == g_preUse ? pre->second.hash
+                                                                            : XXH3_64bits(bytes, size);
       memo = {g_texHashFrame, content_hash};
     }
     if (s_hashMemo.size() > 65536)

@@ -26,6 +26,10 @@ namespace aurora::gfx::gxcore {
 bool submit_draw_plan(const gxruntime::gxcore::DrawPlan& plan);
 bool submit_draw_plan_vs(const gxruntime::gxcore::DrawPlan& plan, const gxruntime::gxcore::VertexShaderConstants& vs);
 void copy_efb_to_texture(const gxruntime::gxcore::EfbCopyCommand& cmd);
+// Frame interpolation: texel hashes of the next game frame worked out ahead (gxcore_draw.cpp).
+void prehash_begin();
+void prehash_plan(const gxruntime::gxcore::DrawPlan& plan);
+void prehash_use(bool on);
 void reset_texture_cache();
 }
 #endif

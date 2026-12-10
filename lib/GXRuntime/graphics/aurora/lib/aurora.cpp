@@ -365,6 +365,13 @@ float g_sideBars = 0.f;  // black bars, fraction of the window width per side (v
 // g_sideBars comes from the game thread a few frames late (white EFB clear beside the first logo
 // frames when the logos come back from the main menu).
 const volatile std::uint32_t* g_logoCounter = nullptr;
+// Frame interpolation (aurora_light_present): an in-between present skips the ImGui frame when the
+// last one drew nothing (menu closed, no counter or bars). Its new_frame (SDL window and mouse queries
+// from this thread) and render cost about 0.2 ms a present on slow cores, 3 of every 4 presents at
+// 240. Keys still reach ImGui at the next game frame's first present (1/60 s). SH_IMGUI_EVERY=1: off.
+bool g_lightPresent = false;
+bool g_imguiSkipped = false;
+int g_imguiLastVerts = -1;
 
 AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexcept {
   g_windowThread = std::this_thread::get_id();
@@ -529,6 +536,9 @@ bool begin_frame() noexcept {
     }
   }
 
+  static const bool s_imguiEvery = std::getenv("SH_IMGUI_EVERY") != nullptr;
+  g_imguiSkipped = g_lightPresent && !s_imguiEvery && g_imguiLastVerts == 0 && g_sideBars <= 0.f && !g_fpsOverlay;
+  if (!g_imguiSkipped) {
   imgui::new_frame(window::get_window_size());
   if (g_sideBars > 0.f) {
     // Side bars of a 4:3 video in a wider window (the EFB clear there is not black).
@@ -559,6 +569,7 @@ bool begin_frame() noexcept {
     // (No startup hint: the user asked for the corner text about options / F11 to go.)
     pcmenu::draw(g_recompMenu);
   }
+  }
   if (!gfx::begin_frame()) {
     return false;
   }
@@ -571,7 +582,7 @@ void end_frame() noexcept {
 #ifdef AURORA_ENABLE_GX
   gx::fifo::drain();
   gfx::finish();
-  if (g_logoCounter != nullptr) {
+  if (g_logoCounter != nullptr && !g_imguiSkipped) {
     static std::uint32_t s_logoSeen = 0;
     static int s_logoHold = 0;  // frames the bars stay after the last logo draw
     static const int s_logoHoldMax = [] {
@@ -592,7 +603,11 @@ void end_frame() noexcept {
       }
     }
   }
-  auto imguiDrawData = imgui::freeze();
+  imgui::DrawData imguiDrawData;
+  if (!g_imguiSkipped) {
+    imguiDrawData = imgui::freeze();
+    g_imguiLastVerts = ImGui::GetDrawData() != nullptr ? ImGui::GetDrawData()->TotalVtxCount : -1;
+  }
 
   const auto& presentSource = webgpu::present_source();
   const auto viewport = webgpu::calculate_present_viewport(webgpu::g_graphicsConfig.surfaceConfiguration.width,
@@ -829,6 +844,7 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
 void aurora_shutdown() { aurora::shutdown(); }
 const AuroraEvent* aurora_update() { return aurora::update(); }
 bool aurora_begin_frame() { return aurora::begin_frame(); }
+void aurora_light_present(bool on) { aurora::g_lightPresent = on; }
 void aurora_end_frame() { aurora::end_frame(); }
 AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
 const char* aurora_get_gpu_info() {

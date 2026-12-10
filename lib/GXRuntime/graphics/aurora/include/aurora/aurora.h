@@ -130,6 +130,8 @@ AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config)
 void aurora_shutdown();
 const AuroraEvent* aurora_update();
 bool aurora_begin_frame();
+// Frame interpolation: the next begin_frame is an in-between present (may skip an empty ImGui frame).
+void aurora_light_present(bool on);
 void aurora_end_frame();
 
 void aurora_set_log_level(AuroraLogLevel level);

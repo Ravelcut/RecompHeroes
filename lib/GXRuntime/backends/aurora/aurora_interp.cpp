@@ -154,12 +154,24 @@ struct Frame {
 // it reached the renderer. That moment varies by a few ms with the game's and the renderer's work;
 // timed by it, a frame interval was cut short or held and then jumped: the picture moved in uneven
 // steps while the camera moved. A frame that arrives before its time waits as pending (g_pend).
-Frame g_f[4];
+Frame g_f[5];
 Frame* g_rec = &g_f[0];   // being recorded (game frame N+2)
 Frame* g_cur = &g_f[1];   // shown now (N), blended from g_prev
 Frame* g_prev = &g_f[2];  // the one before (N-1): blend source
 Frame* g_pend = nullptr;  // complete (N+1), waiting for its time
+// Present thread only: taken from g_pend and paired with g_cur ahead of its time (pre_pair), in the
+// slack between two presents; its promote is then only the rotation. A fifth frame lets the render
+// thread hand over the next one meanwhile without waiting.
+Frame* g_pre = nullptr;
 Frame* g_spare = &g_f[3];
+Frame* g_spare2 = &g_f[4];
+Frame* take_spare() {
+    Frame*& s = g_spare != nullptr ? g_spare : g_spare2;
+    Frame* f = s;
+    s = nullptr;
+    return f;
+}
+void give_spare(Frame* f) { (g_spare == nullptr ? g_spare : g_spare2) = f; }
 // Present thread: g_pend / g_spare (and the frame pointers while they change) are shared with the render
 // thread, which hands each recorded frame over in frame_complete.
 std::mutex g_fmx;
@@ -232,7 +244,11 @@ double g_prom_ms = 0, g_prom_max = 0;
 std::uint64_t g_prom_n = 0;
 // Measured cost (ms, moving average) of a game frame's first present (pairing + its draws) and of an
 // in-between one: the first starts early by the difference (lead_ms).
-double g_cost_first = 0, g_cost_prom = 0, g_cost_again = 0;
+double g_cost_first = 0, g_cost_prom = 0, g_cost_again = 0, g_cost_pair = 0, g_cost_prehash = 0;
+bool g_cur_prehashed = false;  // the shown frame's texel hashes were worked out ahead (prehash)
+bool g_pre_hashed = false;     // g_pre's texel hashes worked out (in a later slack than its pairing)
+double g_fp_ms[2] = {}, g_fp_n[2] = {};  // interp.log: first present ms without / with texel hashes ahead
+std::uint64_t g_prepair_n = 0, g_inline_pair_n = 0;  // interp.log: frames paired ahead / at their promote
 double sub_ms();
 double lead_ms();
 Clock::time_point g_last_present{};  // SH_WCYC: ciclos de draw_again por paridad
@@ -535,6 +551,25 @@ Affine g_cam_inv{};  // D^-1: a static object's matrix in the previous frame fro
 bool g_cam_ok = false;
 int g_cam_votes = 0;  // agreeing samples of the last estimate (SH_INTERP_JLOG)
 std::uint64_t g_cam_n = 0;  // frames with a camera estimate (interp.log)
+
+// What pairing leaves for the blend besides the new frame's entries: the camera estimate and the cut
+// flag. A frame paired ahead keeps its own until its promote (the shown frame still blends with its).
+struct PairState {
+    Affine cam, cam_inv;
+    bool cam_ok;
+    int cam_votes;
+    bool snap;
+};
+PairState pair_state() { return {g_cam, g_cam_inv, g_cam_ok, g_cam_votes, g_snap_frame}; }
+void set_pair_state(const PairState& s) {
+    g_cam = s.cam;
+    g_cam_inv = s.cam_inv;
+    g_cam_ok = s.cam_ok;
+    g_cam_votes = s.cam_votes;
+    g_snap_frame = s.snap;
+}
+PairState g_pre_ps{};
+const Frame* g_pre_with = nullptr;  // the frame g_pre was paired with (its previous one at promote)
 
 // A frame's blended draws (not copies) grouped by key: indices in draw order, in flat arrays. The
 // unordered_map of vectors it replaces (rebuilt every game frame, a node and a vector per key) was
@@ -1049,8 +1084,10 @@ void pair_frames() {
             g_static_n += (!e.copy && e.blend && e.prev < 0 && e.mprev < 0) ? 1u : 0u;
         }
     // Pieces of one object (consecutive draws with the same position matrix) blended from different
-    // matrices: a crack (#70). Counted for interp.log.
-    for (std::size_t i = 1; i < g_cur->n; ++i) {
+    // matrices: a crack (#70). Counted for interp.log only (with it off, a tenth of pairing for nothing:
+    // the previous frame's matrices read far apart in memory).
+    static const bool s_count_cracks = std::getenv("SH_INTERP_LOG") != nullptr;
+    for (std::size_t i = 1; s_count_cracks && i < g_cur->n; ++i) {
         const Entry& a = g_cur->e[i - 1];
         const Entry& b = g_cur->e[i];
         if (a.copy || b.copy || !a.blend || !b.blend ||
@@ -1283,9 +1320,15 @@ void pair_frames() {
                 double sm = 0, sd = 0, sx = 0;
                 aurora::gfx::take_screen_stats(sub_ms() * 1.5, &sn, &sl, &sm, &sd, &sx);
                 if (sn != 0)
-                    std::fprintf(s_f, "    pantalla: intervalo %.3f ms (desv %.3f, max %.2f), largos %llu de %llu | adelanto primer present %.2f ms (pairing %.2f, primero %.2f, intermedio %.2f)\n",
+                    std::fprintf(s_f, "    pantalla: intervalo %.3f ms (desv %.3f, max %.2f), largos %llu de %llu | adelanto primer present %.2f ms (pairing %.2f, primero %.2f, intermedio %.2f) | emparejados antes %llu, al promover %llu (hash texturas antes %.2f ms)\n",
                                  sm, sd, sx, static_cast<unsigned long long>(sl), static_cast<unsigned long long>(sn),
-                                 lead_ms(), g_cost_prom, g_cost_first, g_cost_again);
+                                 lead_ms(), g_cost_pair, g_cost_first, g_cost_again,
+                                 static_cast<unsigned long long>(g_prepair_n), static_cast<unsigned long long>(g_inline_pair_n),
+                                 g_cost_prehash);
+                std::fprintf(s_f, "    primer present: sin hash antes %.2f ms x%.0f, con hash antes %.2f ms x%.0f\n",
+                             g_fp_n[0] ? g_fp_ms[0] / g_fp_n[0] : 0.0, g_fp_n[0], g_fp_n[1] ? g_fp_ms[1] / g_fp_n[1] : 0.0, g_fp_n[1]);
+                g_fp_ms[0] = g_fp_ms[1] = g_fp_n[0] = g_fp_n[1] = 0;
+                g_prepair_n = g_inline_pair_n = 0;
             }
             if (g_acyc_n[0] + g_acyc_n[1] != 0) {  // SH_WCYC: ciclos del hilo render por present intermedio
                 std::fprintf(s_f, "    again kcyc: par 0 %.1f x%llu | par 1 %.1f x%llu\n",
@@ -1565,6 +1608,7 @@ void draw_first(float alpha) {
     }
     }
     g_cur->again.clear();
+    aurora::gfx::gxcore::prehash_use(g_cur_prehashed);
     for (std::size_t i = 0; i < g_cur->n;) {
         Entry& e = g_cur->e[i];
         if (e.copy) {
@@ -1611,6 +1655,7 @@ void draw_first(float alpha) {
         }
         i = next;
     }
+    aurora::gfx::gxcore::prehash_use(false);
     // Cabezas que mezclan a las mismas constantes VS que la cabeza mezclada anterior (la mayoría: las
     // piezas de un modelo, ~78 % en Ocean Palace): los presents intermedios reusan lo que subió esa en vez
     // de mezclar y subir otra vez. Mismas entradas a blend_entry: los mismos bytes con cualquier alpha.
@@ -1721,7 +1766,10 @@ void draw_again(float alpha) {
         ++g_skipped_full;
         return;
     }
-    if (!aurora_begin_frame()) {
+    aurora_light_present(true);  // an empty ImGui frame may be skipped (aurora.cpp)
+    const bool begun = aurora_begin_frame();
+    aurora_light_present(false);
+    if (!begun) {
         ++g_skip_begin;
         return;
     }
@@ -1866,7 +1914,8 @@ double lead_ms() {
     static const bool off = [] { const char* e = std::getenv("SH_INTERP_LEAD"); return e != nullptr && *e == '0'; }();
     if (off || g_rate == 0 || cadence_on())
         return 0.0;
-    return std::clamp(g_cost_prom + g_cost_first - g_cost_again, 0.0, sub_ms() * 0.75);
+    // Pairing only when the next frame has not been paired ahead (pre_pair).
+    return std::clamp((g_pre != nullptr ? 0.0 : g_cost_pair) + g_cost_first - g_cost_again, 0.0, sub_ms() * 0.75);
 }
 std::chrono::microseconds lead_us() { return std::chrono::microseconds(static_cast<long long>(lead_ms() * 1000.0)); }
 std::chrono::microseconds sub_us() { return std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)); }
@@ -2071,7 +2120,10 @@ void set_active(bool on) {
     g_cur = &g_f[1];
     g_prev = &g_f[2];
     g_spare = &g_f[3];
+    g_spare2 = &g_f[4];
     g_pend = nullptr;
+    g_pre = nullptr;
+    g_pre_with = nullptr;
     g_ready_n = 0;
     g_done = true;
     g_step = 0;
@@ -2182,7 +2234,43 @@ void record_copy(const gxc::EfbCopyCommand& cmd) {
 void note_retrace(std::int64_t steady_ns) { g_retrace_ns = steady_ns; }
 
 // The pending frame becomes the one shown (blended from the previous one).
-void promote() {
+// Present thread, in the slack after a present: takes the pending frame and pairs it with the shown one
+// ahead of its time. Paired at its promote, the pairing (1-1.9 ms on 4 slow cores) delayed the tick it
+// fell before: a long screen interval, then a short one. The shown frame keeps blending with its own
+// camera estimate and cut flag; the new frame's wait in g_pre_ps until its promote.
+void pre_pair() {
+    if (g_pre != nullptr || !g_cur->valid)
+        return;
+    {
+        std::unique_lock lk(g_fmx, std::defer_lock);
+        if (g_threaded)
+            lk.lock();
+        if (g_pend == nullptr)
+            return;
+        g_pre = g_pend;
+        g_pend = nullptr;
+    }
+    const Clock::time_point t0 = Clock::now();
+    const PairState shown = pair_state();
+    Frame* const cur = g_cur;
+    Frame* const prev = g_prev;
+    g_prev = cur;
+    g_cur = g_pre;
+    pair_frames();
+    g_pre_ps = pair_state();
+    g_pre_with = cur;
+    g_cur = cur;
+    g_prev = prev;
+    set_pair_state(shown);
+    g_cost_pair += (ms_between(t0, Clock::now()) - g_cost_pair) * 0.1;
+    g_pre_hashed = false;
+    ++g_prepair_n;
+}
+
+// newest: g_pend is due too (or nothing paired ahead): it is shown, the one paired ahead dropped (the
+// renderer ahead of the presents, as a pending frame replaced in frame_complete).
+void promote(bool newest = true) {
+    bool paired = false, g_pre_hashed_taken = false;
     {
         std::unique_lock lk(g_fmx, std::defer_lock);
         if (g_threaded)
@@ -2191,12 +2279,29 @@ void promote() {
             ++g_cut_n;
         Frame* old = g_prev;
         g_prev = g_cur;
-        g_cur = g_pend;
-        g_pend = nullptr;
+        Frame* next = g_pre;
+        if (g_pend != nullptr && (newest || next == nullptr)) {
+            if (next != nullptr) {
+                next->n = 0;
+                next->ns = 0;
+                next->valid = false;
+                give_spare(next);
+                ++g_drop_n;
+            }
+            next = g_pend;
+            g_pend = nullptr;
+        } else {
+            paired = g_pre_with == g_prev;
+        }
+        g_pre_hashed_taken = next == g_pre && g_pre_hashed;
+        g_pre = nullptr;
+        g_pre_with = nullptr;
+        g_pre_hashed = false;
+        g_cur = next;
         old->n = 0;
         old->ns = 0;
         old->valid = false;
-        g_spare = old;
+        give_spare(old);
     }
     double gap = 1000.0 / 60.0;
     if (g_prev->valid) {
@@ -2204,7 +2309,15 @@ void promote() {
         if (gap > 8.0 && gap < 40.0)
             g_period_ms += (gap - g_period_ms) * 0.125;  // informative (log); the blend uses kPeriodMs
     }
-    pair_frames();
+    g_cur_prehashed = paired && g_pre_hashed_taken;
+    if (paired) {
+        set_pair_state(g_pre_ps);
+    } else {
+        const Clock::time_point t0 = Clock::now();
+        pair_frames();
+        g_cost_pair += (ms_between(t0, Clock::now()) - g_cost_pair) * 0.1;
+        ++g_inline_pair_n;
+    }
     if (!g_prev->valid || gap > 50.0) {
         // First frame or a long gap (loading, stall): nothing to blend from.
         g_snap_frame = true;
@@ -2254,8 +2367,7 @@ void frame_complete() {
                 std::swap(g_pend, g_rec);
             } else {
                 g_pend = g_rec;
-                g_rec = g_spare;
-                g_spare = nullptr;
+                g_rec = take_spare();
             }
             g_pend->valid = true;
             g_pend->at = at;
@@ -2266,13 +2378,12 @@ void frame_complete() {
         gx_aurora::present_wake();
         return;
     }
-    if (g_pend != nullptr)  // the previous one still waiting (renderer behind): show it now
-        promote();
+    if (g_pend != nullptr || g_pre != nullptr)  // the previous one still waiting (renderer behind): show it now
+        promote(g_pend != nullptr);
     g_pend = g_rec;
     g_pend->valid = true;
     g_pend->at = at;
-    g_rec = g_spare;
-    g_spare = nullptr;
+    g_rec = take_spare();
     g_rec->n = 0;
     g_rec->ns = 0;
     g_rec->valid = false;
@@ -2281,9 +2392,55 @@ void frame_complete() {
 
 // Render thread, between FIFO chunks: presents on a steady clock of g_rate ticks per second, each
 // showing the latest game frames blended at that moment (one game frame behind).
+void pump_body();
+
+// Pairs the pending frame ahead (pre_pair) when it fits before the next tick. Not while the shown
+// frame's first present is still to come (that goes first). SH_INTERP_PREPAIR=0: off (A/B).
+void try_pre_pair() {
+    static const bool s_off = [] { const char* e = std::getenv("SH_INTERP_PREPAIR"); return e != nullptr && *e == '0'; }();
+    // Clock path only: with cadence (FIFO back-pressure, Linux under Xvfb) it cut the presents to a
+    // quarter (96 -> 26/s), cause not found yet.
+    if (s_off || cadence_on() || !g_cur->valid || g_first_pending)
+        return;
+    // Nothing to present before the new frame (cadence waiting for it): any time is slack.
+    const bool waiting = g_done && !(g_uncapped && !cadence_on());
+    if (g_pre != nullptr) {
+        // Paired: its textures' texel hashes next, in a slack of their own (its first present takes them).
+        static const bool s_nohash = [] { const char* e = std::getenv("SH_INTERP_PREHASH"); return e != nullptr && *e == '0'; }();
+        if (g_pre_hashed || s_nohash ||
+            !(waiting || Clock::now() + std::chrono::microseconds(static_cast<long long>(g_cost_prehash * 1250.0 + 200.0)) <= g_next))
+            return;
+        const Clock::time_point t1 = Clock::now();
+        aurora::gfx::gxcore::prehash_begin();
+        for (std::size_t i = 0; i < g_pre->n; ++i)
+            if (!g_pre->e[i].copy)
+                aurora::gfx::gxcore::prehash_plan(g_pre->e[i].plan);
+        g_cost_prehash += (ms_between(t1, Clock::now()) - g_cost_prehash) * 0.1;
+        g_pre_hashed = true;
+        return;
+    }
+    {
+        std::unique_lock lk(g_fmx, std::defer_lock);
+        if (g_threaded)
+            lk.lock();
+        if (g_pend == nullptr)
+            return;
+    }
+    const auto need = std::chrono::microseconds(static_cast<long long>(g_cost_pair * 1250.0 + 200.0));
+    if (waiting || Clock::now() + need <= g_next)
+        pre_pair();
+}
+
 void pump() {
     if (!g_active)
         return;
+    try_pre_pair();
+    pump_body();
+    if (g_active)
+        try_pre_pair();
+}
+
+void pump_body() {
     const Clock::time_point now0 = Clock::now();
     // Due when its first present (shown one tick later) reaches its time.
     const int k = cadence_k();
@@ -2299,8 +2456,11 @@ void pump() {
             pend = true, pend_at = g_pend->at;
     }
     const std::chrono::microseconds lead = lead_us();
-    if (pend && (!g_cur->valid || (cad ? g_done : now0 + lead + sub_us() >= pend_at))) {
-        promote();
+    const bool pre = g_pre != nullptr;
+    const Clock::time_point next_at = pre ? g_pre->at : pend_at;
+    if ((pre || pend) && (!g_cur->valid || (cad ? g_done : now0 + lead + sub_us() >= next_at))) {
+        // Both waiting: the newer one when it is due too (renderer ahead).
+        promote(pend && (!pre || !g_cur->valid || cad || now0 + lead + sub_us() >= pend_at));
         const double pm = ms_between(now0, Clock::now());
         g_cost_prom += (pm - g_cost_prom) * 0.1;
         g_prom_ms += pm;
@@ -2438,6 +2598,8 @@ Clock::time_point deadline(Clock::time_point fallback) {
         if (g_pend != nullptr)
             pend = true, pend_at = g_pend->at;
     }
+    if (g_pre != nullptr)  // paired ahead: due first
+        pend = true, pend_at = g_pre->at;
     // A first present starts early by lead_ms (0 with cadence): its promote too.
     const std::chrono::microseconds lead = lead_us();
     const bool first_next = g_first_pending || (pend && pend_at - sub_us() <= g_next);
