@@ -622,7 +622,10 @@ void end_frame() noexcept {
     // estar enviado y presentado; así además los WriteBuffer de aquí abajo (resample, ImGui) quedan
     // detrás de su Submit, como antes.
     const bool async = gfx::submit_async();
+    const uint64_t ptId = gfx::render_worker::g_curFrameId;
+    gfx::ptrace_mark(ptId, 2);
     gfx::render_worker::drain_submit();
+    gfx::ptrace_mark(ptId, 3);
     wgpu::Texture currentTexture;
     wgpu::TextureView currentView;
     auto surfaceStatus = wgpu::SurfaceGetCurrentTextureStatus::Error;
@@ -633,6 +636,7 @@ void end_frame() noexcept {
         wgpu::SurfaceTexture surfaceTexture;
         g_surface.GetCurrentTexture(&surfaceTexture);
         surfaceStatus = surfaceTexture.status;
+        gfx::ptrace_mark(ptId, 4);
         if (surfaceStatus == wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal) {
           currentTexture = std::move(surfaceTexture.texture);
           currentView = currentTexture.CreateView();
@@ -724,9 +728,12 @@ void end_frame() noexcept {
     gfx::gpu_time_end(encoder);
     const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
     const auto buffer = encoder.Finish(&cmdBufDescriptor);
+    gfx::ptrace_mark(ptId, 5);
     gfx::render_worker::post_submit(
         gfx::render_worker::g_curFrameId,
-        [buffer, canPresent, hold, surfaceStatus] {
+        [buffer, canPresent, hold, surfaceStatus, gpuTimeSlot, ptId] {
+          gfx::ptrace_mark(ptId, 6);
+          const auto pf0 = std::chrono::steady_clock::now();
           {
             ZoneScopedN("Queue Submit");
             g_queue.Submit(1, &buffer);
@@ -741,6 +748,8 @@ void end_frame() noexcept {
             }
 #endif
           }
+          const auto pf1 = std::chrono::steady_clock::now();
+          gfx::ptrace_mark(ptId, 7);
           webgpu::gpu_prof::after_submit();
           gfx::gpu_time_after_submit();
           burst::after_submit();
@@ -754,6 +763,7 @@ void end_frame() noexcept {
               }
             }
             if (status) {
+              gfx::ptrace_mark(ptId, 8);
               gfx::after_present();
             } else {
               Log.warn("Surface present failed");

@@ -33,6 +33,10 @@ extern "C" unsigned long long aurora_thread_cycles();
 
 namespace aurora::gfx {
 extern bool g_texHashHold;  // common.cpp: texel hashes of the previous present stay valid
+void take_screen_stats(double long_ms, std::uint64_t* n, std::uint64_t* longer, double* mean, double* dev,
+                       double* max) noexcept;  // common.cpp
+extern thread_local std::int64_t g_ptraceShowNs;  // common.cpp (SH_PTRACE)
+extern thread_local int g_ptraceKind;
 // GeometryMark, geometry_mark, keep_geometry: gfx/common.hpp (via gx.hpp).
 namespace gxcore {
 struct Capture;
@@ -226,6 +230,11 @@ std::uint64_t g_iv_long_k[2] = {};  // largos tras un intermedio / tras el prime
 int g_last_kind = 0;
 double g_prom_ms = 0, g_prom_max = 0;
 std::uint64_t g_prom_n = 0;
+// Measured cost (ms, moving average) of a game frame's first present (pairing + its draws) and of an
+// in-between one: the first starts early by the difference (lead_ms).
+double g_cost_first = 0, g_cost_prom = 0, g_cost_again = 0;
+double sub_ms();
+double lead_ms();
 Clock::time_point g_last_present{};  // SH_WCYC: ciclos de draw_again por paridad
 std::uint64_t g_first_n = 0, g_again_n = 0, g_skip_slot = 0, g_snap_n = 0, g_jump_n = 0;
 std::uint64_t g_repeat_n = 0;  // presents repeating a frame already at alpha 1 (no vsync, interp.log)
@@ -527,33 +536,105 @@ bool g_cam_ok = false;
 int g_cam_votes = 0;  // agreeing samples of the last estimate (SH_INTERP_JLOG)
 std::uint64_t g_cam_n = 0;  // frames with a camera estimate (interp.log)
 
+// A frame's blended draws (not copies) grouped by key: indices in draw order, in flat arrays. The
+// unordered_map of vectors it replaces (rebuilt every game frame, a node and a vector per key) was
+// about a fifth of pair_frames on the present thread.
+class KeyIndex {
+public:
+    struct Span {
+        const int* b = nullptr;
+        const int* e = nullptr;
+        const int* begin() const { return b; }
+        const int* end() const { return e; }
+        std::size_t size() const { return static_cast<std::size_t>(e - b); }
+        bool empty() const { return b == e; }
+        int operator[](std::size_t i) const { return b[i]; }
+    };
+    void build(const Frame& f) {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < f.n; ++i)
+            n += (!f.e[i].copy && f.e[i].blend) ? 1u : 0u;
+        std::size_t cap = 16;
+        while (cap < n * 2)
+            cap <<= 1;
+        if (m_slots.size() != cap)
+            m_slots.assign(cap, Slot{});
+        else
+            std::fill(m_slots.begin(), m_slots.end(), Slot{});
+        m_mask = cap - 1;
+        for (std::size_t i = 0; i < f.n; ++i)
+            if (!f.e[i].copy && f.e[i].blend)
+                ++insert(f.e[i].key).count;
+        std::uint32_t pos = 0;
+        for (Slot& s : m_slots)
+            if (s.count != 0) {
+                s.start = pos;
+                pos += s.count;
+            }
+        m_idx.resize(pos);
+        for (std::size_t i = 0; i < f.n; ++i)
+            if (!f.e[i].copy && f.e[i].blend) {
+                Slot& s = insert(f.e[i].key);
+                m_idx[s.start + s.fill++] = static_cast<int>(i);
+            }
+    }
+    Span find(std::uint64_t key) const {
+        for (std::size_t h = hash(key) & m_mask;; h = (h + 1) & m_mask) {
+            const Slot& s = m_slots[h];
+            if (s.count == 0)
+                return {};
+            if (s.key == key)
+                return {m_idx.data() + s.start, m_idx.data() + s.start + s.count};
+        }
+    }
+
+private:
+    struct Slot {
+        std::uint64_t key = 0;
+        std::uint32_t start = 0, count = 0, fill = 0;
+    };
+    static std::size_t hash(std::uint64_t k) {
+        k ^= k >> 33;
+        k *= 0xFF51AFD7ED558CCDull;
+        k ^= k >> 33;
+        return static_cast<std::size_t>(k);
+    }
+    Slot& insert(std::uint64_t key) {
+        for (std::size_t h = hash(key) & m_mask;; h = (h + 1) & m_mask) {
+            Slot& s = m_slots[h];
+            if (s.count == 0)
+                s.key = key;
+            if (s.key == key)
+                return s;
+        }
+    }
+    std::vector<Slot> m_slots{16};
+    std::vector<int> m_idx;
+    std::size_t m_mask = 15;
+};
+
 // D from the draws whose key is unique in both frames; the value most of them agree on (moving
 // objects disagree). by_key: the previous frame's draws by key.
-void estimate_camera(const std::unordered_map<std::uint64_t, std::vector<int>>& by_key) {
+void estimate_camera(const KeyIndex& by_key) {
     g_cam_ok = false;
     static const bool s_off = std::getenv("SH_INTERP_NOCAM") != nullptr;
     if (s_off || !g_prev->valid)
         return;
-    static std::unordered_map<std::uint64_t, int> count;
-    count.clear();
-    for (std::size_t i = 0; i < g_cur->n; ++i) {
-        const Entry& e = g_cur->e[i];
-        if (!e.copy && e.blend)
-            ++count[e.key];
-    }
+    static KeyIndex count;
+    count.build(*g_cur);
     static std::vector<Affine> cand;
     cand.clear();
     // Spread the samples over the frame (the level first, objects and characters later).
     const std::size_t stride = std::max<std::size_t>(1, g_cur->n / 256);
     for (std::size_t i = 0; i < g_cur->n && cand.size() < 48; i += stride) {
         const Entry& e = g_cur->e[i];
-        if (e.copy || !e.blend || count[e.key] != 1)
+        if (e.copy || !e.blend || count.find(e.key).size() != 1)
             continue;
-        auto it = by_key.find(e.key);
-        if (it == by_key.end() || it->second.size() != 1)
+        const KeyIndex::Span it = by_key.find(e.key);
+        if (it.size() != 1)
             continue;
         Affine inv, d;
-        if (!affine_inverse(g_prev->e[it->second[0]].pose.m, inv))
+        if (!affine_inverse(g_prev->e[it[0]].pose.m, inv))
             continue;
         affine_mul(e.pose.m, inv, d);
         cand.push_back(d);
@@ -578,18 +659,10 @@ void estimate_camera(const std::unordered_map<std::uint64_t, std::vector<int>>& 
 
 void pair_frames() {
     // key -> indices of the previous frame's draws with that key
-    static std::unordered_map<std::uint64_t, std::vector<int>> by_key;
+    static KeyIndex by_key;
     static std::vector<std::uint8_t> used;
-    for (auto& [k, v] : by_key)
-        v.clear();
-    if (by_key.size() > 16384)
-        by_key.clear();
     used.assign(g_prev->n, 0);
-    for (std::size_t i = 0; i < g_prev->n; ++i) {
-        const Entry& e = g_prev->e[i];
-        if (!e.copy && e.blend)
-            by_key[e.key].push_back(static_cast<int>(i));
-    }
+    by_key.build(*g_prev);
     estimate_camera(by_key);
     static const bool s_nofix = std::getenv("SH_INTERP_NOFIX") != nullptr;  // A/B tests: old pairing
     std::uint64_t eligible = 0, paired = 0, jumps = 0;
@@ -640,8 +713,8 @@ void pair_frames() {
         ++eligible;
         if (s_nofix)
             continue;
-        auto it = by_key.find(e.key);
-        if (it == by_key.end() || it->second.empty())
+        const KeyIndex::Span it = by_key.find(e.key);
+        if (it.empty())
             continue;
         float t[3];
         translation(e.pose, t);
@@ -655,7 +728,7 @@ void pair_frames() {
         static std::vector<int> exact;
         exact.clear();
         int scanned = 0, hit = -1;
-        for (int j : it->second) {
+        for (int j : it) {
             if (used[j])
                 continue;
             float tj[3];
@@ -707,8 +780,8 @@ void pair_frames() {
         }
         if (e.copy || !e.blend || !g_prev->valid)
             continue;
-        auto it = by_key.find(e.key);
-        if (it == by_key.end() || it->second.empty())
+        const KeyIndex::Span it = by_key.find(e.key);
+        if (it.empty())
             continue;
         float t[3];
         translation(e.pose, t);
@@ -721,7 +794,7 @@ void pair_frames() {
         int best = -1, best_ok = -1, twin = -1;
         float best_d = 0.f, best_ok_d = 0.f;
         int scanned = 0;
-        for (int j : it->second) {
+        for (int j : it) {
             float tj[3];
             predicted(j, tj);
             const float d = dist2(t, tj);
@@ -1076,8 +1149,8 @@ void pair_frames() {
                         auto ke = by_key.find(e.key);
                         std::fprintf(s_jf, "f%llu p%llu crack %d(%c vc%u n%zu r%.2f) vs %zu(%c vc%u n%zu r%.2f) d=%.2f t=(%.0f %.0f %.0f)\n",
                                      (unsigned long long)g_frames, aurora_burst_frame(), it->second, ka, f.plan.vertex_count,
-                                     kc != by_key.end() ? kc->second.size() : 0, cres(sa), i, kb, e.plan.vertex_count,
-                                     ke != by_key.end() ? ke->second.size() : 0, cres(sb), d,
+                                     kc.size(), cres(sa), i, kb, e.plan.vertex_count,
+                                     ke.size(), cres(sb), d,
                                      e.plan.constants.posnormalmatrix[0][3], e.plan.constants.posnormalmatrix[1][3],
                                      e.plan.constants.posnormalmatrix[2][3]);
                     }
@@ -1101,12 +1174,12 @@ void pair_frames() {
             s_votes += g_cam_votes;
             if (rp < 1.f)
                 continue;
-            auto bk = by_key.find(e.key);
-            if (bk == by_key.end())
+            const KeyIndex::Span bk = by_key.find(e.key);
+            if (bk.empty())
                 continue;
             float rb = rp;
             int jb = e.prev;
-            for (int j : bk->second) {
+            for (int j : bk) {
                 const float r = resid(j);
                 if (r < rb) {
                     rb = r;
@@ -1126,7 +1199,7 @@ void pair_frames() {
                     if (thief >= 0)
                         translation(g_cur->e[thief].plan, tt);
                     std::fprintf(s_jf, "f%llu p%llu mispair %zu vc%u keyn%zu partner %d r=%.2f, best %d r=%.3f%s thief %d(%c%s vc%u) t=(%.1f %.1f %.1f) tt=(%.1f %.1f %.1f) flip %d/%d\n",
-                                 (unsigned long long)g_frames, aurora_burst_frame(), i, e.plan.vertex_count, bk->second.size(), e.prev, rp,
+                                 (unsigned long long)g_frames, aurora_burst_frame(), i, e.plan.vertex_count, bk.size(), e.prev, rp,
                                  jb, rb, used[jb] ? " (used)" : "", thief,
                                  thief >= 0 ? (g_cur->e[thief].prev == jb ? 'P' : 'J') : '-',
                                  thief >= 0 && g_cur->e[thief].key == e.key ? " samekey" : "",
@@ -1204,6 +1277,15 @@ void pair_frames() {
                 g_iv_sum = g_iv_sq = g_iv_max = 0;
                 g_iv_n = g_iv_long = 0;
                 g_blk_n[1] = g_blk_n[2] = g_blk_n[3] = 0;
+            }
+            {
+                std::uint64_t sn = 0, sl = 0;
+                double sm = 0, sd = 0, sx = 0;
+                aurora::gfx::take_screen_stats(sub_ms() * 1.5, &sn, &sl, &sm, &sd, &sx);
+                if (sn != 0)
+                    std::fprintf(s_f, "    pantalla: intervalo %.3f ms (desv %.3f, max %.2f), largos %llu de %llu | adelanto primer present %.2f ms (pairing %.2f, primero %.2f, intermedio %.2f)\n",
+                                 sm, sd, sx, static_cast<unsigned long long>(sl), static_cast<unsigned long long>(sn),
+                                 lead_ms(), g_cost_prom, g_cost_first, g_cost_again);
             }
             if (g_acyc_n[0] + g_acyc_n[1] != 0) {  // SH_WCYC: ciclos del hilo render por present intermedio
                 std::fprintf(s_f, "    again kcyc: par 0 %.1f x%llu | par 1 %.1f x%llu\n",
@@ -1775,6 +1857,20 @@ bool cadence_frac() { return !cadence_off() && cadence_fits() && g_rate > 60 && 
 // Either cadence path active (vs the jittery clock, SH_INTERP_CADENCE=0).
 bool cadence_on() { return cadence_k() != 0 || cadence_frac(); }
 
+// Lead of a game frame's first present on the clock (no cadence). It costs more than an in-between one
+// (pairing the new frame, all its draws: 3.3 against 0.6 ms on 4 E-cores in Power Plant), so it reached
+// the screen that much after its tick and the next one on time: 9.7 / 2.8 ms intervals at 165 instead of
+// 6.1. It starts early by the measured difference; its blend is still the one for its tick.
+// SH_INTERP_LEAD=0: off (A/B).
+double lead_ms() {
+    static const bool off = [] { const char* e = std::getenv("SH_INTERP_LEAD"); return e != nullptr && *e == '0'; }();
+    if (off || g_rate == 0 || cadence_on())
+        return 0.0;
+    return std::clamp(g_cost_prom + g_cost_first - g_cost_again, 0.0, sub_ms() * 0.75);
+}
+std::chrono::microseconds lead_us() { return std::chrono::microseconds(static_cast<long long>(lead_ms() * 1000.0)); }
+std::chrono::microseconds sub_us() { return std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)); }
+
 }  // namespace
 
 // The presents a second really used. Linux: never more than the display's refresh. Interpolation
@@ -2202,10 +2298,11 @@ void pump() {
         if (g_pend != nullptr)
             pend = true, pend_at = g_pend->at;
     }
-    if (pend &&
-        (!g_cur->valid || (cad ? g_done : now0 + std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)) >= pend_at))) {
+    const std::chrono::microseconds lead = lead_us();
+    if (pend && (!g_cur->valid || (cad ? g_done : now0 + lead + sub_us() >= pend_at))) {
         promote();
         const double pm = ms_between(now0, Clock::now());
+        g_cost_prom += (pm - g_cost_prom) * 0.1;
         g_prom_ms += pm;
         g_prom_max = std::max(g_prom_max, pm);
         ++g_prom_n;
@@ -2213,7 +2310,8 @@ void pump() {
     if (!g_cur->valid)
         return;
     const Clock::time_point now = now0;
-    if (now < g_next)
+    const Clock::time_point tick = g_next;
+    if (now + (g_first_pending ? lead : std::chrono::microseconds{}) < g_next)
         return;
     // The game waits on this thread: its frame first, this in-between frame a moment later (the
     // tick is kept, so it is drawn as soon as the game's work is through).
@@ -2222,8 +2320,11 @@ void pump() {
     // one present per game frame (user 2026-12-08, the counter falling at the pause).
     const bool repeat = g_done && g_uncapped && !cad;
     static const bool s_backlog_first = [] { const char* e = std::getenv("SH_INTERP_BACKLOG"); return e == nullptr || *e != '0'; }();
+    // SH_INTERP_HOLD (pruebas): mask of gx_game_blocked_kind that holds an in-between present (7 = all;
+    // 0 = none: steadier presents, but the game's frame competes with them on few cores).
+    static const int s_hold = [] { const char* e = std::getenv("SH_INTERP_HOLD"); return e != nullptr ? std::atoi(e) : 7; }();
     if (!g_first_pending && (!g_done || repeat)) {
-        const int bk = gx_game_blocked_kind() & (s_backlog_first ? 7 : 3);
+        const int bk = gx_game_blocked_kind() & (s_backlog_first ? 7 : 3) & s_hold;
         if (bk != 0) {
             if (!g_blk_noted)
                 ++g_blk_n[bk & 3];
@@ -2244,10 +2345,13 @@ void pump() {
     g_next += step;
     if (g_next <= now)
         g_next = now + step;  // idle or late: restart the clock (catching up starves the game thread)
+    const Clock::time_point show = std::max(now, tick);  // a first present started early: its tick
+    aurora::gfx::g_ptraceShowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(show.time_since_epoch()).count();
+    aurora::gfx::g_ptraceKind = g_first_pending ? 1 : (g_done ? 2 : 0);
     g_blk_noted = false;
     if (!g_done || repeat) {
         if (g_last_present != Clock::time_point{}) {
-            const double iv = ms_between(g_last_present, now);
+            const double iv = ms_between(g_last_present, show);
             g_iv_sum += iv;
             g_iv_sq += iv * iv;
             g_iv_max = std::max(g_iv_max, iv);
@@ -2255,7 +2359,7 @@ void pump() {
             g_iv_long += iv > sub_ms() * 1.5 ? 1 : 0;
             g_iv_long_k[g_last_kind] += iv > sub_ms() * 1.5 ? 1 : 0;
         }
-        g_last_present = now;
+        g_last_present = show;
         g_last_kind = g_first_pending ? 1 : 0;
     }
     if (g_done) {
@@ -2279,7 +2383,16 @@ void pump() {
             alpha = static_cast<float>(g_fstep);
         }
     } else {
-        alpha = static_cast<float>((ms_between(g_cur->at, now) + sub_ms()) / kPeriodMs);
+        // A first present that could not start early enough (its frame came late) reaches the screen
+        // its extra cost after an in-between one would: blended for then, so the motion keeps its
+        // timing on the screen.
+        Clock::time_point when = show;
+        if (g_first_pending && !cad) {
+            const Clock::time_point lands = Clock::now() + std::chrono::microseconds(static_cast<long long>(
+                                                               std::max(0.0, g_cost_first - g_cost_again) * 1000.0));
+            when = std::max(when, lands);
+        }
+        alpha = static_cast<float>((ms_between(g_cur->at, when) + sub_ms()) / kPeriodMs);
         alpha = std::max(alpha, 0.f);  // its time not reached yet (shown early): where the last one ended
     }
     if (alpha >= 0.97f || g_snap_frame)
@@ -2287,6 +2400,7 @@ void pump() {
     if (g_first_pending) {
         g_first_pending = false;
         g_snap_n += g_snap_frame ? 1 : 0;
+        const Clock::time_point d0 = Clock::now();
         draw_first(alpha);
         const double ms = ms_between(now, Clock::now());
         g_first_ms += ms;
@@ -2302,6 +2416,8 @@ void pump() {
             ++g_acyc_n[par];
         }
         const double ms = ms_between(now, Clock::now());
+        g_cost_again += (ms - g_cost_again) * 0.1;
+        ++g_pf_n, g_pf_ms += ms, g_pf_max = std::max(g_pf_max, ms);
         g_again_ms += ms;
         g_again_max = std::max(g_again_max, ms);
         ++g_again_n;
@@ -2322,17 +2438,22 @@ Clock::time_point deadline(Clock::time_point fallback) {
         if (g_pend != nullptr)
             pend = true, pend_at = g_pend->at;
     }
-    if (pend && (g_done || !g_cur->valid))
-        return std::min(fallback, cadence_on() ? g_next
-                                  : g_uncapped && g_cur->valid ? std::min(g_next, pend_at - std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)))
-                                               : pend_at - std::chrono::microseconds(static_cast<long long>(sub_ms() * 1000.0)));
+    // A first present starts early by lead_ms (0 with cadence): its promote too.
+    const std::chrono::microseconds lead = lead_us();
+    const bool first_next = g_first_pending || (pend && pend_at - sub_us() <= g_next);
+    if (pend && (g_done || !g_cur->valid)) {
+        if (cadence_on())
+            return std::min(fallback, g_next);
+        const Clock::time_point prom = pend_at - sub_us() - lead;
+        return std::min(fallback, g_uncapped && g_cur->valid ? std::min(first_next ? g_next - lead : g_next, prom) : prom);
+    }
     if (!g_cur->valid)
         return fallback;
     if (g_done)  // without vsync: the repeat present on the clock
         return g_uncapped && !cadence_on() ? std::min(fallback, g_next) : fallback;
     if (g_retry)  // waiting for a free frame slot: look again shortly
         return std::min(fallback, Clock::now() + std::chrono::microseconds(300));
-    return std::min(fallback, g_next);  // includes a pending first present
+    return std::min(fallback, first_next ? g_next - lead : g_next);  // includes a pending first present
 }
 
 }  // namespace gx_aurora::interp

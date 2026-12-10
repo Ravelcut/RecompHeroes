@@ -270,6 +270,14 @@ void end_frame(EndFrameCallback callback);
 uint32_t current_frame() noexcept;
 Viewport current_viewport() noexcept;
 bool frame_slot_free() noexcept;
+// Intervals between presents to the screen (submit thread) since the last take, for interp.log:
+// count, mean, deviation, max, and how many were longer than long_ms.
+void take_screen_stats(double long_ms, uint64_t* n, uint64_t* longer, double* mean, double* dev, double* max) noexcept;
+// SH_PTRACE=1 (diagnostics): per present, the time of each step from its tick to the screen (ptrace.log).
+bool ptrace_on() noexcept;
+void ptrace_mark(uint64_t frameId, int step) noexcept;
+extern thread_local int64_t g_ptraceShowNs;  // present thread: tick of the present being drawn
+extern thread_local int g_ptraceKind;
 ClipRect current_scissor() noexcept;
 // Frame interpolation (presents that re-draw the previous present's geometry).
 struct GeometryMark {

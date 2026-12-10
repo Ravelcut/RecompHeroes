@@ -29,6 +29,7 @@ extern "C" {
 bool aurora_gpu_time_force = false;
 }
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
@@ -1476,6 +1477,7 @@ void end_frame(EndFrameCallback callback) {
 
   const size_t frameSlot = g_recordingFrameSlot;
   const uint64_t frameId = frame.frameId;
+  ptrace_mark(frameId, 1);
   g_currentRenderPass = UINT32_MAX;
   for (auto& array : gx::g_gxState.arrays) {
     array.cachedRange = {};
@@ -1923,11 +1925,95 @@ void gpu_time_after_submit() {
 
 void gpu_synchronize() { render_worker::synchronize(); }
 
+namespace {
+std::mutex g_scrMutex;
+uint32_t g_scrBins[256] = {};  // 0.25 ms bins
+double g_scrSum = 0, g_scrSq = 0, g_scrMax = 0;
+uint64_t g_scrN = 0;
+} // namespace
+
+namespace {
+constexpr int kPtSteps = 9;
+struct PtRec {
+  uint64_t id = 0;
+  int kind = 0;
+  int64_t t[kPtSteps] = {};
+};
+PtRec g_pt[256];
+std::mutex g_ptMutex;
+FILE* g_ptFile = nullptr;
+} // namespace
+thread_local int64_t g_ptraceShowNs = 0;
+thread_local int g_ptraceKind = 0;
+
+bool ptrace_on() noexcept {
+  static const bool on = std::getenv("SH_PTRACE") != nullptr;
+  return on;
+}
+
+// Steps: 0 tick, 1 end_frame (present thread), 2 worker end-frame job, 3 after drain_submit, 4 after
+// GetCurrentTexture, 5 posted to the submit thread, 6 submit job start, 7 after Submit, 8 after Present.
+void ptrace_mark(uint64_t frameId, int step) noexcept {
+  if (!ptrace_on())
+    return;
+  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch())
+                          .count();
+  std::lock_guard lock{g_ptMutex};
+  PtRec& r = g_pt[frameId & 255u];
+  if (r.id != frameId) {
+    r = {};
+    r.id = frameId;
+  }
+  r.t[step] = now;
+  if (step == 1) {
+    r.t[0] = g_ptraceShowNs;
+    r.kind = g_ptraceKind;
+  }
+  if (step == kPtSteps - 1) {
+    if (g_ptFile == nullptr)
+      g_ptFile = std::fopen("ptrace.log", "w");
+    if (g_ptFile != nullptr) {
+      std::fprintf(g_ptFile, "%llu %d %.3f", static_cast<unsigned long long>(frameId), r.kind, r.t[0] * 1e-6);
+      for (int i = 1; i < kPtSteps; ++i)
+        std::fprintf(g_ptFile, " %.3f", r.t[i] != 0 && r.t[0] != 0 ? (r.t[i] - r.t[0]) * 1e-6 : -1.0);
+      std::fputc('\n', g_ptFile);
+    }
+  }
+}
+
+void take_screen_stats(double long_ms, uint64_t* n, uint64_t* longer, double* mean, double* dev, double* max) noexcept {
+  std::lock_guard lock{g_scrMutex};
+  *n = g_scrN;
+  *longer = 0;
+  *mean = *dev = *max = 0;
+  if (g_scrN != 0) {
+    *mean = g_scrSum / static_cast<double>(g_scrN);
+    *dev = std::sqrt(std::max(0.0, g_scrSq / static_cast<double>(g_scrN) - *mean * *mean));
+    *max = g_scrMax;
+    for (int i = 0; i < 256; ++i)
+      if ((i + 1) * 0.25 > long_ms)
+        *longer += g_scrBins[i];
+  }
+  std::fill(std::begin(g_scrBins), std::end(g_scrBins), 0u);
+  g_scrSum = g_scrSq = g_scrMax = 0;
+  g_scrN = 0;
+}
+
 void after_present() noexcept {
   const auto now = PresentClock::now();
   const int64_t nowNs = timestamp_ns(now);
   const int64_t previousPresentNs = g_lastPresentNs.exchange(nowNs, std::memory_order_acq_rel);
   if (previousPresentNs != 0) {
+    const double iv = static_cast<double>(nowNs - previousPresentNs) * 1e-6;
+    if (iv < 100.0) {
+      std::lock_guard lock{g_scrMutex};
+      g_scrSum += iv;
+      g_scrSq += iv * iv;
+      g_scrMax = std::max(g_scrMax, iv);
+      ++g_scrN;
+      ++g_scrBins[std::min(255, static_cast<int>(iv * 4.0))];
+    }
     update_ema(g_presentPeriodNs, nowNs - previousPresentNs);
     const double presentPeriodMs =
         static_cast<double>(g_presentPeriodNs.load(std::memory_order_acquire)) / 1'000'000.0;
