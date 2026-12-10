@@ -21,9 +21,11 @@ extern "C" {
 #include <thread>
 #include <vector>
 
+#include <SDL3/SDL_keyboard.h>
 #include "platform.h"
 
 void FrameTrace(const char* what, unsigned arg);  // hle.cpp: SH_FRAME_TRACE
+extern "C" bool aurora_pcmenu_is_open();
 
 namespace sh {
 namespace {
@@ -241,6 +243,27 @@ void SiLatchPads() {
     if (dol_platform_available()) {
         ApplyKeyboardPlayer();
         dol_platform_pad_read(pads);
+        if (g_settings.keyboard_preset == 1 && !aurora_pcmenu_is_open()) {
+            const int kp = KeyboardPort();
+            if (kp >= 0 && kp < 4 && pads[kp].error == 0) {
+                int num_keys = 0;
+                if (const bool* ks = SDL_GetKeyboardState(&num_keys); ks != nullptr) {
+                    if (!StageLoaded()) {
+                        if (SDL_SCANCODE_LEFT < num_keys && ks[SDL_SCANCODE_LEFT])
+                            pads[kp].button |= 0x0001u;
+                        if (SDL_SCANCODE_RIGHT < num_keys && ks[SDL_SCANCODE_RIGHT])
+                            pads[kp].button |= 0x0002u;
+                        if (SDL_SCANCODE_DOWN < num_keys && ks[SDL_SCANCODE_DOWN])
+                            pads[kp].button |= 0x0004u;
+                        if (SDL_SCANCODE_UP < num_keys && ks[SDL_SCANCODE_UP])
+                            pads[kp].button |= 0x0008u;
+                    } else if ((SDL_SCANCODE_LCTRL < num_keys && ks[SDL_SCANCODE_LCTRL]) ||
+                               (SDL_SCANCODE_RCTRL < num_keys && ks[SDL_SCANCODE_RCTRL])) {
+                        pads[kp].substick_y = 127;
+                    }
+                }
+            }
+        }
         connected = ConnectedMask(pads);
     }
     g_connected_mask = connected;
@@ -270,7 +293,19 @@ void SiLatchPads() {
             continue;
         }
         const DolPadState& p = pads[ch];
-        const uint32_t buttons = (p.button & 0x1F7Fu);
+        uint32_t buttons = (p.button & 0x1F7Fu);
+        // Allow Esc as Back in all menus (and Pause/Back in-stage) whenever the PC settings overlay is closed.
+        if (dol_platform_available() && !aurora_pcmenu_is_open() && ch == uint32_t(KeyboardPort()) && p.error == 0) {
+            int num_keys = 0;
+            if (const bool* ks = SDL_GetKeyboardState(&num_keys);
+                ks != nullptr && SDL_SCANCODE_ESCAPE < num_keys && ks[SDL_SCANCODE_ESCAPE]) {
+                if (!StageLoaded() || Read32(0x8029C31Cu) == 6u) {
+                    buttons |= 0x0200u;  // GameCube B (Back in all menus & Pause/Quit)
+                } else {
+                    buttons |= 0x1000u;  // Pause during stage gameplay
+                }
+            }
+        }
         g_si_in_h[ch] = (buttons << 16) | 0x00800000u | ((uint32_t)(uint8_t)(p.stick_x + 128) << 8) |
                         (uint8_t)(p.stick_y + 128);
         g_si_in_l[ch] = ((uint32_t)(uint8_t)(p.substick_x + 128) << 24) |

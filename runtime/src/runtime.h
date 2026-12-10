@@ -144,6 +144,7 @@ struct Settings {
     bool hud_wide = false;     // HUD anchored outside the 4:3 area (hud_layout != 0)
     int hud_layout = 0;        // HUD in levels: 0 = 4:3 (console), 1 = 16:10 area, 2 = 16:9 (window edges)
     int keyboard_player = 1;   // keyboard controls player 1 or 2 (2: keyboard + pad = two players)
+    int keyboard_preset = 0;   // 0 = Default (WASD + J/K/U/I), 1 = PC Legacy (Arrows + Space/X/B/Y/Z/Shift/Ctrl)
     bool two_player_60 = true;   // Otros: split screen (2P) at 60 FPS; off = the game's 30
     int music_volume = 100;    // per-category volumes 0..100 (times the master volume)
     int sfx_volume = 100;
@@ -163,6 +164,7 @@ struct Settings {
     bool nitpick_team_select = false;  // team select characters complete from their first frame
     bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
     bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
+    bool menu_keep_bgm = true;         // play SNG_SYS4.ADX inside Options & Save Files (instead of silence)
     bool show_fps = true;      // FPS counter, top-left
     int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
     bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select

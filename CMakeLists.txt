@@ -91,6 +91,7 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         runtime/src/custom_assets.cpp
         runtime/src/pak.cpp
         runtime/src/menu_assets.cpp
+        runtime/src/menu_bgm.cpp
         runtime/src/menu_title_font.cpp
         runtime/src/profiler.cpp)
     if(WIN32)

@@ -43,6 +43,8 @@ extern "C" struct AuroraRecompMenu {
   int* hud_layout;            // HUD mode 0 4:3, 1 16:10, 2 16:9 (replaces the hud_wide choice); null = hud_wide
   int* keyboard_player;       // keyboard on player 1 or 2; null = hidden
   bool* two_player_60;        // Otros: 2P split screen at 60 FPS; null = hidden
+  int* keyboard_preset;       // 0: Default (WASD), 1: PC Legacy (Arrow keys)
+  bool* menu_keep_bgm;        // Otros: play SNG_SYS4.ADX inside Options & Save Files
 };
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with

@@ -8,6 +8,7 @@
 //   Anywhere else: the controller's usual player-1 blue.
 // The colour reaches the controller through aurora's PADSetColor (applied on the next PADRead).
 #include <dolphin/pad.h>
+#include <SDL3/SDL_scancode.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -99,8 +100,71 @@ void PadLedFrame() {
 // Without a pad on port 1 the keyboard stays player 1 (else nobody could move player 1 or reach the
 // menus); it moves as soon as a pad is plugged in, and back when it is unplugged.
 namespace {
-int s_applied = 0;  // keyboard port + 1 (0: not applied yet)
+int s_applied = 0;         // keyboard port + 1 (0: not applied yet)
+int s_applied_preset = -1; // -1: not applied yet, 0: default, 1: PC Legacy
+
+void ApplyPresetToPort(uint32_t port, int preset) {
+    if (preset == 1) {
+        PADKeyButtonBinding buttons[PAD_BUTTON_COUNT] = {
+            {PAD_KEY_INVALID,     PAD_BUTTON_LEFT},
+            {PAD_KEY_INVALID,     PAD_BUTTON_RIGHT},
+            {PAD_KEY_INVALID,     PAD_BUTTON_DOWN},
+            {PAD_KEY_INVALID,     PAD_BUTTON_UP},
+            {SDL_SCANCODE_Z,       PAD_TRIGGER_Z},
+            {SDL_SCANCODE_RSHIFT,  PAD_TRIGGER_R},
+            {SDL_SCANCODE_LSHIFT,  PAD_TRIGGER_L},
+            {SDL_SCANCODE_SPACE,   PAD_BUTTON_A},
+            {SDL_SCANCODE_X,       PAD_BUTTON_B},
+            {SDL_SCANCODE_B,       PAD_BUTTON_X},
+            {SDL_SCANCODE_Y,       PAD_BUTTON_Y},
+            {SDL_SCANCODE_RETURN,  PAD_BUTTON_START},
+        };
+        PADKeyAxisBinding axes[PAD_AXIS_COUNT] = {
+            {SDL_SCANCODE_RIGHT,  PAD_AXIS_LEFT_X_POS,  32767},
+            {SDL_SCANCODE_LEFT,   PAD_AXIS_LEFT_X_NEG,  32767},
+            {SDL_SCANCODE_UP,     PAD_AXIS_LEFT_Y_POS,  32767},
+            {SDL_SCANCODE_DOWN,   PAD_AXIS_LEFT_Y_NEG,  32767},
+            {SDL_SCANCODE_H,      PAD_AXIS_RIGHT_X_POS, 32767},
+            {SDL_SCANCODE_F,      PAD_AXIS_RIGHT_X_NEG, 32767},
+            {SDL_SCANCODE_T,      PAD_AXIS_RIGHT_Y_POS, 32767},
+            {SDL_SCANCODE_G,      PAD_AXIS_RIGHT_Y_NEG, 32767},
+            {SDL_SCANCODE_LSHIFT, PAD_AXIS_TRIGGER_L,   32767},
+            {SDL_SCANCODE_RSHIFT, PAD_AXIS_TRIGGER_R,   32767},
+        };
+        PADSetKeyButtonBindings(port, buttons);
+        PADSetKeyAxisBindings(port, axes);
+    } else {
+        PADKeyButtonBinding buttons[PAD_BUTTON_COUNT] = {
+            {SDL_SCANCODE_LEFT,   PAD_BUTTON_LEFT},
+            {SDL_SCANCODE_RIGHT,  PAD_BUTTON_RIGHT},
+            {SDL_SCANCODE_DOWN,   PAD_BUTTON_DOWN},
+            {SDL_SCANCODE_UP,     PAD_BUTTON_UP},
+            {SDL_SCANCODE_Q,      PAD_TRIGGER_Z},
+            {SDL_SCANCODE_R,      PAD_TRIGGER_R},
+            {SDL_SCANCODE_E,      PAD_TRIGGER_L},
+            {SDL_SCANCODE_J,      PAD_BUTTON_A},
+            {SDL_SCANCODE_K,      PAD_BUTTON_B},
+            {SDL_SCANCODE_U,      PAD_BUTTON_X},
+            {SDL_SCANCODE_I,      PAD_BUTTON_Y},
+            {SDL_SCANCODE_RETURN, PAD_BUTTON_START},
+        };
+        PADKeyAxisBinding axes[PAD_AXIS_COUNT] = {
+            {SDL_SCANCODE_D, PAD_AXIS_LEFT_X_POS,  32767},
+            {SDL_SCANCODE_A, PAD_AXIS_LEFT_X_NEG,  32767},
+            {SDL_SCANCODE_W, PAD_AXIS_LEFT_Y_POS,  32767},
+            {SDL_SCANCODE_S, PAD_AXIS_LEFT_Y_NEG,  32767},
+            {SDL_SCANCODE_H, PAD_AXIS_RIGHT_X_POS, 32767},
+            {SDL_SCANCODE_F, PAD_AXIS_RIGHT_X_NEG, 32767},
+            {SDL_SCANCODE_T, PAD_AXIS_RIGHT_Y_POS, 32767},
+            {SDL_SCANCODE_G, PAD_AXIS_RIGHT_Y_NEG, 32767},
+            {SDL_SCANCODE_E, PAD_AXIS_TRIGGER_L,   32767},
+            {SDL_SCANCODE_R, PAD_AXIS_TRIGGER_R,   32767},
+        };
+        PADSetKeyButtonBindings(port, buttons);
+        PADSetKeyAxisBindings(port, axes);
+    }
 }
+}  // namespace
 int KeyboardPort() { return s_applied > 0 ? s_applied - 1 : 0; }
 
 void ApplyKeyboardPlayer() {
@@ -108,7 +172,8 @@ void ApplyKeyboardPlayer() {
     // Tests: SH_AUTOINPUT drives pad 1, so it counts as a pad there.
     static const bool s_test_pad = std::getenv("SH_AUTOINPUT") != nullptr;
     const int want = g_settings.keyboard_player == 2 && (PADGetIndexForPort(0) >= 0 || s_test_pad) ? 1 : 0;
-    if (s_applied == want + 1)
+    const int preset = g_settings.keyboard_preset == 1 ? 1 : 0;
+    if (s_applied == want + 1 && s_applied_preset == preset)
         return;
     // Split screen (MODESWITCH +0x1E): player 1's pad dropping mid-match must not hand player 1 to the
     // keyboard player; the move back waits until the match is over.
@@ -121,28 +186,30 @@ void ApplyKeyboardPlayer() {
         if (PADGetKeyButtonBindings(u32(p), &n) != nullptr)
             from = p;
     if (from < 0) {
-        s_applied = want + 1;  // no keyboard bindings: nothing to move
+        if (preset == 1)
+            ApplyPresetToPort(u32(want), preset);
+        PADSetKeyboardActive(u32(want), TRUE);
+        s_applied = want + 1;
+        s_applied_preset = preset;
         return;
     }
-    if (from != want) {
-        PADKeyButtonBinding buttons[PAD_BUTTON_COUNT];
-        PADKeyAxisBinding axes[PAD_AXIS_COUNT];
-        std::memcpy(buttons, PADGetKeyButtonBindings(u32(from), &n), sizeof buttons);
-        u32 na = 0;
-        if (const PADKeyAxisBinding* a = PADGetKeyAxisBindings(u32(from), &na); a != nullptr)
-            std::memcpy(axes, a, sizeof axes);
-        else
-            std::memset(axes, 0, sizeof axes);
-        PADSetKeyButtonBindings(u32(want), buttons);
-        PADSetKeyAxisBindings(u32(want), axes);
+    if (from != want || s_applied_preset != preset) {
+        ApplyPresetToPort(u32(want), preset);
         PADSetKeyboardActive(u32(want), TRUE);
-        PADSetKeyboardActive(u32(from), FALSE);
+        if (from != want)
+            PADSetKeyboardActive(u32(from), FALSE);
     }
     // Only one port reads the keyboard.
     for (int p = 0; p < 2; ++p)
         if (p != want && PADGetKeyButtonBindings(u32(p), &n) != nullptr)
             PADSetKeyboardActive(u32(p), FALSE);
+    const bool port_changed = (s_applied != want + 1);
+    const bool preset_changed = (s_applied_preset != preset);
     s_applied = want + 1;
-    Log("input: teclado = jugador %d", want + 1);
+    s_applied_preset = preset;
+    if (port_changed)
+        Log("input: teclado = jugador %d", want + 1);
+    if (preset_changed)
+        Log("input: controles de teclado = %s", preset == 1 ? "clasico (PC)" : "predeterminado");
 }
 }  // namespace sh
