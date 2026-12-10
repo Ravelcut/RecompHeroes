@@ -103,6 +103,7 @@ struct MainExit {
   int sel = 0;                   // 0..3 game items, 4 Save Files, 5 Exit
   bool show_save = false;
   bool show_exit = false;
+  bool settled = false;
 };
 extern MainExit g_main_exit;
 struct ModernHudSuppress {
