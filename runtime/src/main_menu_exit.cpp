@@ -50,6 +50,7 @@ struct MainExit {
     int sel = 0;
     bool show_save = false;
     bool show_exit = false;
+    bool settled = false;
 };
 extern MainExit g_main_exit;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
@@ -66,14 +67,21 @@ struct Tex {
 bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out);
 }  // namespace sh::disc
 
-PPC_EXTERN_FUNC(sub_800A92E0);  // pad repeat/edge direction query
-PPC_EXTERN_FUNC(sub_800A9398);  // pad action query: 1=B, 2=A/START, 3=Y
-PPC_EXTERN_FUNC(sub_800B52E8);  // sound manager PlaySE
-PPC_EXTERN_FUNC(sub_90004114);  // ADV_MAINMENU group commit (fn_1_4028)
-PPC_EXTERN_FUNC(sub_90004144);  // ADV_MAINMENU cursor animation select (fn_1_4058)
-PPC_EXTERN_FUNC(sub_900043C4);  // ADV_MAINMENU advance frame animation (fn_1_42D8)
-PPC_EXTERN_FUNC(sub_900117F0);  // cursor glow helper (called by fn_1_47D8 after fn_1_4028)
-PPC_EXTERN_FUNC(sub_90011ACC);  // cursor grid SetById
+PPC_EXTERN_FUNC(sub_80014154);       // auto-close helper called by ADV_WINDOW::Exec
+PPC_EXTERN_FUNC(sub_800A92E0);       // pad repeat/edge direction query
+PPC_EXTERN_FUNC(sub_800A9398);       // pad action query: 1=B, 2=A/START, 3=Y
+PPC_EXTERN_FUNC(sub_800B52E8);       // sound manager PlaySE
+PPC_EXTERN_FUNC(sub_90000BC4);       // ADV_WINDOW destroy
+PPC_EXTERN_FUNC(sub_90004114);       // ADV_MAINMENU group commit (fn_1_4028)
+PPC_EXTERN_FUNC(sub_90004144);       // ADV_MAINMENU cursor animation select (fn_1_4058)
+PPC_EXTERN_FUNC(sub_900043C4);       // ADV_MAINMENU advance frame animation (fn_1_42D8)
+PPC_EXTERN_FUNC(sub_900117F0);       // cursor glow helper (called by fn_1_47D8 after fn_1_4028)
+PPC_EXTERN_FUNC(sub_90011AA8);       // cursor grid SetIndex
+PPC_EXTERN_FUNC(sub_90011ACC);       // cursor grid SetById
+PPC_EXTERN_FUNC(sub_90013830);       // ADV_WINDOW pad action query
+PPC_EXTERN_FUNC(sub_90014C9C_orig);  // ADV_WINDOW::Exec (fn_1_14BB0)
+PPC_EXTERN_FUNC(sub_90015198);       // ADV_WINDOW factory
+PPC_EXTERN_FUNC(sub_900153AC);       // ADV_WINDOW_PARAM init
 
 namespace {
 
@@ -257,17 +265,8 @@ GlyphSlice SynthesizeF(const GlyphSlice& e_glyph, const sh::disc::Tex& base_card
     return out;
 }
 
-float DistToSegment(float px, float py, float ax, float ay, float bx, float by) {
-    const float vx = bx - ax, vy = by - ay;
-    const float wx = px - ax, wy = py - ay;
-    const float vv = vx * vx + vy * vy;
-    const float t = vv > 1e-5f ? std::clamp((wx * vx + wy * vy) / vv, 0.f, 1.f) : 0.f;
-    const float dx = px - (ax + vx * t), dy = py - (ay + vy * t);
-    return std::sqrt(dx * dx + dy * dy);
-}
-
-// Synthesize a genuine geometric 'V' glyph matching the exact font height, stroke gradient,
-// and outline palette sampled from 'E'.
+// Synthesize a genuine geometric 'V' glyph matching 'A'/'E' cap-height, flat horizontal caps,
+// and stroke gradient sampled from 'E'.
 GlyphSlice SynthesizeV(const GlyphSlice& e_glyph, const sh::disc::Tex& base_card) {
     constexpr int gw = 16;
     const int gh = kBandY1 - kBandY0;
@@ -290,13 +289,12 @@ GlyphSlice SynthesizeV(const GlyphSlice& e_glyph, const sh::disc::Tex& base_card
     if (y_max <= y_min)
         y_min = 6, y_max = gh - 7;
 
-    // Sample per-row fill (brightest pixel inside 'E') and outline (darkest pixel inside 'E').
-    std::array<std::array<uint8_t, 4>, kBandY1 - kBandY0> row_fill{}, row_edge{};
+    // Sample per-row fill (brightest pixel inside 'E').
+    std::array<std::array<uint8_t, 4>, kBandY1 - kBandY0> row_fill{};
     for (int y = 0; y < gh; ++y) {
         const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
         std::memcpy(row_fill[y].data(), bg, 4u);
-        std::memcpy(row_edge[y].data(), bg, 4u);
-        int best_lum = -1, min_lum = 1000;
+        int best_lum = -1;
         for (int x = 0; x < ew; ++x) {
             const uint8_t* p = &e_glyph.band_rgba[(size_t(y) * ew + size_t(x)) * 4u];
             if (!IsInkPixel(p, bg))
@@ -306,37 +304,35 @@ GlyphSlice SynthesizeV(const GlyphSlice& e_glyph, const sh::disc::Tex& base_card
                 best_lum = lum;
                 std::memcpy(row_fill[y].data(), p, 4u);
             }
-            if (lum < min_lum) {
-                min_lum = lum;
-                std::memcpy(row_edge[y].data(), p, 4u);
-            }
         }
     }
 
-    const float yt = float(y_min) + 1.6f;
-    const float yb = float(y_max) - 1.5f;
+    const float y0 = float(y_min);
+    const float y1 = float(y_max + 1);
+    const float inv_h = 1.f / std::max(1.f, y1 - y0);
+    constexpr float sw = 3.9f;
     for (int y = 0; y < gh; ++y) {
         const uint8_t* bg = &base_card.rgba[(size_t(kBandY0 + y) * kCardW + 20u) * 4u];
         for (int x = 0; x < gw; ++x) {
-            const float px = float(x) + 0.5f;
-            const float py = float(y) + 0.5f;
-            float d = 1e9f;
-            if (y >= y_min && y <= y_max) {
-                const float dl = DistToSegment(px, py, 2.7f, yt, 7.6f, yb);
-                const float dr = DistToSegment(px, py, 13.3f, yt, 8.4f, yb);
-                d = std::min(dl, dr);
+            int hits = 0;
+            for (int sy = 0; sy < 4; ++sy) {
+                const float py = float(y) + (float(sy) + 0.5f) * 0.25f;
+                if (py < y0 || py > y1)
+                    continue;
+                const float t = (py - y0) * inv_h;
+                const float xl = 0.8f + (5.2f - 0.8f) * t;
+                const float xr = 15.2f + (10.8f - 15.2f) * t;
+                for (int sx = 0; sx < 4; ++sx) {
+                    const float px = float(x) + (float(sx) + 0.5f) * 0.25f;
+                    if ((px >= xl && px <= xl + sw) || (px >= xr - sw && px <= xr))
+                        ++hits;
+                }
             }
+            const float cov = float(hits) * (1.f / 16.f);
             uint8_t* dst = &out.band_rgba[(size_t(y) * gw + size_t(x)) * 4u];
-            if (d <= 1.65f) {
-                std::memcpy(dst, row_fill[y].data(), 4u);
-            } else if (d <= 2.65f) {
-                const float t = (d - 1.65f) / 1.0f;
-                for (int c = 0; c < 3; ++c)
-                    dst[c] = uint8_t(float(row_edge[y][c]) * (1.f - 0.35f * t) + float(bg[c]) * (0.35f * t));
-                dst[3] = 255u;
-            } else {
-                std::memcpy(dst, bg, 4u);
-            }
+            for (int c = 0; c < 3; ++c)
+                dst[c] = uint8_t(float(row_fill[y][c]) * cov + float(bg[c]) * (1.f - cov) + 0.5f);
+            dst[3] = 255u;
         }
     }
     return out;
@@ -465,15 +461,107 @@ int g_custom_sel = 0;  // 0 = game card (0..3), 4 = SAVE FILES, 5 = EXIT
 int g_prev_col = 3;  // bottom-row column last visited (1: 2P PLAY, 3: OPTIONS)
 int g_exit_frames = 0;
 uint32_t g_last_state = 0xFFFFFFFFu;
-bool g_exit_confirm = false;
-bool g_exit_confirm_yes = false;
+uint32_t g_exit_win = 0u;  // active native ADV_WINDOW EA while exit prompt is open
 
-void PublishExitConfirm(int lang) {
+void HideExitOverlay() {
     AuroraExitConfirmState st{};
-    st.visible = g_exit_confirm;
-    st.selected_yes = g_exit_confirm_yes;
-    st.lang = lang;
     aurora_set_exit_confirm_state(&st);
+}
+
+void DestroyExitWindow(PPCContext& ctx, uint8_t* base, uint32_t obj) {
+    const uint32_t existing = sh::Read32(obj + 0x3BCu);
+    if (existing != 0u) {
+        Frame f(ctx);
+        ctx.r[3] = existing;
+        sub_90000BC4(ctx, base);
+        sh::Write32(obj + 0x3BCu, 0u);
+    }
+    g_exit_win = 0u;
+}
+
+void WriteUtf16BE(uint32_t ea, const char16_t* s) {
+    uint32_t p = ea;
+    while (*s) {
+        sh::Write16(p, uint16_t(*s));
+        p += 2u;
+        ++s;
+    }
+    sh::Write16(p, 0u);
+}
+
+void SpawnExitWindow(PPCContext& ctx, uint8_t* base, uint32_t obj, int lang) {
+    static const char16_t* const kPrompt[5] = {
+        u"End the game.",
+        u"Spiel beenden?",
+        u"Terminer la partie.",
+        u"Finalizar la partida.",
+        u"Esci dal gioco.",
+    };
+    static const char16_t* const kYes[5] = {u"Yes", u"Ja", u"Oui", u"S\u00ED", u"S\u00EC"};
+    static const char16_t* const kNo[5] = {u"No", u"Nein", u"Non", u"No", u"No"};
+
+    DestroyExitWindow(ctx, base, obj);
+
+    const uint32_t saved_sp = ctx.r[1];
+    const uint32_t saved_lr = ctx.lr;
+    const uint32_t sp = saved_sp - 0x180u;
+    ctx.r[1] = sp;
+    sh::Write32(sp, saved_sp);
+
+    const uint32_t params = sp + 0x20u;
+    const uint32_t msg_ea = sp + 0x80u;
+    const uint32_t yes_ea = sp + 0xE0u;
+    const uint32_t no_ea = sp + 0x100u;
+
+    const int l = std::clamp(lang, 0, 4);
+    WriteUtf16BE(msg_ea, kPrompt[l]);
+    WriteUtf16BE(yes_ea, kYes[l]);
+    WriteUtf16BE(no_ea, kNo[l]);
+
+    ctx.r[3] = params;
+    sub_900153AC(ctx, base);
+
+    sh::Write32(params + 0x00u, msg_ea);
+    sh::Write32(params + 0x04u, yes_ea);
+    sh::Write32(params + 0x08u, no_ea);
+    sh::Write32(params + 0x0Cu, 0u);
+    sh::Write32(params + 0x10u, 2u);  // Yes/No choice mode
+
+    // Copy the exact Super Hard Mode popup geometry from advertiseD data section.
+    if (g_rel_sec[1][5] != 0u) {
+        sh::Write32(params + 0x14u, sh::Read32(g_rel_sec[1][5] + 0x180u));
+        sh::Write32(params + 0x18u, sh::Read32(g_rel_sec[1][5] + 0x184u));
+        sh::Write32(params + 0x1Cu, sh::Read32(g_rel_sec[1][5] + 0x188u));
+        sh::Write32(params + 0x20u, sh::Read32(g_rel_sec[1][5] + 0x18Cu));
+        sh::Write32(params + 0x24u, sh::Read32(g_rel_sec[1][5] + 0x190u));
+    }
+
+    sh::Write32(params + 0x38u, 0u);  // manual close so wrap_fn_1_47D8 destroys cleanly
+    sh::Write32(params + 0x3Cu, 0u);  // any controller
+    sh::Write32(params + 0x40u, 1u);  // play SE
+
+    ctx.r[3] = obj;
+    ctx.r[4] = params;
+    sub_90015198(ctx, base);
+    const uint32_t win = ctx.r[3];
+
+    ctx.r[1] = saved_sp;
+    ctx.lr = saved_lr;
+
+    if (win != 0u) {
+        // Prevent the same frame's A press from immediately confirming the window.
+        sh::Write32(win + 0x70u, 8u);
+        // Default selection to "No" (option 2, grid index 1).
+        sh::Write32(win + 0x100u, 2u);
+        {
+            Frame f(ctx);
+            ctx.r[3] = win + 0x74u;
+            ctx.r[4] = 1u;
+            sub_90011AA8(ctx, base);
+        }
+        sh::Write32(obj + 0x3BCu, win);
+        g_exit_win = win;
+    }
 }
 
 void SyncLanguageTextures(int lang) {
@@ -627,8 +715,8 @@ void hook_fn_1_4D50(PPCContext& ctx, uint8_t*) {
     if (state != g_last_state) {
         if (state != 5u) {
             g_custom_sel = 0;
-            g_exit_confirm = false;
-            PublishExitConfirm(lang);
+            g_exit_win = 0u;
+            HideExitOverlay();
         }
         g_last_state = state;
     }
@@ -640,10 +728,9 @@ void hook_fn_1_4D50(PPCContext& ctx, uint8_t*) {
         gxc::g_main_exit.frame = 0u;
         gxc::g_main_exit.show_save = false;
         gxc::g_main_exit.show_exit = false;
-        if (g_exit_confirm) {
-            g_exit_confirm = false;
-            PublishExitConfirm(lang);
-        }
+        gxc::g_main_exit.settled = false;
+        g_exit_win = 0u;
+        HideExitOverlay();
         return;
     }
     if (!FindMainMenuTextures(gxc::g_main_exit)) {
@@ -653,6 +740,7 @@ void hook_fn_1_4D50(PPCContext& ctx, uint8_t*) {
     SyncLanguageTextures(lang);
     gxc::g_main_exit.show_save = show_save;
     gxc::g_main_exit.show_exit = show_exit;
+    gxc::g_main_exit.settled = (state == 5u);
     gxc::g_main_exit.sel = g_custom_sel != 0 ? g_custom_sel : int(sh::Read32(obj + 0x90u));
     gxc::g_main_exit.frame = gxc::g_hud_frame != 0u ? gxc::g_hud_frame : 1u;
 }
@@ -671,70 +759,20 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     const bool show_exit = sh::g_settings.main_menu_exit;
     if ((!show_save && !show_exit) || !g_art_ok[lang] || gxc::g_main_exit.opt_u == 0u) {
         g_custom_sel = 0;
-        if (g_exit_confirm) {
-            g_exit_confirm = false;
-            PublishExitConfirm(lang);
-        }
+        g_exit_win = 0u;
+        HideExitOverlay();
         sub_900048C4_orig(ctx, base);
         return;
     }
 
-    if (g_exit_confirm) {
+    if (g_exit_win != 0u) {
         AdvanceAnim(ctx, base, obj);
-        const int act = aurora_exit_confirm_take_action();
-        if (act == 3) {
-            if (!g_exit_confirm_yes) {
-                g_exit_confirm_yes = true;
-                Sound(ctx, base, kSeCursor);
-            }
-        } else if (act == 4) {
-            if (g_exit_confirm_yes) {
-                g_exit_confirm_yes = false;
-                Sound(ctx, base, kSeCursor);
-            }
-        } else if (act == 1) {
-            Sound(ctx, base, kSeDecide);
-            g_exit_confirm = false;
-            PublishExitConfirm(lang);
-            g_exit_frames = 18;
-            ctx.r[30] = r30_saved;
-            ctx.r[31] = r31_saved;
-            return;
-        } else if (act == 2) {
-            Sound(ctx, base, kSeCancel);
-            g_exit_confirm = false;
-            PublishExitConfirm(lang);
-            ctx.r[30] = r30_saved;
-            ctx.r[31] = r31_saved;
-            return;
-        }
-
-        if (Dir(ctx, base, kLeft)) {
-            if (!g_exit_confirm_yes) {
-                g_exit_confirm_yes = true;
-                Sound(ctx, base, kSeCursor);
-            }
-        } else if (Dir(ctx, base, kRight)) {
-            if (g_exit_confirm_yes) {
-                g_exit_confirm_yes = false;
-                Sound(ctx, base, kSeCursor);
-            }
-        }
-        const uint32_t btn = Button(ctx, base);
-        if (btn == 2u) {
-            if (g_exit_confirm_yes) {
-                Sound(ctx, base, kSeDecide);
-                g_exit_confirm = false;
+        const uint32_t res = sh::Read32(g_exit_win + 0x6Cu);
+        if (res != 0u) {
+            DestroyExitWindow(ctx, base, obj);
+            if (res == 1u)
                 g_exit_frames = 18;
-            } else {
-                Sound(ctx, base, kSeCancel);
-                g_exit_confirm = false;
-            }
-        } else if (btn == 1u) {
-            Sound(ctx, base, kSeCancel);
-            g_exit_confirm = false;
         }
-        PublishExitConfirm(lang);
         ctx.r[30] = r30_saved;
         ctx.r[31] = r31_saved;
         return;
@@ -748,8 +786,7 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
             g_custom_sel = target;
             gxc::g_main_exit.sel = target;
             Sound(ctx, base, kSeCursor);
-            if (game_sel != 3)
-                SelectCard(ctx, base, obj, 3u);
+            SelectCard(ctx, base, obj, 3u);
             AdvanceAnim(ctx, base, obj);
             ctx.r[30] = r30_saved;
             ctx.r[31] = r31_saved;
@@ -769,8 +806,7 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
         g_custom_sel = 0;
         gxc::g_main_exit.sel = int(target);
         Sound(ctx, base, kSeCursor);
-        if (target != 3u)
-            SelectCard(ctx, base, obj, target);
+        SelectCard(ctx, base, obj, target);
         AdvanceAnim(ctx, base, obj);
         ctx.r[30] = r30_saved;
         ctx.r[31] = r31_saved;
@@ -780,6 +816,7 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
         g_custom_sel = 5;
         gxc::g_main_exit.sel = 5;
         Sound(ctx, base, kSeCursor);
+        SelectCard(ctx, base, obj, 3u);
         AdvanceAnim(ctx, base, obj);
         ctx.r[30] = r30_saved;
         ctx.r[31] = r31_saved;
@@ -789,6 +826,7 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
         g_custom_sel = 4;
         gxc::g_main_exit.sel = 4;
         Sound(ctx, base, kSeCursor);
+        SelectCard(ctx, base, obj, 3u);
         AdvanceAnim(ctx, base, obj);
         ctx.r[30] = r30_saved;
         ctx.r[31] = r31_saved;
@@ -808,9 +846,7 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
         } else if (g_custom_sel == 5) {
             Sound(ctx, base, kSeDecide);
             if (sh::g_settings.main_menu_exit_confirm) {
-                g_exit_confirm = true;
-                g_exit_confirm_yes = false;
-                PublishExitConfirm(lang);
+                SpawnExitWindow(ctx, base, obj, lang);
             } else {
                 g_exit_frames = 18;
             }
@@ -824,4 +860,36 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     }
     ctx.r[30] = r30_saved;
     ctx.r[31] = r31_saved;
+}
+
+// fn_1_14BB0 (ADV_WINDOW::Exec): allow B button to cancel confirmation popups (e.g. Super Hard, Exit).
+void wrap_fn_1_14BB0(PPCContext& ctx, uint8_t* base) {
+    const uint32_t win = ctx.r[3];
+    const uint32_t delay = sh::Read32(win + 0x70u);
+    const uint32_t mode = sh::Read32(win + 0x38u);
+    const uint32_t res = sh::Read32(win + 0x6Cu);
+    if (delay == 0u && res == 0u && mode != 1u) {
+        uint32_t btn = 0u;
+        {
+            Frame f(ctx);
+            ctx.r[3] = sh::Read32(win + 0x64u);
+            sub_90013830(ctx, base);
+            btn = ctx.r[3];
+        }
+        if (btn == 1u) {
+            const uint32_t cancel_opt =
+                sh::Read32(win + 0x34u) != 0u ? 3u : sh::Read32(win + 0x30u) != 0u ? 2u : 1u;
+            sh::Write32(win + 0x100u, cancel_opt);
+            sh::Write32(win + 0x6Cu, cancel_opt);
+            if (sh::Read32(win + 0x68u) != 0u)
+                Sound(ctx, base, kSeCancel);
+            if (sh::Read32(win + 0x60u) != 0u) {
+                Frame f(ctx);
+                sub_80014154(ctx, base);
+            }
+            return;
+        }
+    }
+    ctx.r[3] = win;
+    sub_90014C9C_orig(ctx, base);
 }

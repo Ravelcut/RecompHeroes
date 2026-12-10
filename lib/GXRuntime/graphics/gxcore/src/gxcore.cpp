@@ -93,9 +93,9 @@ void set_opt_texture_scaled(unsigned slot, std::uint32_t w, std::uint32_t h, con
   if (slot >= std::size(g_opt_tex) || rgba == nullptr || w == 0u || h == 0u)
     return;
   OptTex t;
-  t.w = (w + 3u) & ~3u;
-  t.h = (h + 3u) & ~3u;
-  t.gx.reserve(std::size_t(t.w) * t.h * 4u);
+  t.w = w;
+  t.h = h;
+  t.gx.reserve(std::size_t((w + 3u) & ~3u) * ((h + 3u) & ~3u) * 4u);
   append_gx_rgba8(t.gx, rgba, w, h);
   t.scale = scale > 0.f ? scale : 1.f;
   g_opt_tex[slot] = std::move(t);
@@ -3115,76 +3115,224 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
   case kMainOpt:
   case kMainFrame: {
     static std::uint32_t s_main_seen = ~0u;
-    static float s_row0_cy = 0.f, s_row1_cy = 0.f, s_col0_cx = 0.f, s_col1_cx = 0.f;
-    static bool s_have_row0 = false, s_have_row1 = false, s_have_col0 = false, s_have_col1 = false;
-    if (s_main_seen == ~0u || g_hud_frame - s_main_seen > 10u)
-      s_have_row0 = s_have_row1 = s_have_col0 = s_have_col1 = false;
+    static std::uint32_t s_opt_u_frame = ~0u, s_opt_s_frame = ~0u, s_row2_frame = ~0u;
+    static int s_frame_prev_sel = -1, s_frame_cur_sel = -1;
+    static std::uint32_t s_frame_anim_start = 0u;
+    static float s_row0_cy = 0.f, s_row1_cy = 0.f;
+    static float s_col0_rest_cx = 0.f, s_col1_rest_cx = 0.f, s_opt_live_cx = 0.f;
+    static float s_opt_rest_cx = 0.f, s_opt_rest_cy = 0.f, s_opt_rest_w = 0.f, s_opt_rest_h = 0.f;
+    static float s_tab_rest_w = 0.f, s_tab_rest_h = 0.f;
+    static bool s_have_row0 = false, s_have_row1 = false, s_have_col0 = false, s_have_col1 = false,
+                s_have_opt_live = false, s_have_opt_rest = false, s_have_tab_rest = false;
+    if (s_main_seen == ~0u || g_hud_frame - s_main_seen > 10u) {
+      s_have_row0 = s_have_row1 = s_have_col0 = s_have_col1 = s_have_opt_live = s_have_opt_rest = s_have_tab_rest =
+          false;
+      s_opt_u_frame = s_opt_s_frame = s_row2_frame = ~0u;
+      s_frame_prev_sel = s_frame_cur_sel = -1;
+    }
+    if (!g_main_exit.settled) {
+      s_have_opt_rest = false;
+      s_have_tab_rest = false;
+      s_frame_prev_sel = s_frame_cur_sel = -1;
+    } else if (g_main_exit.sel != s_frame_cur_sel) {
+      s_frame_prev_sel = s_frame_cur_sel;
+      s_frame_cur_sel = g_main_exit.sel;
+      s_frame_anim_start = g_hud_frame;
+    }
     s_main_seen = g_hud_frame;
     const std::uint32_t a = plan.tex_address & 0x1FFFFFFFu;
     bool is_row0 = false;
+    bool is_opt_u = false;
+    bool is_opt_s = false;
     if (plan.opt_role == kMainTab) {
       if (a == (g_main_exit.tabs[0] & 0x1FFFFFFFu) || a == (g_main_exit.tabs[1] & 0x1FFFFFFFu)) {
         is_row0 = true;
         s_row0_cy = plan.opt_cy;
         s_have_row0 = true;
-        s_col0_cx = plan.opt_cx;
-        s_have_col0 = true;
+        if (a == (g_main_exit.tabs[0] & 0x1FFFFFFFu) || !s_have_col0) {
+          s_col0_rest_cx = plan.opt_cx;
+          s_have_col0 = true;
+        }
       } else if (a == (g_main_exit.tabs[2] & 0x1FFFFFFFu) || a == (g_main_exit.tabs[3] & 0x1FFFFFFFu)) {
         s_row1_cy = plan.opt_cy;
         s_have_row1 = true;
-        s_col0_cx = plan.opt_cx;
-        s_have_col0 = true;
+        if (a == (g_main_exit.tabs[2] & 0x1FFFFFFFu) || !s_have_col0) {
+          s_col0_rest_cx = plan.opt_cx;
+          s_have_col0 = true;
+        }
       } else {
         is_row0 = true;
         s_row0_cy = plan.opt_cy;
         s_have_row0 = true;
-        s_col1_cx = plan.opt_cx;
-        s_have_col1 = true;
+        if (!g_main_exit.settled) {
+          if (a == (g_main_exit.tabs[4] & 0x1FFFFFFFu) || !s_have_col1) {
+            s_col1_rest_cx = plan.opt_cx;
+            s_have_col1 = true;
+          }
+        } else if (a == (g_main_exit.tabs[4] & 0x1FFFFFFFu) && plan.opt_cx > 0.f) {
+          s_col1_rest_cx = plan.opt_cx;
+          s_have_col1 = true;
+          s_tab_rest_w = plan.opt_w;
+          s_tab_rest_h = plan.opt_h;
+          s_have_tab_rest = true;
+        }
       }
     } else if (plan.opt_role == kMainOpt) {
+      is_opt_u = (a == (g_main_exit.opt_u & 0x1FFFFFFFu));
+      is_opt_s = (a == (g_main_exit.opt_s & 0x1FFFFFFFu));
+      if (is_opt_u)
+        s_opt_u_frame = g_hud_frame;
+      if (is_opt_s)
+        s_opt_s_frame = g_hud_frame;
       s_row1_cy = plan.opt_cy;
       s_have_row1 = true;
-      s_col1_cx = plan.opt_cx;
-      s_have_col1 = true;
+      s_opt_live_cx = plan.opt_cx;
+      s_have_opt_live = true;
+      const bool opt_at_rest = g_main_exit.settled && g_main_exit.sel != 3 && g_main_exit.sel != 4 &&
+                               g_main_exit.sel != 5 && is_opt_u && plan.opt_cx > 0.f;
+      if (opt_at_rest) {
+        s_opt_rest_cx = plan.opt_cx;
+        s_opt_rest_cy = plan.opt_cy;
+        s_opt_rest_w = plan.opt_w;
+        s_opt_rest_h = plan.opt_h;
+        s_have_opt_rest = true;
+      }
+      if (opt_at_rest || !g_main_exit.settled || !s_have_col1) {
+        s_col1_rest_cx = plan.opt_cx;
+        s_have_col1 = true;
+      }
     }
     const float h = plan.opt_h > 0.f ? plan.opt_h : 0.35f;
     float row_step = (s_have_row0 && s_have_row1) ? std::fabs(s_row0_cy - s_row1_cy) : h * 0.92f;
     if (row_step < h * 0.5f || row_step > h * 2.0f)
       row_step = h * 0.92f;
-    const float mid_cx = (s_have_col0 && s_have_col1) ? 0.5f * (s_col0_cx + s_col1_cx) : 0.f;
-    const float opt_cx = s_have_col1 ? s_col1_cx : plan.opt_cx;
+    const float opt_live_cx =
+        (plan.opt_role == kMainOpt) ? plan.opt_cx : (s_have_opt_live ? s_opt_live_cx : plan.opt_cx);
+    const float rest_col1_cx = !g_main_exit.settled
+                                   ? opt_live_cx
+                                   : ((s_have_opt_rest && s_opt_rest_cx > 0.f)
+                                          ? s_opt_rest_cx
+                                          : ((s_have_col1 && s_col1_rest_cx > 0.f) ? s_col1_rest_cx : opt_live_cx));
+    const float rest_col0_cx = s_have_col0 ? s_col0_rest_cx : (rest_col1_cx - 0.60f);
+    const float mid_cx = 0.5f * (rest_col0_cx + rest_col1_cx);
     const float lift_row0 = 0.06f * row_step;
     const float lift_row1 = 0.26f * row_step;
     const float row2_dy = lift_row1 - 0.80f * row_step;
-    const float save_dx = (s_have_col0 && s_have_col1) ? (s_col0_cx - opt_cx) : -0.60f;
-    const float exit_dx = g_main_exit.show_save ? 0.f : (mid_cx - opt_cx);
+    const float save_dx = rest_col0_cx - opt_live_cx;
+    const float exit_dx = (g_main_exit.show_save ? rest_col1_cx : mid_cx) - opt_live_cx;
+    const bool have_rest_size = s_have_opt_rest || s_have_tab_rest;
+    const float rest_w = s_have_opt_rest ? s_opt_rest_w : s_tab_rest_w;
+    const float rest_h = s_have_opt_rest ? s_opt_rest_h : s_tab_rest_h;
+    auto unscale_card = [&](DrawPlan& p, float cx, float cy) {
+      if (!have_rest_size)
+        return;
+      if (plan.opt_w > 1e-4f && std::fabs(plan.opt_w - rest_w) > 1e-3f) {
+        const float kx = rest_w / plan.opt_w;
+        p.constants.projection[0][0] *= kx;
+        p.constants.projection[0][2] = p.constants.projection[0][2] * kx - (1.f - kx) * cx;
+      }
+      if (plan.opt_h > 1e-4f && std::fabs(plan.opt_h - rest_h) > 1e-3f) {
+        const float ky = rest_h / plan.opt_h;
+        p.constants.projection[1][1] *= ky;
+        p.constants.projection[1][2] = p.constants.projection[1][2] * ky - (1.f - ky) * cy;
+      }
+    };
     if (plan.opt_role == kMainTab) {
       opt_move(plan, 0.f, is_row0 ? lift_row0 : lift_row1);
     } else if (plan.opt_role == kMainOpt) {
-      if (g_main_exit.show_save) {
-        DrawPlan save_card = plan;
-        opt_move(save_card, save_dx, row2_dy);
-        if (opt_set_custom(save_card, g_main_exit.sel == 4 ? 8u : 7u))
-          observer(save_card, user);
+      const bool opt_u_active = (s_opt_u_frame != ~0u && g_hud_frame - s_opt_u_frame <= 1u);
+      const bool opt_s_active = (s_opt_s_frame != ~0u && g_hud_frame - s_opt_s_frame <= 1u);
+      const bool row2_selected = (g_main_exit.sel == 4 || g_main_exit.sel == 5);
+      const bool emit_row2 = (s_row2_frame != g_hud_frame) &&
+                             (row2_selected ? (is_opt_s || !opt_s_active) : (is_opt_u || !opt_u_active));
+      if (emit_row2) {
+        s_row2_frame = g_hud_frame;
+        if (g_main_exit.show_save) {
+          DrawPlan save_card = plan;
+          opt_move(save_card, save_dx, row2_dy);
+          if (g_main_exit.settled && g_main_exit.sel != 4)
+            unscale_card(save_card, rest_col0_cx, plan.opt_cy + row2_dy);
+          if (opt_set_custom(save_card, g_main_exit.sel == 4 ? 8u : 7u))
+            observer(save_card, user);
+        }
+        if (g_main_exit.show_exit) {
+          DrawPlan exit_card = plan;
+          opt_move(exit_card, exit_dx, row2_dy);
+          if (g_main_exit.settled && g_main_exit.sel != 5)
+            unscale_card(exit_card, g_main_exit.show_save ? rest_col1_cx : mid_cx, plan.opt_cy + row2_dy);
+          if (opt_set_custom(exit_card, g_main_exit.sel == 5 ? 5u : 4u))
+            observer(exit_card, user);
+        }
       }
-      if (g_main_exit.show_exit) {
-        DrawPlan exit_card = plan;
-        opt_move(exit_card, exit_dx, row2_dy);
-        if (opt_set_custom(exit_card, g_main_exit.sel == 5 ? 5u : 4u))
-          observer(exit_card, user);
-      }
-      opt_move(plan, 0.f, lift_row1);
-      if ((g_main_exit.sel == 4 || g_main_exit.sel == 5) && g_opt_tex[6].h != 0u)
-        opt_set_custom(plan, 6u);
-    } else {
-      if (g_main_exit.sel == 4)
-        opt_move(plan, save_dx, row2_dy);
-      else if (g_main_exit.sel == 5)
-        opt_move(plan, exit_dx, row2_dy);
-      else if (g_main_exit.sel == 0 || g_main_exit.sel == 2)
-        opt_move(plan, 0.f, lift_row0);
-      else
+      if (row2_selected) {
+        if (is_opt_u) {
+          opt_move(plan, 0.f, lift_row1);
+        } else if (is_opt_s && opt_u_active) {
+          return;
+        } else {
+          const float opt_dy =
+              (g_main_exit.settled && s_have_opt_rest ? (s_opt_rest_cy - plan.opt_cy) : 0.f) + lift_row1;
+          opt_move(plan, rest_col1_cx - opt_live_cx, opt_dy);
+          if (g_main_exit.settled)
+            unscale_card(plan, rest_col1_cx, plan.opt_cy + opt_dy);
+          if (g_opt_tex[6].h != 0u)
+            opt_set_custom(plan, 6u);
+        }
+      } else {
         opt_move(plan, 0.f, lift_row1);
+      }
+    } else {
+      auto button_center = [&](int sel, float& cx, float& cy) {
+        switch (sel) {
+        case 0:
+          cx = rest_col0_cx;
+          cy = s_row0_cy + lift_row0;
+          break;
+        case 1:
+          cx = rest_col0_cx;
+          cy = s_row1_cy + lift_row1;
+          break;
+        case 2:
+          cx = rest_col1_cx;
+          cy = s_row0_cy + lift_row0;
+          break;
+        case 4:
+          cx = rest_col0_cx;
+          cy = s_row1_cy + row2_dy;
+          break;
+        case 5:
+          cx = g_main_exit.show_save ? rest_col1_cx : mid_cx;
+          cy = s_row1_cy + row2_dy;
+          break;
+        default:
+          cx = rest_col1_cx;
+          cy = s_row1_cy + lift_row1;
+          break;
+        }
+      };
+      const bool row2_trans = g_main_exit.settled && s_have_row0 && s_have_row1 && s_frame_prev_sel >= 0 &&
+                              (s_frame_cur_sel == 4 || s_frame_cur_sel == 5 || s_frame_prev_sel == 4 ||
+                               s_frame_prev_sel == 5);
+      const std::uint32_t dt = g_hud_frame - s_frame_anim_start;
+      if (row2_trans && dt < 3u) {
+        const float u = float(dt + 1u) / 4.f;
+        const float inv = 1.f - u;
+        const float ease = 1.f - inv * inv * inv;
+        float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+        button_center(s_frame_prev_sel, x0, y0);
+        button_center(s_frame_cur_sel, x1, y1);
+        const float want_cx = x0 + (x1 - x0) * ease;
+        const float want_cy = y0 + (y1 - y0) * ease;
+        opt_move(plan, want_cx - plan.opt_cx, want_cy - plan.opt_cy);
+      } else if (g_main_exit.sel == 4) {
+        opt_move(plan, save_dx, row2_dy);
+      } else if (g_main_exit.sel == 5) {
+        opt_move(plan, exit_dx, row2_dy);
+      } else if (g_main_exit.sel == 0 || g_main_exit.sel == 2) {
+        opt_move(plan, 0.f, lift_row0);
+      } else {
+        opt_move(plan, 0.f, lift_row1);
+      }
     }
     break;
   }
