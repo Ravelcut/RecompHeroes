@@ -166,6 +166,15 @@ std::chrono::steady_clock::time_point g_poll_last{};
 // Render (window) thread. While the present thread draws (frame interpolation) the window messages
 // are dispatched at once (a window call from another thread waits on them) and the SDL queue is read
 // once it is through: right after the next FIFO chunk (poll_events_owed), at most 100 ms late.
+void pump_window_events() { SDL_PumpEvents(); }
+
+void lock_gfx_pumping(std::unique_lock<std::mutex>& lk) {
+    while (!lk.try_lock()) {
+        SDL_PumpEvents();
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+}
+
 void poll_events() {
     std::unique_lock lk(gfx_mutex(), std::try_to_lock);
     if (!lk.owns_lock()) {
@@ -176,10 +185,7 @@ void poll_events() {
         }
         // Overdue: wait for the present thread, still dispatching window messages meanwhile (it may be
         // waiting on one: never block this thread outright).
-        while (!lk.try_lock()) {
-            SDL_PumpEvents();
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
-        }
+        lock_gfx_pumping(lk);
     }
     g_poll_owed = false;
     g_poll_last = std::chrono::steady_clock::now();

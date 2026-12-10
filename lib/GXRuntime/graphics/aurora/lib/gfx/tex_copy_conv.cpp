@@ -357,6 +357,7 @@ struct CachedGroup {
   wgpu::TextureView view;  // retenida: su dirección no se reutiliza mientras esté en la caché
   wgpu::Sampler sampler;
   wgpu::Buffer buffer;
+  uint32_t size;  // tamaño del rango de uniformes enlazado
   wgpu::BindGroup bindGroup;
 };
 static std::vector<CachedGroup> g_groupCache;  // solo el render worker
@@ -537,7 +538,8 @@ static int variant() {
 static wgpu::BindGroup cached_group(bool depth, const wgpu::TextureView& view, const wgpu::Sampler& sampler,
                                     uint32_t size) {
   for (const auto& c : g_groupCache)
-    if (c.view.Get() == view.Get() && c.sampler.Get() == sampler.Get() && c.buffer.Get() == g_uniformBuffer.Get())
+    if (c.view.Get() == view.Get() && c.sampler.Get() == sampler.Get() && c.buffer.Get() == g_uniformBuffer.Get() &&
+        c.size == size)
       return c.bindGroup;
   if (g_groupCache.size() >= 16)
     g_groupCache.clear();
@@ -566,7 +568,7 @@ static wgpu::BindGroup cached_group(bool depth, const wgpu::TextureView& view, c
     };
     bindGroup = g_device.CreateBindGroup(&descriptor);
   }
-  g_groupCache.push_back({view, sampler, g_uniformBuffer, bindGroup});
+  g_groupCache.push_back({view, sampler, g_uniformBuffer, size, bindGroup});
   return bindGroup;
 }
 

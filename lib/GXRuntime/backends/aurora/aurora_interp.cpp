@@ -176,12 +176,12 @@ void give_spare(Frame* f) { (g_spare == nullptr ? g_spare : g_spare2) = f; }
 // thread, which hands each recorded frame over in frame_complete.
 std::mutex g_fmx;
 bool g_threaded = false;
-unsigned long long g_drop_n = 0;  // frames replaced before the present thread took them
+std::atomic<unsigned long long> g_drop_n{0};  // frames replaced before the present thread took them
 std::int64_t g_retrace_ns = 0;  // VI retrace of the frame being presented (gx thread)
 float g_ready[64] = {};         // ms from retrace to arrival, recent frames
 unsigned g_ready_n = 0;
 double g_lat_ms = 8.0;          // shown this long after its retrace
-std::uint64_t g_late_n = 0;     // frames that arrived after their time (interp.log)
+std::atomic<std::uint64_t> g_late_n{0};    // frames that arrived after their time (interp.log)
 
 int g_cap_rate = 0;        // presents/s really given when below the asked rate (pace guard, #96)
 bool g_starved = false;    // the game slowed while interpolating: off until the rate is asked again
@@ -193,10 +193,10 @@ Clock::time_point g_trip_at{};
 int g_trips = 0;
 char g_note[200] = {};     // last pace guard decision, for the game log
 std::atomic<int> g_note_ready{0};
-int g_rate = 0;            // target presents per second (0 / <= 60: off)
+std::atomic<int> g_rate{0};       // target presents per second (0 / <= 60: off)
 int g_req_rate = 0;        // the rate asked for (settings); g_rate is it limited to the display
-int g_display_hz = 0;      // refresh of the window's display (0 unknown), Linux limit below
-bool g_uncapped = false;   // rate off the refresh, presented without vsync (mailbox / immediate)
+std::atomic<int> g_display_hz{0}; // refresh of the window's display (0 unknown), Linux limit below
+std::atomic<bool> g_uncapped{false};// rate off the refresh, presented without vsync (mailbox / immediate)
 bool g_free_present = false;  // aurora_uncapped_present() at the last update_rate
 bool g_active = false;     // draws are recorded instead of submitted
 extern "C" unsigned long long aurora_burst_frame();  // aurora.cpp (SH_INTERP_JLOG)
@@ -1293,7 +1293,7 @@ void pair_frames() {
                          g_again_n ? g_again_ms / double(g_again_n) : 0.0, g_again_max, static_cast<unsigned long long>(g_again_n),
                          static_cast<unsigned long long>(g_skip_slot), static_cast<unsigned long long>(g_skipped_full),
                          static_cast<unsigned long long>(g_snap_n), static_cast<unsigned long long>(g_jump_n),
-                         static_cast<unsigned long long>(g_cut_n), static_cast<unsigned long long>(g_repeat_n), static_cast<unsigned long long>(g_skip_stale), static_cast<unsigned long long>(g_skip_empty), static_cast<unsigned long long>(g_skip_begin), g_drop_n, g_rate, g_req_rate, g_display_hz);
+                         static_cast<unsigned long long>(g_cut_n), static_cast<unsigned long long>(g_repeat_n), static_cast<unsigned long long>(g_skip_stale), static_cast<unsigned long long>(g_skip_empty), static_cast<unsigned long long>(g_skip_begin), g_drop_n.load(), g_rate.load(), g_req_rate, g_display_hz.load());
             g_drop_n = 0;
             g_cut_n = 0;
             g_repeat_n = 0;
@@ -2103,7 +2103,7 @@ void set_active(bool on) {
         return;
     std::unique_lock glk(gx_aurora::gfx_mutex(), std::defer_lock);
     if (g_threaded)
-        glk.lock();  // not while the present thread draws
+        gx_aurora::lock_gfx_pumping(glk);  // not while the present thread draws
     std::lock_guard flk(g_fmx);
     g_active = on;
     // A held texel hash (set after a game frame's first present, cleared at the next one) must not

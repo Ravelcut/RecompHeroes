@@ -107,6 +107,7 @@ std::mutex g_pres_mutex;
 std::condition_variable g_pres_cv;
 bool g_pres_kick = false;
 bool g_pres_stop = false;
+std::atomic<bool> g_pres_exited{false};
 std::deque<std::unique_ptr<GxChunk>> g_ready;
 std::atomic<int> g_backlog{0};  // chunks published and not parsed yet, + 1 while one is parsed
 std::vector<std::unique_ptr<GxChunk>> g_free;
@@ -571,6 +572,7 @@ void present_main() {
         idle_due = n == last && wake <= t;
         last = n;
     }
+    g_pres_exited.store(true, std::memory_order_release);
 }
 }  // namespace
 
@@ -704,6 +706,7 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
     std::thread present;
     if (s_present_thread) {
         interp::set_threaded(true);
+        g_pres_exited.store(false, std::memory_order_relaxed);
         present = std::thread(present_main);
     }
     const bool pt = s_present_thread;
@@ -798,6 +801,10 @@ int dol_aurora_run_threaded(int (*game_main)(void*), void* user, unsigned stack_
             g_pres_stop = true;
         }
         g_pres_cv.notify_one();
+        while (!g_pres_exited.load(std::memory_order_acquire)) {  // it may wait on a window message
+            pump_window_events();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
         present.join();
         interp::set_threaded(false);
     }

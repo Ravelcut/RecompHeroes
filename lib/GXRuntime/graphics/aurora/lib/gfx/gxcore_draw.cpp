@@ -1492,13 +1492,14 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       ++g_texSeq;
     }
     uint64_t content_hash;
+    bool from_prehash = false;  // hashed ahead on the present thread: the texels may have changed since
     auto& memo = s_hashMemo[memoKey];
     if (memo.frame == g_texHashFrame && g_texHashFrame != 0) {
       content_hash = memo.hash;
     } else {
       const auto pre = g_preUse != 0 ? g_preHash.find(memoKey) : g_preHash.end();
-      content_hash = pre != g_preHash.end() && pre->second.token == g_preUse ? pre->second.hash
-                                                                            : XXH3_64bits(bytes, size);
+      from_prehash = pre != g_preHash.end() && pre->second.token == g_preUse;
+      content_hash = from_prehash ? pre->second.hash : XXH3_64bits(bytes, size);
       memo = {g_texHashFrame, content_hash};
     }
     if (s_hashMemo.size() > 65536)
@@ -1548,9 +1549,30 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     // is bound with whatever TLUT state was left over, and keying on it made two draws of the same
     // texture evict each other every frame.
     const bool ci = gxc::is_ci_format(format);
-    const TextureKey key{address, tsize, format, width, height, ci ? tlut_address : 0u, ci ? tlut_format : 0u,
-                         ci ? tlut_entries : 0u, content_hash};
+    TextureKey key{address, tsize, format, width, height, ci ? tlut_address : 0u, ci ? tlut_format : 0u,
+                   ci ? tlut_entries : 0u, content_hash};
     auto it = g_textureCache.find(key);
+    if (it == g_textureCache.end() && from_prehash) {
+      // A miss decodes the bytes there now: key it by their own hash, never the one worked out ahead
+      // (the game may have rewritten the texture in between; a stale key would keep the new texels
+      // under the old content for good).
+      const uint64_t now_hash = XXH3_64bits(bytes, size);
+      if (now_hash != texel_hash) {
+        memo.hash = now_hash;
+        uint64_t h = now_hash;
+        if (smooth)
+          h ^= 0x5a17e0d5c0ffee11ull;
+        else if (bleed)
+          h ^= 0x0b1eed0b1eed5a17ull;
+        if (ci && has_tlut && tlut_data != nullptr) {
+          const uint32_t max_entries = format == 8u ? 16u : format == 9u ? 256u : 16384u;
+          h = XXH3_64bits_withSeed(
+              tlut_data, std::min<uint32_t>(tlut_available, std::min(tlut_entries, max_entries) * 2u), h);
+        }
+        content_hash = key.content_hash = h;
+        it = g_textureCache.find(key);
+      }
+    }
     if (it != g_textureCache.end()) {
       ++g_textureCacheStats.hits;
       if (it->second)

@@ -190,6 +190,10 @@ void poll_events_owed();  // a poll skipped while the present thread drew: now i
 // The window, Dawn surface and ImGui state: the present thread holds it while it draws, the render
 // thread while it polls events and switches interpolation on or off.
 std::mutex& gfx_mutex();
+// Window (render) thread: take gfx_mutex while still dispatching window messages (the present thread
+// may hold it inside a call that waits on this thread's message loop: never block it outright).
+void lock_gfx_pumping(std::unique_lock<std::mutex>& lk);
+void pump_window_events();
 void present_wake();  // a game frame is ready for the present thread
 
 // Threaded GX (aurora_gx_thread.cpp).
