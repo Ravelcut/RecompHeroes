@@ -944,6 +944,38 @@ void pair_frames() {
                 }
             }
         }
+        // Unpaired draws on matrices a previous draw had exactly (geometry the game rebuilds every
+        // frame on an unchanged matrix: the Team Blast tornado and its particles) did not move: they
+        // borrow that draw (no motion). Moved by the estimated camera motion instead (there a
+        // character's, no level drawn), they turned with it: another camera in the in-between images.
+        // SH_INTERP_NOSTILL=1 turns it off (A/B tests).
+        static const bool s_nostill = std::getenv("SH_INTERP_NOSTILL") != nullptr;
+        static std::unordered_map<std::uint64_t, int> prev_mtx;
+        prev_mtx.clear();
+        bool prev_built = false;
+        for (std::size_t i = 0; !s_nostill && g_prev->valid && i < g_cur->n; ++i) {
+            Entry& e = g_cur->e[i];
+            if (e.copy || !e.blend || e.prev >= 0 || e.mprev >= 0)
+                continue;
+            if (!prev_built) {
+                prev_built = true;
+                for (std::size_t j = 0; j < g_prev->n; ++j) {
+                    const Entry& q = g_prev->e[j];
+                    if (!q.copy && q.blend)
+                        prev_mtx.emplace(q.mh, static_cast<int>(j));
+                }
+            }
+            // Position rows and projection (mtx_hash's part): unlit pieces keep a stale normal matrix.
+            const auto it = prev_mtx.find(e.mh);
+            if (it == prev_mtx.end())
+                continue;
+            const auto& pc = g_prev->e[it->second].plan.constants;
+            if (std::memcmp(pc.posnormalmatrix, e.plan.constants.posnormalmatrix, 12 * sizeof(float)) == 0 &&
+                std::memcmp(pc.projection, e.plan.constants.projection, sizeof pc.projection) == 0) {
+                e.mprev = it->second;
+                ++g_adopt_n;
+            }
+        }
         // Pieces of one object (same latest matrices) paired with different previous matrices: each
         // piece paired on its own, so one could take another copy of its mesh and blend from there,
         // flying apart from the rest of its object (Hang Castle, 80-280 units, #70). All of them
