@@ -6,8 +6,8 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Sonic Heroes disc image of the USA release (GameCube, G9SE8P).",
-      "help": "ISO, RVZ, GCM, CISO, GCZ or WIA. It's read once to set the game up; nothing from it ships with the recomp.",
+      "label": "Your Sonic Heroes disc image of the USA release (GameCube, G9SE8P): .iso, .rvz, .gcm, .ciso, .gcz, .wia or .nkit.iso.",
+      "help": "Any of these is read as it is, with no conversion. It's read once to set the game up; nothing from it ships with the recomp.",
       "formats": [{ "type": "file", "extensions": ["iso", "rvz", "gcm", "ciso", "gcz", "wia"] }],
       "check": { "ids": ["G9SE8P"] }
     }
