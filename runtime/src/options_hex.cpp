@@ -561,6 +561,13 @@ void MakeTitle(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
 }  // namespace
 
 namespace sh {
+namespace {
+// The PC SETTINGS title, plain and HD (kept: the slot is set again when "Fuente HD" changes).
+std::vector<uint8_t> g_title, g_title_hd;
+uint32_t g_title_w = 0, g_title_h = 0, g_title_hw = 0, g_title_hh = 0;
+int g_title_is_hd = -1;  // what slot 1 holds: -1 nothing yet
+}  // namespace
+
 void OptionsHexInit() {
     // custom\pc_settings_icon.png / pc_settings_title.png: edited files win; else generated and saved there.
     std::vector<uint8_t> rgba;
@@ -606,14 +613,42 @@ void OptionsHexInit() {
             MakeTitle(rgba, w, h);  // disc layout not recognised: plain font
         CustomSave("pc_settings_title.png", rgba, w, h);
     }
-    // pc_settings_title_hd.png: same title at a multiple of that size (an HD texture pack's titles are
-    // 4x), used while a texture pack is on (next to the pack's HD titles); drawn over the same area.
-    if (ModsTexturePacksLoaded() > 0 && CustomLoad("pc_settings_title_hd.png", hd, hw, hh) && hw > w && hh > h) {
-        gxc::set_opt_texture_scaled(1, hw, hh, hd.data(), float(hw) / float(w));
-        Log("custom: pc_settings_title_hd.png (%ux%u)", hw, hh);
-    } else {
-        gxc::set_opt_texture(1, w, h, rgba.data());
+    // pc_settings_title_hd.png: same title at a multiple of that size, drawn over the same area, while
+    // a texture pack is on (next to the pack's 4x titles) or with "Fuente HD". A custom\ one always;
+    // the pak's (CustomLoad falls back to it) only over the pak's own title (an edited one wins).
+    std::vector<uint8_t> pak, pak_hd;
+    uint32_t pw = 0, ph = 0, phw = 0, phh = 0;
+    const bool pak_title = PakLoad("pc_settings_title.png", pak, pw, ph) && pw == w && ph == h && pak == rgba;
+    if (CustomLoad("pc_settings_title_hd.png", hd, hw, hh) && hw > w && hh > h) {
+        const bool from_pak = PakLoad("pc_settings_title_hd.png", pak_hd, phw, phh) && phw == hw && phh == hh &&
+                              pak_hd == hd;
+        if (!from_pak || pak_title) {
+            g_title_hd = std::move(hd);
+            g_title_hw = hw, g_title_hh = hh;
+            Log("%s: pc_settings_title_hd.png (%ux%u)", from_pak ? "pak" : "custom", hw, hh);
+        }
     }
+    g_title = std::move(rgba);
+    g_title_w = w, g_title_h = h;
+    g_title_is_hd = -1;
+    OptionsHexTitleFrame();
+}
+
+// Per frame: the title follows "Fuente HD" (and the texture packs). The slot is swapped only while
+// the Options screen is not drawn (gxcore reads its texels then), like the pause word.
+void OptionsHexTitleFrame() {
+    if (g_title.empty())
+        return;
+    const int hd = !g_title_hd.empty() && (g_settings.hd_font || ModsTexturePacksLoaded() > 0);
+    if (hd == g_title_is_hd)
+        return;
+    if (g_title_is_hd >= 0 && gxc::g_opt_alive_frame != 0u && gxc::g_hud_frame - gxc::g_opt_alive_frame <= 3u)
+        return;
+    if (hd)
+        gxc::set_opt_texture_scaled(1, g_title_hw, g_title_hh, g_title_hd.data(), float(g_title_hw) / float(g_title_w));
+    else
+        gxc::set_opt_texture(1, g_title_w, g_title_h, g_title.data());
+    g_title_is_hd = hd;
 }
 }  // namespace sh
 
