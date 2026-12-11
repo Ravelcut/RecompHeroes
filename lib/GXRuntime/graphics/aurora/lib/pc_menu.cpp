@@ -86,12 +86,18 @@ struct Opt {
   std::vector<const char*> names;  // Toggle {off, on}; Choice: one per value
   int lo = 0, hi = 100, step = 5;  // Slider
   const char* box = nullptr;  // extra note under the description
+  int bind = -1;              // Kind::Bind: the Controles action (ctl::kActions)
 };
 struct Category {
   const char* name;
   const char* id;  // title-font word id (AuroraMenuAssets::word)
   std::vector<Opt> opts;
 };
+
+namespace ctl {
+int count();
+const char* action_name(int i);
+}
 
 std::vector<Category> build(const AuroraRecompMenu& m) {
   auto toggle = [](bool* b) {
@@ -281,22 +287,40 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                        "escalado de pixel art, bordes nítidos con escalones."),
                        Kind::Choice, g, s, {T("Original"), T("Bilineal"), "Scale2x"}, 0, 0, 1});
   }
+  const bool controls = m.controls_pad != nullptr && m.controls_keys != nullptr;
+  Category ctrl{T("Controles"), "sec_controls", {}};
+  Category& pads = controls ? ctrl : ui;  // the button icons and keyboard player go with the controls
   if (m.button_style != nullptr) {
     auto [g, s] = integer(m.button_style);
-    ui.opts.push_back({T("Iconos de botones"),
+    pads.opts.push_back({T("Iconos de botones"),
                        T("Cambia los botones que muestra el juego por los de tu mando. Automático: según el mando "
                        "conectado."),
                        Kind::Choice, g, s, {T("Automático"), "GameCube", "Xbox", "PlayStation"}, 0, 0, 1});
   }
   if (m.keyboard_player != nullptr) {
     int* kp = m.keyboard_player;
-    ui.opts.push_back({T("Teclado"),
+    pads.opts.push_back({T("Teclado"),
                        T("Jugador que maneja el teclado. Jugador 2: teclado y mando juegan a la vez (modo 2 "
                        "jugadores), el mando es el jugador 1. Con dos mandos, cada uno es un jugador."),
                        Kind::Choice, [kp] { return *kp == 2 ? 1 : 0; }, [kp](int v) { *kp = v == 1 ? 2 : 1; },
                        {T("Jugador 1"), T("Jugador 2")}, 0, 0, 1});
   }
   cats.push_back(std::move(ui));
+  if (controls) {
+    const char* how = T("Elige mando o teclado con izquierda / derecha y pulsa A o Enter: luego pulsa el botón o la "
+                        "tecla nuevos (Esc cancela). Si ya hacía otra acción, se intercambian. Supr la quita.");
+    for (int i = 0; i < ctl::count(); ++i) {
+      Opt o{T(ctl::action_name(i)), how, Kind::Bind, [] { return 0; }, [](int) {}, {}, 0, 0, 1};
+      o.bind = i;
+      o.box = how;
+      ctrl.opts.push_back(std::move(o));
+    }
+    ctrl.opts.push_back({T("Restablecer mando"), T("Vuelve a los botones de fábrica del mando."), Kind::Button,
+                         [] { return 0; }, [](int) {}, {}, 1, 0, 1});
+    ctrl.opts.push_back({T("Restablecer teclado"), T("Vuelve a las teclas de fábrica."), Kind::Button,
+                         [] { return 0; }, [](int) {}, {}, 2, 0, 1});
+    cats.push_back(std::move(ctrl));
+  }
 
   Category snd{T("Sonido"), "sec_sound", {}};
   {
@@ -418,6 +442,7 @@ bool change(Opt& o, int dir) {
     nv = std::clamp(v + dir * o.step, o.lo, o.hi);
     break;
   case Kind::Button:
+  case Kind::Bind:
     return false;
   }
   if (nv == v)
@@ -428,7 +453,7 @@ bool change(Opt& o, int dir) {
 
 std::string value_text(const Opt& o) {
   const int v = o.get();
-  if (o.kind == Kind::Button)
+  if (o.kind == Kind::Button || o.kind == Kind::Bind)
     return "";
   if (o.kind == Kind::Slider)
     return std::to_string(v) + " %";
@@ -1390,7 +1415,29 @@ void draw(const AuroraRecompMenu* mp) {
   ctl::sync(m);
   if (g_testPress) {
     g_testPress = false;
-    changed |= change(cats[g_cat].opts[g_row], +1);
+    const Opt& o = cats[g_cat].opts[g_row];
+    if (o.kind == Kind::Button)
+      open_button(o);
+    else if (o.kind == Kind::Bind)
+      bind_press(o, ctl::g_col);
+    else
+      changed |= change(cats[g_cat].opts[g_row], +1);
+  }
+  // A capture ("Pulsa...") takes every key and button; the menu waits a moment after it.
+  bool ctlBusy = false;
+  if (ctl::g_cap) {
+    bool ch = false;
+    if (ctl::capture_step(now, &ch)) {
+      snd(ch ? 2 : 4);
+      if (ch) {
+        ctl::store(m);
+        ctl::apply();
+        changed = true;
+      }
+    }
+    ctlBusy = true;
+  } else if (now - ctl::g_capEndT < 0.3) {
+    ctlBusy = true;
   }
   auto switch_cat = [&](int dir) {
     g_catFrom = g_catPos;
@@ -1449,16 +1496,41 @@ void draw(const AuroraRecompMenu* mp) {
       if (g_row != rowBefore)
         snd(1);
       Opt& o = c.opts[g_row];
-      if (pressed({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, ImGuiKey_A}))
-        change_row(o, -1);
-      if (pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D}))
-        change_row(o, +1);
+      if (o.kind == Kind::Bind) {  // left / right pick the controller or the keyboard cell
+        if (pressed({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, ImGuiKey_A}, false) &&
+            ctl::g_col != 0) {
+          ctl::g_col = 0;
+          snd(1);
+        }
+        if (pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D}, false) &&
+            ctl::g_col != 1) {
+          ctl::g_col = 1;
+          snd(1);
+        }
+        if (pressed({ImGuiKey_Delete}, false) && (ctl::g_col == 1 || ctl::pad_action(o.bind))) {
+          ctl::assign(o.bind, ctl::g_col, ctl::g_col == 0 ? static_cast<int>(ctl::kNone) : PAD_KEY_INVALID);
+          ctl::store(m);
+          ctl::apply();
+          changed = true;
+          snd(4);
+        }
+      } else {
+        if (pressed({ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, ImGuiKey_LeftArrow, ImGuiKey_A}))
+          change_row(o, -1);
+        if (pressed({ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, ImGuiKey_RightArrow, ImGuiKey_D}))
+          change_row(o, +1);
+      }
       // Opened with A on the game's PC hexagon: that press must not also change a value.
       if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::IsKeyDown(ImGuiKey_Enter) &&
           !ImGui::IsKeyDown(ImGuiKey_Space))
         g_confirmArmed = true;
       if (g_confirmArmed && pressed({ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space}, false)) {
-        change_row(o, +1);
+        if (o.kind == Kind::Button)
+          open_button(o);
+        else if (o.kind == Kind::Bind)
+          bind_press(o, ctl::g_col);
+        else
+          change_row(o, +1);
       }
     }
   }
@@ -1668,6 +1740,15 @@ void draw(const AuroraRecompMenu* mp) {
   const float listY1 = L.listY0 + L.pitch * L.rows;
   {
     const ImVec2 ca = ImVec2(0.f, P(0, L.listY0).y), cb = ImVec2(P(L.sbX0 - 6.f, 0).x, P(0, listY1).y);
+    if (std::any_of(cur.opts.begin(), cur.opts.end(), [](const Opt& o) { return o.kind == Kind::Bind; })) {
+      // Controles: the two columns' names above the list.
+      const float kh = 1.05f * s;
+      const char* names[2] = {T("Mando"), T("Teclado")};
+      for (int col = 0; col < 2; ++col) {
+        const float x = P(ctl_cell_x(L, col) + slide, 0).x - text_w(names[col], kh) * 0.5f;
+        text(dl, ImVec2(x, P(0, L.listY0 - 20.f).y - mid_off(kh)), kh, rgba(205, 220, 255, 0.95f * rowsA), names[col]);
+      }
+    }
     dl->PushClipRect(ca, cb, true);
     // Selection: a light blue translucent bar that breathes, as in the game's pause menu.
     {
@@ -1697,12 +1778,81 @@ void draw(const AuroraRecompMenu* mp) {
       if (!g_closing && hover(ra, rb) && mouse.y >= ca.y && mouse.y < cb.y) {
         if (moved || click)
           g_row = i;
-        if (click) {
-          if (opt.kind == Kind::Toggle)
+        if (click && ctlBusy) {
+        } else if (click) {
+          if (opt.kind == Kind::Button)
+            open_button(opt);
+          else if (opt.kind == Kind::Bind)
+            bind_press(opt, mouse.x < P(L.valueCX, 0).x ? 0 : 1);
+          else if (opt.kind == Kind::Toggle)
             change_row(opt, 1);
           else
             change_row(opt, mouse.x < P(L.valueCX, 0).x ? -1 : 1);
         }
+      }
+      if (opt.kind == Kind::Bind) {
+        // Name, then the controller cell and the keyboard cell.
+        const float k = kName;
+        const std::vector<std::string> lines = wrap(opt.label, k, (L.arrowL - L.nameX - 60.f) * s);
+        const float lh = line_h(k);
+        const int nl = std::min<int>(2, static_cast<int>(lines.size()));
+        float ty = P(0, cy).y - lh * (nl - 1) * 0.5f - mid_off(k);
+        for (int l = 0; l < nl; ++l, ty += lh) {
+          const ImVec2 tp(P(L.nameX + slide, 0).x, ty);
+          if (sel)
+            text_ol(dl, tp, k, rgba(255, 255, 255, a), lines[l].c_str(), rgba(255, 205, 40, a));
+          else
+            text(dl, tp, k, rgba(255, 255, 255, a), lines[l].c_str());
+        }
+        const int pstyle = ctl_pad_style(m);
+        for (int col = 0; col < 2; ++col) {
+          const float cx = ctl_cell_x(L, col) + slide;
+          const ImVec2 c0 = P(cx - 105.f, cy - 38.f), c1 = P(cx + 105.f, cy + 38.f);
+          const bool here = sel && ctl::g_col == col;
+          const bool capturing = ctl::g_cap && ctl::g_capRow == opt.bind && ctl::g_capCol == col;
+          const bool fixed = col == 0 && !ctl::pad_action(opt.bind);
+          dl->AddRectFilled(c0, c1, here ? rgba(40, 90, 210, (0.38f + 0.1f * pulse) * a) : rgba(0, 0, 12, 0.32f * a),
+                            14.f * s);
+          if (here)
+            dl->AddRect(c0, c1, rgba(255, 205, 40, (0.65f + 0.35f * pulse) * a), 14.f * s, 0, 3.f * s);
+          const double ft = now - ctl::g_flashT;
+          if (ctl::g_flashRow == opt.bind && ctl::g_flashCol == col && ft < 0.45) {
+            const float f = 1.f - static_cast<float>(ft / 0.45);
+            dl->AddRectFilled(c0, c1, rgba(255, 255, 255, 0.45f * f * a), 14.f * s);
+          }
+          const ImVec2 c = P(cx, cy);
+          const float ih = 60.f * s;
+          if (capturing) {
+            const float al = a * (0.65f + 0.35f * pulse);
+            const char* t = col == 0 ? T("Pulsa un botón") : T("Pulsa una tecla");
+            float kk = 1.15f * s;
+            const float room = 196.f * s;
+            if (text_w(t, kk) > room)
+              kk *= room / text_w(t, kk);
+            text_ol(dl, ImVec2(c.x - text_w(t, kk) * 0.5f, c.y - mid_off(kk) - 6.f * s), kk, rgba(255, 255, 255, al), t,
+                    rgba(255, 205, 40, al));
+            const float left = 1.f - std::clamp(static_cast<float>((now - ctl::g_capT) / 5.0), 0.f, 1.f);
+            const ImVec2 b0 = P(cx - 80.f, cy + 24.f), b1 = P(cx - 80.f + 160.f * left, cy + 29.f);
+            dl->AddRectFilled(b0, b1, rgba(255, 205, 40, 0.9f * a), 3.f * s);
+          } else if (fixed) {
+            ctl::stick(dl, c, ih, ctl::stick_note(opt.bind), 0.55f * a, false);
+          } else if (col == 0) {
+            if (ctl::pad_icon(dl, pstyle, ctl::g_pad[opt.bind], c, ih, a) <= 0.f) {
+              const char* none = "-";
+              text(dl, ImVec2(c.x - text_w(none, k) * 0.5f, c.y - mid_off(k)), k, rgba(255, 255, 255, 0.6f * a), none);
+            }
+          } else if (ctl::g_key[opt.bind] > 0) {
+            float kh = ih * 0.9f;
+            const float w = ctl::key_icon(dl, ctl::g_key[opt.bind], c, kh, a, true);
+            if (w > 196.f * s)
+              kh *= 196.f * s / w;
+            ctl::key_icon(dl, ctl::g_key[opt.bind], c, kh, a);
+          } else {
+            const char* none = "-";
+            text(dl, ImVec2(c.x - text_w(none, k) * 0.5f, c.y - mid_off(k)), k, rgba(255, 255, 255, 0.6f * a), none);
+          }
+        }
+        continue;
       }
       if (opt.kind == Kind::Button) {  // its label centred across the row, no value
         const float k = kName, tw = text_w(opt.label, k);

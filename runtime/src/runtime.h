@@ -133,21 +133,35 @@ struct Settings {
     int music_volume = 100;    // per-category volumes 0..100 (times the master volume)
     int sfx_volume = 100;
     int voice_volume = 100;
-    // Text
-    int language = 0;             // 0 en, 1 de, 2 fr, 3 es, 4 it
-    bool hd_font = false;         // texts redrawn in HD (Nunito)
-    int subtitle_bg = 0;          // 0 none, 1 translucent, 2 black
-    int subtitle_size = 100;      // percent, 50..100
-    // Controls
-    int keyboard_player = 1;      // keyboard drives player 1 or 2
-    int button_style = 0;         // 0 auto, 1 GameCube, 2 Xbox, 3 PlayStation
-    std::string directinput = "auto";  // Windows pads via DirectInput: auto / on / off
-    int deadzone_left = -1;       // percent 0..50 (radial); -1 original
-    int deadzone_right = -1;
-    bool invert_camera_x = false;
-    bool invert_camera_y = false;
-    bool pad_led = true;          // controller light bar in the team's colours
-    char controls_pad[512] = {};  // remaps "id=name|...", empty = defaults
+    int volume = 100;          // master volume 0..100     // 16:9: anchor HUD elements to the window edges
+    bool pillarbox_2d = true;  // 16:9: videos and full-screen stills as 4:3
+    bool menus_4x3 = true;     // 16:9: menus (no level loaded) as 4:3 with side bars
+    std::string directinput = "auto";  // Windows pads via DirectInput: auto / on / off (#85)
+    bool clear_cache_on_exit = false;  // delete the shader caches on exit (and at start): fresh runs
+    bool use_custom_folder = false;  // release exe reads custom/ art over the pak (developer's PC only; ini only)
+    bool update_check = true;  // look for a newer release on GitHub at startup (updater.cpp)
+    bool hd_font = false;      // game texts redrawn in HD with Nunito (SonicHeroes.pak)
+    int subtitle_bg = 0;       // band behind the subtitles: 0 none (the game), 1 translucent, 2 black
+    int subtitle_size = 100;   // subtitle size, percent (50..100, 100 = the game)
+    bool model_shine = true;   // environment-map shine on the playable characters
+    // Nitpicks: quirks of the original game, smoothed only on request (default off = original).
+    bool nitpick_team_select = false;  // team select characters complete from their first frame
+    bool nitpick_ring_lod = false;     // rings keep the full model far away (no OBJ_RINGL low poly)
+    bool skip_intro = false;           // boot past logos / PRESS START / file select to the main menu
+    bool show_fps = true;      // FPS counter, top-left
+    int frame_rate = 60;       // presents per second: 60 original, more = frame interpolation
+    bool pad_led = true;       // controller light bar: team leader's colour in stages, team in story select
+    int hud_filter = 1;         // HUD/menu art: 0 original, 1 bilinear, 2 scale2x 4x upscale
+    bool texture_smooth = true;  // bilinear/trilinear instead of the game's point sampling
+    unsigned anisotropy = 8;
+    unsigned msaa = 1;
+    int renderer = 0;  // AuroraBackend: 0 auto, 2 D3D12, 1 D3D11 (experimental), 4 Vulkan (experimental)
+    int language = 0;  // game language (IPL SRAM): 0 en, 1 de, 2 fr, 3 es, 4 it
+    int button_style = 0;  // button icons: 0 auto (by controller), 1 GameCube, 2 Xbox, 3 PlayStation
+    bool mods = true;      // load mods/ (texture packs, disc file replacements)
+    std::string mods_disabled;  // mod folders turned off in the options menu, '|'-separated
+    // Controles (PC menu): remapped controller buttons / keys, "id=name|...", empty = the defaults.
+    char controls_pad[512] = {};
     char controls_keys[512] = {};
     // Otros (off = the original game, except main_menu_exit)
     bool two_player_60 = true;    // split screen at 60 FPS

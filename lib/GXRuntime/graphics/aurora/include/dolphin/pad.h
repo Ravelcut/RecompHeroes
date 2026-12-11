@@ -222,6 +222,19 @@ PADSignedNativeAxis PADGetNativeAxisPulled(u32 port);
 void PADRestoreDefaultMapping(u32 port);
 void PADBlockInput(bool block);
 
+/* Analog triggers as buttons in PADButtonMapping::nativeButton (pressed past the activation zone). */
+#define PAD_NATIVE_TRIGGER_LEFT 0x100u
+#define PAD_NATIVE_TRIGGER_RIGHT 0x101u
+/* One button mapping for every controller (the player's remap), or NULL for each controller's
+ * default. Also applied to controllers connected later. With it the analog L / R values come only
+ * from a trigger mapped to L / R (a button there gives the full press). */
+void PADSetUserButtonMapping(const PADButtonMapping* buttons /* [PAD_BUTTON_COUNT] */);
+BOOL PADGetUserButtonMapping(PADButtonMapping* out /* [PAD_BUTTON_COUNT] */);
+/* The default mapping of the first controller (by its type), with L / R on the triggers. */
+void PADGetDefaultButtonMappingForIndex(u32 index, PADButtonMapping* out /* [PAD_BUTTON_COUNT] */);
+/* First native button (or PAD_NATIVE_TRIGGER_*) held on any controller, -1 none. */
+s32 PADScanNativeInput(void);
+
 void PADSetVirtualStatus(u32 port, const PADStatus* status);
 void PADClearVirtualStatus(u32 port);
 void PADClearAllVirtualStatus();

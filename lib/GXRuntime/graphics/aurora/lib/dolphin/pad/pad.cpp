@@ -290,6 +290,9 @@ constexpr PADCLampRegion ClampRegion{
 bool g_initialized;
 bool g_keyboardBindingsLoaded = false;
 bool g_blockPAD = false;
+// The player's remap (PADSetUserButtonMapping): every controller uses it instead of its default.
+bool g_userMappingSet = false;
+std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_userMapping{};
 bool g_suppressHeldOnRead = false;
 std::array<PADButton, PAD_CHANMAX> g_suppressedButtons{};
 std::array<bool, PAD_CHANMAX> g_suppressLeftTrigger{};
@@ -591,7 +594,37 @@ void __PADLoadMapping(aurora::input::GameController* controller) /*  NOLINT(*-re
 static void EnsureMappingLoaded(aurora::input::GameController* controller) {
   if (!controller->m_mappingLoaded) {
     __PADLoadMapping(controller);
+    if (g_userMappingSet)
+      controller->m_buttonMapping = g_userMapping;
   }
+}
+
+// A mapped native input held: a gamepad button, or a trigger past its activation zone.
+static bool native_pressed(const aurora::input::GameController* controller, const u32 native) {
+  if (native == PAD_NATIVE_TRIGGER_LEFT || native == PAD_NATIVE_TRIGGER_RIGHT) {
+    const bool left = native == PAD_NATIVE_TRIGGER_LEFT;
+    const int zone = std::max<int>(left ? controller->m_deadZones.leftTriggerActivationZone
+                                        : controller->m_deadZones.rightTriggerActivationZone, 8000);
+    return SDL_GetGamepadAxis(controller->m_controller,
+                              left ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > zone;
+  }
+  return native < SDL_GAMEPAD_BUTTON_COUNT &&
+         SDL_GetGamepadButton(controller->m_controller, static_cast<SDL_GamepadButton>(native));
+}
+
+// Analog value (0..32767) for L or R under the player's remap: the trigger mapped there, else 0.
+static Sint16 user_trigger_analog(const aurora::input::GameController* controller, const PADButton pad) {
+  for (const auto& m : controller->m_buttonMapping) {
+    if (m.padButton != pad)
+      continue;
+    if (m.nativeButton == PAD_NATIVE_TRIGGER_LEFT || m.nativeButton == PAD_NATIVE_TRIGGER_RIGHT)
+      return std::max<Sint16>(0, SDL_GetGamepadAxis(controller->m_controller,
+                                                     m.nativeButton == PAD_NATIVE_TRIGGER_LEFT
+                                                         ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER
+                                                         : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+    return 0;
+  }
+  return 0;
 }
 
 static Sint16 _get_axis_value(const aurora::input::GameController* controller, //  NOLINT(*-reserved-identifier)
@@ -772,14 +805,14 @@ u32 PADRead(PADStatus* status) {
       bool rightTriggerSet = false;
       std::ranges::for_each(controller->m_buttonMapping, [&controller, &i, &status, &leftTriggerSet,
                                                           &rightTriggerSet](const auto& mapping) {
-        if (SDL_GetGamepadButton(controller->m_controller, static_cast<SDL_GamepadButton>(mapping.nativeButton))) {
+        if (native_pressed(controller, mapping.nativeButton)) {
           status[i].button |= mapping.padButton;
         }
 
-        if (mapping.padButton == PAD_TRIGGER_L && mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID) {
+        if (mapping.padButton == PAD_TRIGGER_L && (mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID || g_userMappingSet)) {
           leftTriggerSet = true;
         }
-        if (mapping.padButton == PAD_TRIGGER_R && mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID) {
+        if (mapping.padButton == PAD_TRIGGER_R && (mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID || g_userMappingSet)) {
           rightTriggerSet = true;
         }
       });
@@ -866,6 +899,10 @@ u32 PADRead(PADStatus* status) {
 
       Sint16 tl = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_L));
       Sint16 tr = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_R));
+      if (g_userMappingSet) {  // a trigger moved to another button no longer drives L / R
+        tl = user_trigger_analog(controller, PAD_TRIGGER_L);
+        tr = user_trigger_analog(controller, PAD_TRIGGER_R);
+      }
 
       if (controller->m_deadZones.emulateTriggers) {
         if (!leftTriggerSet && tl > controller->m_deadZones.leftTriggerActivationZone) {
@@ -1569,6 +1606,64 @@ void PADRestoreDefaultMapping(const u32 port) {
   }
   __PADSetDefaultMapping(controller);
   controller->m_axisMapping = g_defaultAxes;
+}
+
+void PADSetUserButtonMapping(const PADButtonMapping* buttons) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
+  g_userMappingSet = buttons != nullptr;
+  if (buttons != nullptr)
+    std::copy(buttons, buttons + PAD_BUTTON_COUNT, g_userMapping.begin());
+  for (auto& controller : aurora::input::g_GameControllers | std::views::values) {
+    if (!controller.m_mappingLoaded)
+      continue;  // EnsureMappingLoaded applies it
+    if (buttons != nullptr)
+      controller.m_buttonMapping = g_userMapping;
+    else
+      __PADSetDefaultMapping(&controller);
+  }
+}
+
+BOOL PADGetUserButtonMapping(PADButtonMapping* out) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
+  if (!g_userMappingSet)
+    return FALSE;
+  std::copy(g_userMapping.begin(), g_userMapping.end(), out);
+  return TRUE;
+}
+
+void PADGetDefaultButtonMappingForIndex(const u32 index, PADButtonMapping* out) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
+  auto* ctrl = __PADGetControllerForIndex(index);
+  if (ctrl != nullptr) {
+    const auto saved = ctrl->m_buttonMapping;  // the default by its type, the controller's own left as it is
+    __PADSetDefaultMapping(ctrl);
+    std::copy(ctrl->m_buttonMapping.begin(), ctrl->m_buttonMapping.end(), out);
+    ctrl->m_buttonMapping = saved;
+  } else {
+    std::copy(g_defaultButtonsStandard.begin(), g_defaultButtonsStandard.end(), out);
+  }
+  for (u32 i = 0; i < PAD_BUTTON_COUNT; ++i) {  // emulated triggers, as buttons
+    if (out[i].nativeButton == PAD_NATIVE_BUTTON_INVALID && out[i].padButton == PAD_TRIGGER_L)
+      out[i].nativeButton = PAD_NATIVE_TRIGGER_LEFT;
+    if (out[i].nativeButton == PAD_NATIVE_BUTTON_INVALID && out[i].padButton == PAD_TRIGGER_R)
+      out[i].nativeButton = PAD_NATIVE_TRIGGER_RIGHT;
+  }
+}
+
+s32 PADScanNativeInput() {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
+  for (const auto& controller : aurora::input::g_GameControllers | std::views::values) {
+    if (controller.m_controller == nullptr)
+      continue;
+    for (int32_t b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+      if (b != SDL_GAMEPAD_BUTTON_GUIDE && SDL_GetGamepadButton(controller.m_controller, static_cast<SDL_GamepadButton>(b)))
+        return b;
+    if (SDL_GetGamepadAxis(controller.m_controller, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16384)
+      return static_cast<s32>(PAD_NATIVE_TRIGGER_LEFT);
+    if (SDL_GetGamepadAxis(controller.m_controller, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16384)
+      return static_cast<s32>(PAD_NATIVE_TRIGGER_RIGHT);
+  }
+  return -1;
 }
 
 void PADBlockInput(const bool block) {

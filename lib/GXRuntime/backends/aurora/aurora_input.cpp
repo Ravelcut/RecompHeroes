@@ -6,6 +6,8 @@
 
 extern "C" {
 
+extern "C" void aurora_controls_reapply(void);  // pc_menu_controls.inc
+
 bool aurora_backend_pad_init(void) {
     if (PADInit() == FALSE)
         return false;
@@ -46,6 +48,7 @@ bool aurora_backend_pad_init(void) {
         PADSetKeyAxisBindings(0, axes);
         PADSetKeyboardActive(0, TRUE);
     }
+    aurora_controls_reapply();  // the player's remap (PC menu > Controles)
     return true;
 }
 

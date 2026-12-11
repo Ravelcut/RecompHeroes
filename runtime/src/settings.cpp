@@ -85,6 +85,7 @@ struct AuroraRecompMenu {
     bool* menu_keep_bgm;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
+void aurora_controls_apply(const char* pad, const char* keys);
 }
 namespace gxruntime::gxcore {
 extern float g_perspective_x_scale;
@@ -327,7 +328,7 @@ void SettingsLoad(const std::filesystem::path& path) {
             continue;
         std::string k = Trim(line.substr(0, eq)), v = Trim(line.substr(eq + 1));
         std::transform(k.begin(), k.end(), k.begin(), ::tolower);
-        if (k != "mods_disabled")  // folder names: kept as written
+        if (k != "mods_disabled" && k != "controls_pad" && k != "controls_keys")  // kept as written
             std::transform(v.begin(), v.end(), v.begin(), [](char ch) { return (char)std::tolower((unsigned char)ch); });
         kv[k] = v;
     }
@@ -453,6 +454,10 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.mods = ParseBool(it->second);
     if (auto it = kv.find("mods_disabled"); it != kv.end())
         s.mods_disabled = it->second;
+    if (auto it = kv.find("controls_pad"); it != kv.end())
+        std::snprintf(s.controls_pad, sizeof s.controls_pad, "%s", it->second.c_str());
+    if (auto it = kv.find("controls_keys"); it != kv.end())
+        std::snprintf(s.controls_keys, sizeof s.controls_keys, "%s", it->second.c_str());
     s.language = SystemLanguage();
     if (auto it = kv.find("buttons"); it != kv.end()) {
         const char* const styles[] = {"auto", "gamecube", "xbox", "playstation"};
@@ -525,6 +530,8 @@ void SettingsSave() {
         {"buttons", std::array<const char*, 4>{"auto", "gamecube", "xbox", "playstation"}[std::clamp(s.button_style, 0, 3)]},
         {"mods", s.mods ? "true" : "false"},
         {"mods_disabled", s.mods_disabled},
+        {"controls_pad", s.controls_pad},
+        {"controls_keys", s.controls_keys},
         {"nitpick_team_select", s.nitpick_team_select ? "true" : "false"},
         {"nitpick_ring_lod", s.nitpick_ring_lod ? "true" : "false"},
         {"two_player_60fps", s.two_player_60 ? "true" : "false"},
@@ -654,6 +661,7 @@ void SettingsApplyRenderer() {
                 &g_settings.hold_b_skip_cutscene, &g_settings.pause_modern, &g_settings.skip_ending_credits,
                 &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm};
         aurora_set_recomp_menu(&menu);
+        aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
         PcMenuInit();
         HdTextInit();
