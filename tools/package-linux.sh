@@ -8,13 +8,18 @@ BUILD="${SH_BUILD_DIR:-$HOME/shbuild}"
 OUT="$ROOT/dist-linux/SonicHeroes"
 mkdir -p "$OUT"
 # Refresh only our files; game/, saves/, mods/, custom/ in an existing folder are the player's.
-rm -f "$OUT/SonicHeroes" "$OUT/SonicHeroes.pak" "$OUT/Launcher.pak" "$OUT/initial_pipeline_cache.db" "$OUT"/*.txt \
+rm -f "$OUT/SonicHeroes" "$OUT/SonicHeroes.pak" "$OUT/Launcher.pak" "$OUT"/HDMenus_*.pak "$OUT/initial_pipeline_cache.db" "$OUT"/*.txt \
     "$OUT/recomplauncher.json"
 cp "$BUILD/bin/SonicHeroes" "$OUT/"
 strip --strip-debug "$OUT/SonicHeroes" 2>/dev/null || true
 cp "$ROOT/assets/pipelines/initial_pipeline_cache.db" "$OUT/"
 cp "$ROOT/recomplauncher.json" "$OUT/"  # RecompLauncher (recomplauncher.com) metadata
-python3 -I "$ROOT/tools/make_pak.py" "$OUT/SonicHeroes.pak"
+python3 -I "$ROOT/tools/make_pak.py" "$OUT/SonicHeroes.pak" "$ROOT/assets/pak" --skip menu_words
+HDPAKS=""
+for d in "$ROOT"/assets/pak/menu_words/*/; do  # HD menu words, one pak per language (read on demand)
+    l=$(basename "$d"); python3 -I "$ROOT/tools/make_pak.py" "$OUT/HDMenus_$l.pak" "$ROOT/assets/pak" --only "menu_words/$l"
+    HDPAKS="$HDPAKS ./HDMenus_$l.pak"
+done
 python3 -I "$ROOT/tools/make_pak.py" "$OUT/Launcher.pak" "$ROOT/assets/launcher"  # installer + update window art and font
 cp "$ROOT/assets/pak/fonts/OFL-Nunito.txt" "$ROOT/assets/pak/fonts/OFL-LiberationSans.txt" "$OUT/"
 cat > "$OUT/LEEME.txt" <<'EOF'
@@ -36,6 +41,6 @@ EOF
 # Flat like the Windows zip (RecompLauncher), every entry under ./: the in-game updater (0.9.3 on,
 # updater.cpp) extracts with --strip-components=1, which only drops that ./.
 tar -C "$OUT" -czf "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz" \
-    ./SonicHeroes ./SonicHeroes.pak ./Launcher.pak ./initial_pipeline_cache.db \
+    ./SonicHeroes ./SonicHeroes.pak ./Launcher.pak $HDPAKS ./initial_pipeline_cache.db \
     ./OFL-Nunito.txt ./OFL-LiberationSans.txt ./LEEME.txt ./recomplauncher.json
 ls -la "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz"

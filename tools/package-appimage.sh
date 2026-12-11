@@ -29,7 +29,10 @@ cp "$BUILD/bin/SonicHeroes" "$APPDIR/usr/bin/"
 strip --strip-debug "$APPDIR/usr/bin/SonicHeroes" 2>/dev/null || true
 # Read-only files beside the binary (plat::ResourceDir()).
 cp "$ROOT/assets/pipelines/initial_pipeline_cache.db" "$APPDIR/usr/bin/"
-python3 -I "$ROOT/tools/make_pak.py" "$APPDIR/usr/bin/SonicHeroes.pak"
+python3 -I "$ROOT/tools/make_pak.py" "$APPDIR/usr/bin/SonicHeroes.pak" "$ROOT/assets/pak" --skip menu_words
+for d in "$ROOT"/assets/pak/menu_words/*/; do  # HD menu words, one pak per language
+    l=$(basename "$d"); python3 -I "$ROOT/tools/make_pak.py" "$APPDIR/usr/bin/HDMenus_$l.pak" "$ROOT/assets/pak" --only "menu_words/$l"
+done
 python3 -I "$ROOT/tools/make_pak.py" "$APPDIR/usr/bin/Launcher.pak" "$ROOT/assets/launcher"  # installer + update window art and font
 cp "$ROOT/assets/pak/fonts/OFL-Nunito.txt" "$ROOT/assets/pak/fonts/OFL-LiberationSans.txt" "$APPDIR/usr/bin/"
 

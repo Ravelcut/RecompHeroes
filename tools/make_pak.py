@@ -5,16 +5,26 @@
 # when stored != original, else the file as is) XOR-ed with a xorshift32 keystream seeded from the name
 # (FNV-1a | 1). All little-endian. zstd comes from the system libzstd (Linux) or Git for Windows'
 # libzstd.dll through ctypes; without it the files are stored uncompressed (still valid).
-# Usage: python tools/make_pak.py <output.pak> [source dir, default assets/pak]
+# Usage: python tools/make_pak.py <output.pak> [source dir, default assets/pak] [--only SUB] [--skip SUB]
+#   --only SUB: just the files under SUB (relative to the source dir); --skip SUB: all but those.
 #   Launcher.pak: python tools/make_pak.py Launcher.pak assets/launcher
+#   SonicHeroes.pak: python tools/make_pak.py SonicHeroes.pak assets/pak --skip menu_words
+#   HD menu words, one pak per language (read on demand, runtime/src/custom_assets.cpp):
+#     python tools/make_pak.py HDMenus_es.pak assets/pak --only menu_words/es
 import ctypes
 import ctypes.util
 import os
 import struct
 import sys
 
-out = sys.argv[1]
-root = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'pak')
+args = sys.argv[1:]
+only = skip = None
+if '--only' in args:
+    i = args.index('--only'); only = args[i + 1].strip('/') + '/'; del args[i:i + 2]
+if '--skip' in args:
+    i = args.index('--skip'); skip = args[i + 1].strip('/') + '/'; del args[i:i + 2]
+out = args[0]
+root = args[1] if len(args) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'pak')
 
 
 def crypt(name, data):
@@ -61,7 +71,7 @@ def compress(data):
         return data
     buf = ctypes.create_string_buffer(zstd.ZSTD_compressBound(len(data)))
     n = zstd.ZSTD_compress(buf, len(buf), data, len(data), 19)
-    if zstd.ZSTD_isError(n) or n >= len(data):
+    if zstd.ZSTD_isError(n) or n >= len(data) * 0.97:  # PNGs barely shrink: stored as is, nothing to unpack
         return data
     return buf.raw[:n]
 
@@ -73,6 +83,8 @@ for dirpath, _, names in os.walk(root):
             continue
         path = os.path.join(dirpath, n)
         rel = os.path.relpath(path, root).replace(os.sep, '/')
+        if (only and not rel.startswith(only)) or (skip and rel.startswith(skip)):
+            continue
         files.append((rel, open(path, 'rb').read()))
 files.sort()
 blob = bytearray(b'SHPK' + struct.pack('<II', 2, len(files)))

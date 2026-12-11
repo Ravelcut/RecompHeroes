@@ -146,10 +146,12 @@ void EnsureGdiplus() {
 // files (format in pak.cpp, built by tools/make_pak.py).
 PakFiles ReadPak(const char* file) {
         PakFiles files;
-        std::ifstream in(plat::ResourceDir() / file, std::ios::binary);
+        std::ifstream in(plat::ResourceDir() / file, std::ios::binary | std::ios::ate);
         if (!in)
             return files;
-        std::vector<uint8_t> all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<uint8_t> all(size_t(in.tellg()));
+        in.seekg(0);
+        in.read(reinterpret_cast<char*>(all.data()), std::streamsize(all.size()));
         if (!ParsePak(all, files))
             Log("%s: formato no valido o dañado", file);
         Log("%s: %zu archivos", file, files.size());
@@ -284,17 +286,52 @@ void CustomSave(const std::string& name, const std::vector<uint8_t>& rgba, uint3
 #endif
 }
 
-bool PakLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
-    const auto it = Pak().find(name);
-    return it != Pak().end() && DecodePng(it->second, rgba, w, h);
+namespace {
+
+// HD menu words of one language: HDMenus_<lang>.pak next to the exe, apart from SonicHeroes.pak so the
+// game reads at startup only the small pak, and of these only the language it shows, one layer at a
+// time when the game loads that texture. "menu_words/<lang>/..." -> that language's pak (nullptr: not
+// a menu word, or no such pak: then SonicHeroes.pak, which held them before).
+PakReader* MenuWordsPak(const std::string& name) {
+    static const char* const kLangs[5] = {"en", "de", "fr", "es", "it"};
+    static PakReader paks[5];
+    static bool ok[5];
+    static std::once_flag once[5];
+    if (name.compare(0, 11, "menu_words/") != 0 || name.size() < 14 || name[13] != '/')
+        return nullptr;
+    for (int i = 0; i < 5; i++) {
+        if (name.compare(11, 2, kLangs[i]) != 0)
+            continue;
+        std::call_once(once[i], [i] {
+            const std::string file = std::string("HDMenus_") + kLangs[i] + ".pak";
+            ok[i] = paks[i].Open(plat::ResourceDir() / file);
+            if (ok[i])
+                Log("%s: %zu archivos (se leen al usarlos)", file.c_str(), paks[i].Count());
+        });
+        return ok[i] ? &paks[i] : nullptr;
+    }
+    return nullptr;
 }
 
+}  // namespace
+
 bool PakFile(const std::string& name, std::vector<uint8_t>& bytes) {
+    if (PakReader* mw = MenuWordsPak(name))
+        return mw->Read(name, bytes);
     const auto it = Pak().find(name);
     if (it == Pak().end())
         return false;
     bytes = it->second;
     return true;
+}
+
+bool PakLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
+    if (PakReader* mw = MenuWordsPak(name)) {
+        std::vector<uint8_t> png;
+        return mw->Read(name, png) && DecodePng(png, rgba, w, h);
+    }
+    const auto it = Pak().find(name);
+    return it != Pak().end() && DecodePng(it->second, rgba, w, h);
 }
 
 bool LauncherPakFile(const std::string& name, std::vector<uint8_t>& bytes) {

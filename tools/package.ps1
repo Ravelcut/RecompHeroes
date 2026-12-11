@@ -25,8 +25,13 @@ Copy-Item (Join-Path $root "recomplauncher.json") $out
 # Our own default art (PC Settings logo/title, button icons): assets\pak -> SonicHeroes.pak.
 $py = "C:\Users\alexa\AppData\Local\Programs\Python\Python311\python.exe"
 if (-not (Test-Path $py)) { $py = "python" }
-& $py -I (Join-Path $PSScriptRoot "make_pak.py") (Join-Path $out "SonicHeroes.pak")
+& $py -I (Join-Path $PSScriptRoot "make_pak.py") (Join-Path $out "SonicHeroes.pak") (Join-Path $root "assets\pak") --skip menu_words
 if ($LASTEXITCODE -ne 0) { throw "make_pak.py failed" }
+# HD menu words, one pak per language (the game opens only its language's, read on demand).
+foreach ($d in Get-ChildItem (Join-Path $root "assets\pak\menu_words") -Directory) {
+  & $py -I (Join-Path $PSScriptRoot "make_pak.py") (Join-Path $out "HDMenus_$($d.Name).pak") (Join-Path $root "assets\pak") --only "menu_words/$($d.Name)"
+  if ($LASTEXITCODE -ne 0) { throw "make_pak.py failed" }
+}
 # Launcher art: assets\launcher -> Launcher.pak.
 & $py -I (Join-Path $PSScriptRoot "make_pak.py") (Join-Path $out "Launcher.pak") (Join-Path $root "assets\launcher")
 if ($LASTEXITCODE -ne 0) { throw "make_pak.py failed" }
@@ -84,7 +89,7 @@ Mods (carpeta mods\ junto al exe, una subcarpeta por mod, tal cual se descomprim
   Tambien vale poner "_" delante del nombre de su carpeta. "Usar mods" = No los apaga todos.
 - Si dos mods tocan lo mismo, gana el que va despues por orden alfabetico.
 
-Arte propio: el del recomp va en SonicHeroes.pak (junto al exe, no lo borres) y se actualiza con el juego.
+Arte propio: el del recomp va en SonicHeroes.pak y HDMenus_<idioma>.pak (menús HD, junto al exe, no los borres) y se actualiza con el juego.
 La carpeta custom\ de versiones anteriores ya no se usa (se ignora): puedes borrarla.
 Lo que el juego genera desde tu disco va a cache\ y se rehace solo al actualizar.
 
