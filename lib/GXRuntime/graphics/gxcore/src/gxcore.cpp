@@ -1931,6 +1931,13 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
         // window; no zoom / crop any more.
         const bool movie_box = movie_full && g_movie_pillarbox;
         const bool movie_stretch = movie_full && !g_movie_pillarbox;
+        // Audio Room playback screen (advertiseD ADV_AUDIO): above and below the song band a white
+        // line with slanted tiles (642x42 C8 art) scrolls sideways, drawn as two quads 640 texels
+        // apart (one 4:3 screen width, 2 texels overlap): enough for 4:3 only.
+        const bool band_art = draw.texture.width == 642u && draw.texture.height == 42u &&
+                              draw.texture.format == 9u && plan.vertex_count == 4u && plan.indices.size() == 6u &&
+                              std::fabs((ndc_max - ndc_min) * 640.f / 642.f - 2.f) < 0.01f;
+        bool band_fill = false;
         const float center = 0.5f * (ndc_min + ndc_max);
         // Title screen: its backdrop (1024x512 CMPR, wider than the 4:3 area) comes first in each
         // of its frames. The big character art below is only for that screen: the main menu's
@@ -2052,6 +2059,9 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           xs *= kMovieOverscan;  // boot logos: always 4:3, edge column under the bars
         } else if (g_menu_4x3) {
           // menus in 4:3 (option menus_4_3): uniform, centred, under the side bars
+        } else if (band_art) {
+          // Audio Room scrolling band: uniform, centred; continued to the window edges below
+          band_fill = true;
         } else if (loading_screen && touch_l != touch_r) {
           edge_fill = touch_l ? -1 : 1;  // uniform mapping (xs, no shift) + edge strip below
         } else if (loading_screen && !touches) {
@@ -2105,6 +2115,85 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           wide_2d_map(xs, ndc_min, ndc_max, &a, &b);
           xs = a;
           x_shift = b;  // projection below gives ndc' = xs * ndc + x_shift
+        }
+        // Scrolling band: copies one period apart continue the pattern to the window edges, each
+        // place of the row drawn once per frame (a game quad landing on a copy is collapsed). Only
+        // while the band loops (two quads on its row) or rests on the 4:3 area; sliding in or out
+        // it stays as the game draws it.
+        if (band_fill && plan.vertices.size() == 4u * kVertexFloats) {
+          struct BandRow {
+            std::uint64_t key;
+            std::uint32_t frame, count, prev_count, drawn;  // drawn: bit n + 15 = place ref + n * period
+            float ref;
+            bool filled;
+          };
+          static std::vector<BandRow> s_band_rows;
+          const auto q = [](float v) { return std::uint64_t(std::uint16_t(std::lround(v * 1000.f))); };
+          const std::uint64_t key = q(ndcy_min) | q(ndcy_max) << 16 | std::uint64_t(draw.texture.address) << 32;
+          BandRow* r = nullptr;
+          for (BandRow& b : s_band_rows)
+            if (b.key == key)
+              r = &b;
+          if (r == nullptr) {
+            if (s_band_rows.size() >= 64u)
+              s_band_rows.clear();
+            r = &s_band_rows.emplace_back(BandRow{key, ~0u, 0u, 0u, 0u, 0.f, false});
+          }
+          if (r->frame != g_hud_frame) {
+            r->prev_count = r->frame == g_hud_frame - 1u ? r->count : 0u;
+            r->frame = g_hud_frame;
+            r->count = r->drawn = 0u;
+            r->ref = ndc_min;
+            r->filled = false;
+          }
+          ++r->count;
+          const float w = ndc_max - ndc_min, period = w * 640.f / 642.f;
+          const float rel = (ndc_min - r->ref) / period;
+          const long n = std::lround(rel);
+          const bool on = std::fabs(rel - float(n)) * period < 0.01f && n >= -15 && n <= 16;
+          std::vector<float>& vb = plan.vertices;
+          const bool taken = on && (r->drawn & (1u << (n + 15))) != 0u;
+          if (taken) {
+            for (std::uint32_t v = 1; v < 4u; ++v)  // zero area: this place already has a copy
+              vb[v * kVertexFloats] = vb[0];
+          } else if (on) {
+            r->drawn |= 1u << (n + 15);
+          }
+          const bool rest = std::fabs(ndc_min + 1.f) < 0.003f;
+          if (on && !taken && !r->filled && (r->prev_count >= 2u || r->count >= 2u || rest)) {
+            r->filled = true;
+            // Model x step per NDC step (flat plane without rotation: x maps to screen x only).
+            std::uint32_t row = 0;
+            std::memcpy(&row, &vb[3], sizeof row);
+            const float* m0 = row <= 60u ? c.transformmatrices[row] : nullptr;
+            const float* m1 = row <= 60u ? c.transformmatrices[row + 1u] : nullptr;
+            const float* m2 = row <= 60u ? c.transformmatrices[row + 2u] : nullptr;
+            const float pz = m2 != nullptr ? m2[0] * vb[0] + m2[1] * vb[1] + m2[2] * vb[2] + m2[3] : 0.f;
+            if (m0 != nullptr && std::fabs(m0[0]) > 1e-6f && std::fabs(pr[0]) > 1e-6f && pz < -1e-6f &&
+                std::fabs(m1[0]) < 1e-4f * std::fabs(m0[0]) && std::fabs(m2[0]) < 1e-4f * std::fabs(m0[0])) {
+              const float dx_per_ndc = -pz / (pr[0] * m0[0]);
+              const float lim = 1.f / xs;  // window edge in the game's NDC (uniform mapping)
+              const std::uint16_t i_src[6] = {plan.indices[0], plan.indices[1], plan.indices[2],
+                                              plan.indices[3], plan.indices[4], plan.indices[5]};
+              for (long k = -15; k <= 16; ++k) {
+                const float lo = r->ref + float(k) * period;
+                if ((r->drawn & (1u << (k + 15))) != 0u || lo + w <= -lim || lo >= lim)
+                  continue;
+                r->drawn |= 1u << (k + 15);
+                const float dx = (lo - ndc_min) * dx_per_ndc;
+                const std::uint32_t base = plan.vertex_count;
+                vb.resize((base + 4u) * kVertexFloats);
+                for (std::uint32_t v = 0; v < 4u; ++v) {
+                  float* d = &vb[(base + v) * kVertexFloats];
+                  std::copy_n(&vb[v * kVertexFloats], kVertexFloats, d);
+                  d[0] += dx;
+                }
+                for (std::uint16_t i : i_src)
+                  plan.indices.push_back(static_cast<std::uint16_t>(i + base));
+                plan.vertex_count = base + 4u;
+              }
+            }
+          }
         }
       }
       // Options screen: hexagons (and the icons on them) laid out 3+3; roles for the PC
