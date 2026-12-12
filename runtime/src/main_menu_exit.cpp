@@ -436,12 +436,19 @@ uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint3
     const uint8_t* p = GuestPtr(dst, size);
     if (p == nullptr || p[0] != 0xB1 || p[1] != 0x01 || p[2] != 0 || p[3] != 0)
         return size;
+    static constexpr char kTag[] = "optented";  // OPTIONS' last label: only MAIN.ANM has it
+    if (std::search(p, p + size, kTag, kTag + sizeof kTag) == p + size)
+        return size;
     const uint32_t reg = Registry();
     const uint32_t data = g_rel_sec[1][6];
+    if (reg != 0 && Read32(reg + 4u) == kLabels && Read32(reg + 8u) == g_guest_scratch + kScKeys) {
+        // Back to this menu with advertiseD still loaded: our table from the last load. The game's
+        // one first (a fresh stream without the card must not look for its labels).
+        Write32(reg + 4u, kOrigLabels);
+        Write32(reg + 8u, data + 0xC0Cu);
+    }
     const uint32_t cap = reg != 0 ? Read32(reg + 0x24u) : 0u;
-    static constexpr char kTag[] = "optented";  // OPTIONS' last label: only MAIN.ANM has it
-    if (reg == 0 || Read32(reg + 4u) != kOrigLabels || Read32(reg + 8u) != data + 0xC0Cu || cap < size ||
-        std::search(p, p + size, kTag, kTag + sizeof kTag) == p + size)
+    if (reg == 0 || Read32(reg + 4u) != kOrigLabels || Read32(reg + 8u) != data + 0xC0Cu || cap < size)
         return size;
     {  // label 17 must be "opt": it is this menu's table
         const uint32_t s = Read32(data + 0xC0Cu + 17u * 8u);
@@ -524,18 +531,6 @@ void wrap_fn_1_4D50(PPCContext& ctx, uint8_t* base) {
         g_quit_pending = false;
     }
     const uint32_t mode = sh::Read32(obj + 0x28u);
-    static int s_trace = 0;  // TMPDBG
-    if (Verbose() && g_quit_pending)
-        s_trace = 40;
-    if (s_trace > 0) {
-        --s_trace;
-        float head;
-        const uint32_t hb = sh::Read32(obj + 0x34u);
-        std::memcpy(&head, &hb, 4);
-        sh::Log("TMPDBG modo %u pide %u cabezal %.1f ranura %u/%u/%u celda %u sel %d", mode, sh::Read32(obj + 0x2Cu), head,
-                sh::Read32(obj + 0x380u), sh::Read32(obj + 0x384u), sh::Read32(obj + 0x388u), sh::Read32(obj + 0x90u),
-                int(g_sel));
-    }
     if (g_sel && mode != 5u && mode != 1u)
         g_sel = false;
     ctx.r[3] = obj;

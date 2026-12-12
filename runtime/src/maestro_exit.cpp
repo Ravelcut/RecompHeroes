@@ -8,7 +8,8 @@
 // frame indices are positional:
 //  - reps nReps, nReps+1: copies of the reps used by o1 (OPTIONS card) and o33 (OPTIONS lit card)
 //    with their texture renamed (plain_tex / lit_tex, looked up by name in the current TXD);
-//  - root children nHijos (card) and nHijos+1 (lit card): copies of o1 / o33 pointing at those reps;
+//  - root children nHijos (card) and nHijos+1 (lit card): copies of o1 / o33 pointing at those reps,
+//    each with a copy of its source's nested animation (appended after the last anim);
 //  - root animation: every keyframe item of o1 gets a twin for the new card and every item of o33 one
 //    for the new lit card, with the matrix moved by (dx, dy), so the card enters, leaves and hides
 //    with OPTIONS in every segment; inside 'opt' (cursor on OPTIONS) the lit twin is not cloned and is
@@ -167,13 +168,13 @@ struct Cel {
     std::vector<int32_t> buttons;
 };
 struct Anim {
-    size_t ncels_at, cels_end, size_at, nframes_at, end;
-    int32_t parent;
+    size_t ncels_at, cels_end, pos_at, size_at, nframes_at, end;
+    int32_t parent, pos;
     std::vector<Cel> cels;
     std::vector<Frame> frames;
 };
 struct Scan {
-    size_t nlabels_at, labels_end, scene_size_at, nchildren_at, nreps_at, reps_end, children_end, end;
+    size_t nlabels_at, labels_end, scene_size_at, nchildren_at, nreps_at, reps_end, children_end, nanims_at, end;
     std::vector<Label> labels;
     std::vector<Rep> reps;
     std::vector<Child> children;
@@ -380,6 +381,7 @@ bool ScanStream(const uint8_t* buf, size_t size, Scan& s, std::string& why) {
     }
     r.SkipN(r.I(), 4);   // message lists
     r.SkipN(r.I(), 16);  // messages
+    s.nanims_at = r.p;
     int32_t na = r.I();
     for (int32_t a = 0; a < na && !r.bad; a++) {
         Anim an;
@@ -396,7 +398,8 @@ bool ScanStream(const uint8_t* buf, size_t size, Scan& s, std::string& why) {
         }
         an.cels_end = r.p;
         an.parent = r.I();
-        r.I();
+        an.pos_at = r.p;
+        an.pos = r.I();
         an.size_at = r.p + 4;
         if (r.U() != 0x1A9 && !r.bad) r.Fail("anim chunk");
         r.U();
@@ -662,6 +665,21 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
     ins.push_back({s.children_end, 0, std::move(new_children)});
     ins.push_back({A.cels_end, 0, std::move(new_cels)});
     ins.push_back({A.end, 1, std::move(new_frames)});
+    // Nested anims of the two clones: copies of o1's / o33's. Every card scene has one; it re-places its
+    // shape every tick, so nothing done to the shape outside the keyframes outlives a tick.
+    const int32_t root_idx = int32_t(root - s.anims.data());
+    std::vector<uint8_t> new_anims;
+    uint32_t n_new_anims = 0;
+    for (const auto& [src, dst] : {std::pair{kCard, new_card}, std::pair{kLit, new_lit}})
+        for (const Anim& x : s.anims)
+            if (x.parent == root_idx && x.pos == src) {
+                size_t at = new_anims.size();
+                new_anims.insert(new_anims.end(), buf + x.ncels_at, buf + x.end);
+                Wr32(new_anims.data() + at + (x.pos_at - x.ncels_at), uint32_t(dst));
+                n_new_anims++;
+            }
+    pat.emplace_back(s.nanims_at, uint32_t(s.anims.size() + n_new_anims));
+    ins.push_back({s.end, 2, std::move(new_anims)});
     int64_t total = 0;
     for (const Insert& i : ins) total += int64_t(i.bytes.size());
     pat.emplace_back(4, uint32_t(int64_t(Rd32(buf + 4)) + total - (frames_delta - size_delta)));
