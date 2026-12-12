@@ -1,12 +1,5 @@
-// Controller light bar in the team's colours (setting pad_led, on by default; PS4 / PS5 and any
-// controller SDL can set a LED colour on).
-//   In a stage: the leader of the player's team. Team object i = *(u32*)(0x80303DC8 + 4 i)
-//     (lbl_80303DC8, decomp action.cpp / eff_muteki.cpp): +0x3B s8 leader slot, +0x110 s8[3] slot
-//     kinds (0 speed, 1 fly, 2 power). Checked against the HUD while changing formation.
-//   In story select: the team under the cursor. The ADV_STORY task (advertiseD adv_story.cpp) runs
-//     its per-frame OnExec fn_1_810C (wrapped in hle.cpp); ADV_STORY +0x10C is the current page.
-//   Anywhere else: the controller's usual player-1 blue.
-// The colour reaches the controller through aurora's PADSetColor (applied on the next PADRead).
+// Controller light bar in the team's colours (stage leader / story select page / default blue).
+// Notas: docs/notas_codigo.md#pad-led
 #include <dolphin/pad.h>
 
 #include <cstdint>

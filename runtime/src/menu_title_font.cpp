@@ -1,14 +1,5 @@
-// Words in the game's title font (white fill, blue outline) for the PC options menu: its title and
-// the section tabs.
-//
-// The game has no font for these: every title is a pre-rendered word texture in
-// advertise/<lang>/adv_*.one of the disc (the Options, 2P, Audio Room, Challenge and main menu
-// titles, in E, F, G, I and S). At run time the letters are cut from those words on the player's
-// own disc (nothing of the disc is shipped), remapped onto one palette and set side by side with
-// the game's spacing. Letters the disc lacks are built from others: y (u with g's descender), '/'
-// (a slanted bar with the same outline) and accented letters (a letter plus the mark of another).
-//
-// Prototype with the same algorithm (pixel for pixel): the A1 phase scripts (tfont.py, tword.py).
+// Words in the game's title font for the PC menu: letters cut from the disc's title textures.
+// Notas: docs/notas_codigo.md#menu-title-font
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -23,19 +14,10 @@
 #include <utility>
 #include <vector>
 
+#include "disc_assets.h"
 #include "runtime.h"
 
 // Disc helpers of options_hex.cpp (shared with pause_options.cpp).
-namespace sh::disc {
-std::vector<uint8_t> ReadAll(const std::filesystem::path& p);
-bool OneFile(const std::vector<uint8_t>& one, const char* name, std::vector<uint8_t>& out);
-struct Tex {
-    uint32_t w = 0, h = 0;
-    std::vector<uint8_t> rgba;
-};
-bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out);
-}  // namespace sh::disc
-
 namespace {
 using sh::disc::Tex;
 

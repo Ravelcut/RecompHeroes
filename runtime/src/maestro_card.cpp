@@ -1,27 +1,20 @@
-// Main menu EXIT card, 100 % native: a rewrite of the main menu's Rt2dMaestro stream (MAIN.ANM, file 3
-// of advertise/<lang>/adv_mainmenu.one) that adds a 5th card cloned from OPTIONS, before the game
-// parses it (between Expand2 and Rt2dMaestroStreamRead, docs/re/menus/motor.md par. 6.2 and 11.3).
-// The game's own reader, scene, keyframes and renderer then draw it like the other four cards.
+// Adds a card to a Rt2dMaestro menu stream before the game parses it (between Expand2 and
+// Rt2dMaestroStreamRead; docs/re/menus/motor.md 4, 5, 6.2, 11.3). The game's reader, keyframes and
+// renderer then treat it as one of its own.
 //
-// The stream is walked like the game reads it (par. 4, 5: sequential, driven by its counters; chunk
-// sizes are not trusted) and everything new is APPENDED, since object, rep, label, cel, button and
-// frame indices are positional:
-//  - reps nReps, nReps+1: copies of the reps used by o1 (OPTIONS card) and o33 (OPTIONS lit card)
-//    with their texture renamed (plain_tex / lit_tex, looked up by name in the current TXD);
-//  - root children nHijos (card) and nHijos+1 (lit card): copies of o1 / o33 pointing at those reps,
-//    each with a copy of its source's nested animation (appended after the last anim);
-//  - root animation: every keyframe item of o1 gets a twin for the new card and every item of o33 one
-//    for the new lit card, with the matrix moved by (dx, dy), so the card enters, leaves and hides
-//    with OPTIONS in every segment; inside 'opt' (cursor on OPTIONS) the lit twin is not cloned and is
-//    hidden on its first frame;
-//  - segment 'exit' (frames N..N+L-1, a copy of 'opt'..'optented'): cursor frame o6 and flash o8 moved
-//    to the new card, o33's items given to the new lit card, o33 hidden, and the OPTIONS button object
-//    (an off-canvas pick region, button of the 'opt' cels) left out. The game replays the deltas from
-//    frame 0 every tick, so the segment's first frame also carries whatever still differs from the
-//    state 'opt' starts with (o33 shown, the flash left on at 'optented'): found by replaying here;
-//  - one cel per new frame, FRAME labels exit/exited/exiteded/exitent/exitented, counters and the
-//    0x1B1 / 0x1A5 / 0x1A9 / 0x1B0 chunk sizes (kept in the exporter's own relation).
-// tools/re_menus/maestro_exit.py is the reference: both produce the same bytes (maestro_exit_test.cpp).
+// The stream is walked in the game's read order (counters drive it; chunk sizes are not trusted).
+// Indices are positional, so everything new is appended:
+//  - two reps: copies of the source card's and lit card's reps, texture renamed;
+//  - two root children: copies of the source objects using those reps, each with a copy of the
+//    source's nested anim (it re-places the shape every tick);
+//  - root anim: every keyframe item of the card / lit card gets a twin moved by (dx, dy), so the new
+//    card enters, leaves and hides with its source; inside the source segment the lit twin stays
+//    hidden;
+//  - a new segment, copy of the source one: cursor frame and flash moved, the lit card's items given
+//    to the new lit card, the source's button objects left out. Its first frame also carries what
+//    still differs from the state the source segment starts with (the game replays deltas from frame 0);
+//  - cels, FRAME labels, counters and the 0x1B1 / 0x1A5 / 0x1A9 / 0x1B0 chunk sizes.
+// tools/re_menus/maestro_exit.py is the reference for the EXIT card (same bytes, maestro_exit_test.cpp).
 
 #include <algorithm>
 #include <array>
@@ -34,20 +27,15 @@
 #include <utility>
 #include <vector>
 
-#include "runtime.h"
+#include "native_menu.h"
 
-namespace sh {
+namespace sh::menu {
 namespace {
 
 constexpr uint32_t kRwVersion = 0x1400FFFFu;
-constexpr int32_t kCard = 1;              // OPTIONS card (main_007)
-constexpr int32_t kLit = 33;              // OPTIONS lit card (main_092)
-constexpr int32_t kMoved[2] = {6, 8};     // cursor frame, A-press flash
 constexpr size_t kMtxSize = 12 + 12 + 48 + 4;  // 0xD header, 0x1 header, f32[12], u32 type
 constexpr size_t kMtxPos = 24 + 9 * 4;         // f32 pos.x, pos.y
 constexpr int kNumLabels = 5;
-const char* const kSrcLabels[kNumLabels] = {"opt", "opted", "opteded", "optent", "optented"};
-const char* const kNewLabels[kNumLabels] = {"exit", "exited", "exiteded", "exitent", "exitented"};
 
 uint32_t Rd32(const uint8_t* p) {
     return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
@@ -443,19 +431,20 @@ size_t Fail(std::string* err, const std::string& why) {
 
 }  // namespace
 
-size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroExitParams& prm, std::string* err) {
-    if (!buf || !prm.plain_tex || !prm.lit_tex) return Fail(err, "bad arguments");
+size_t AddCard(uint8_t* buf, size_t size, size_t cap, const CardSpec& spec, std::string* err) {
+    if (!buf || !spec.plain_tex || !spec.lit_tex) return Fail(err, "bad arguments");
+    const int32_t card = spec.card, lit = spec.lit;
     Scan s;
     std::string why;
     if (!ScanStream(buf, size, s, why)) return Fail(err, why);
     for (const Label& l : s.labels)
-        if (l.type == 2 && l.name == "exit") return Fail(err, "already has exit");
+        if (l.type == 2 && l.name == spec.new_labels[0]) return Fail(err, "already patched");
     int lab_idx[kNumLabels];
     for (int k = 0; k < kNumLabels; k++) {
         lab_idx[k] = -1;
         for (size_t i = 0; i < s.labels.size() && lab_idx[k] < 0; i++)
-            if (s.labels[i].type == 2 && s.labels[i].name == kSrcLabels[k]) lab_idx[k] = int(i);
-        if (lab_idx[k] < 0) return Fail(err, "opt labels missing");
+            if (s.labels[i].type == 2 && s.labels[i].name == spec.src_labels[k]) lab_idx[k] = int(i);
+        if (lab_idx[k] < 0) return Fail(err, "source labels missing");
     }
     const int32_t f0 = s.labels[lab_idx[0]].value, f1 = s.labels[lab_idx[kNumLabels - 1]].value;
     const Anim* root = nullptr;
@@ -468,13 +457,13 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
     const Anim& A = *root;
     const int32_t nfr = int32_t(A.frames.size());
     if (!(0 <= f0 && f0 < f1 && f1 < nfr) || A.cels.size() != A.frames.size())
-        return Fail(err, "opt segment out of range");
+        return Fail(err, "source segment out of range");
     const int32_t len = f1 - f0 + 1;
     const int32_t nch = int32_t(s.children.size()), nrep = int32_t(s.reps.size());
-    if (std::max({kCard, kLit, kMoved[0], kMoved[1]}) >= nch) return Fail(err, "few children");
-    const float dx = prm.dx, dy = prm.dy;
+    if (std::max({card, lit, spec.moved[0], spec.moved[1]}) >= nch) return Fail(err, "few children");
+    const float dx = spec.dx, dy = spec.dy;
     const int32_t new_card = nch, new_lit = nch + 1;
-    auto moved = [](int32_t o) { return o == kMoved[0] || o == kMoved[1]; };
+    auto moved = [&](int32_t o) { return o == spec.moved[0] || o == spec.moved[1]; };
 
     // reps + children
     std::vector<uint8_t> new_reps, new_children;
@@ -501,23 +490,23 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
         new_children.insert(new_children.end(), cb.begin(), cb.end());
         return nullptr;
     };
-    if (const char* e = clone(kCard, uint32_t(nrep), prm.plain_tex)) return Fail(err, e);
-    if (const char* e = clone(kLit, uint32_t(nrep + 1), prm.lit_tex)) return Fail(err, e);
+    if (const char* e = clone(card, uint32_t(nrep), spec.plain_tex)) return Fail(err, e);
+    if (const char* e = clone(lit, uint32_t(nrep + 1), spec.lit_tex)) return Fail(err, e);
 
-    // OPTIONS button objects (buttons of the 'opt' cels): left out of 'exit'
+    // the source's button objects (buttons of its cels): left out of the new segment
     std::set<int32_t> drop;
     for (int32_t k = f0; k <= f1; k++)
         for (int32_t bi : A.cels[size_t(k)].buttons)
             if (bi >= 0 && size_t(bi) < s.button_objs.size()) drop.insert(s.button_objs[size_t(bi)]);
-    drop.erase(kCard);
-    drop.erase(kLit);
-    drop.erase(kMoved[0]);
-    drop.erase(kMoved[1]);
+    drop.erase(card);
+    drop.erase(lit);
+    drop.erase(spec.moved[0]);
+    drop.erase(spec.moved[1]);
 
     State st;
     for (int32_t k = 0; k <= f0; k++) Apply(st, A.frames[size_t(k)].items);
-    auto lit_it = st.find(kLit);
-    if (lit_it == st.end() || !(lit_it->second.mask & 8)) return Fail(err, "lit card has no depth at opt");
+    auto lit_it = st.find(lit);
+    if (lit_it == st.end() || !(lit_it->second.mask & 8)) return Fail(err, "lit card has no depth");
     const int32_t lit_depth = int32_t(Rd32(&lit_it->second.show[4]));
 
     // twins in the existing frames
@@ -526,31 +515,31 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
         const auto& items = A.frames[size_t(k)].items;
         auto& ex = added[size_t(k)];
         for (const Item& it : items)
-            if (it.obj == kCard) ex.push_back(Twin(it, new_card, true, dx, dy));
+            if (it.obj == card) ex.push_back(Twin(it, new_card, true, dx, dy));
         if (k >= f0 && k <= f1) {
             if (k == f0) ex.push_back(ShowItem(new_lit, 0, lit_depth));
         } else {
             for (const Item& it : items)
-                if (it.obj == kLit) ex.push_back(Twin(it, new_lit, true, dx, dy));
+                if (it.obj == lit) ex.push_back(Twin(it, new_lit, true, dx, dy));
         }
     }
 
-    // segment 'exit'
+    // the new segment
     std::vector<std::vector<Item>> seg(static_cast<size_t>(len));
     for (int32_t j = 0; j < len; j++) {
         const auto& src = A.frames[size_t(f0 + j)].items;
         auto& out = seg[size_t(j)];
         for (const Item& it : src) {
             if (drop.count(it.obj)) continue;
-            if (it.obj == kLit)
+            if (it.obj == lit)
                 out.push_back(Twin(it, new_lit, true, dx, dy));
             else
                 out.push_back(Twin(it, it.obj, moved(it.obj), dx, dy));
         }
         for (const Item& it : src)
-            if (it.obj == kCard) out.push_back(Twin(it, new_card, true, dx, dy));
+            if (it.obj == card) out.push_back(Twin(it, new_card, true, dx, dy));
     }
-    // its first frame: whatever still differs from the state 'opt' starts with
+    // its first frame: whatever still differs from the state the source segment starts with
     State pst, cst;
     for (int32_t k = 0; k < nfr; k++) {
         Apply(cst, A.frames[size_t(k)].items);
@@ -566,9 +555,9 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
         auto pi = pst.find(o);
         Item want = pi != pst.end() ? pi->second : Item{};
         if (o == new_lit) {
-            want = pst[kLit];
+            want = pst[lit];
             if (want.mask & 1) Move(want.mtx, dx, dy);
-        } else if (o == kLit) {
+        } else if (o == lit) {
             want.mask |= 8;
             Wr32(&want.show[0], 0);
             Wr32(&want.show[4], uint32_t(lit_depth));
@@ -597,9 +586,9 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
     // the reader ignores them, the deltas keep that relation.
     std::vector<uint8_t> new_labels;
     for (int k = 0; k < kNumLabels; k++) {
-        size_t n = std::strlen(kNewLabels[k]) + 1;
+        size_t n = std::strlen(spec.new_labels[k]) + 1;
         Put32(new_labels, uint32_t(n));
-        new_labels.insert(new_labels.end(), kNewLabels[k], kNewLabels[k] + n);
+        new_labels.insert(new_labels.end(), spec.new_labels[k], spec.new_labels[k] + n);
         Put32(new_labels, 2);
         Put32(new_labels, uint32_t(nfr + s.labels[size_t(lab_idx[k])].value - f0));
     }
@@ -665,12 +654,11 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
     ins.push_back({s.children_end, 0, std::move(new_children)});
     ins.push_back({A.cels_end, 0, std::move(new_cels)});
     ins.push_back({A.end, 1, std::move(new_frames)});
-    // Nested anims of the two clones: copies of o1's / o33's. Every card scene has one; it re-places its
-    // shape every tick, so nothing done to the shape outside the keyframes outlives a tick.
+    // nested anims of the two clones
     const int32_t root_idx = int32_t(root - s.anims.data());
     std::vector<uint8_t> new_anims;
     uint32_t n_new_anims = 0;
-    for (const auto& [src, dst] : {std::pair{kCard, new_card}, std::pair{kLit, new_lit}})
+    for (const auto& [src, dst] : {std::pair{card, new_card}, std::pair{lit, new_lit}})
         for (const Anim& x : s.anims)
             if (x.parent == root_idx && x.pos == src) {
                 size_t at = new_anims.size();
@@ -705,4 +693,4 @@ size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroEx
     return out.size();
 }
 
-}  // namespace sh
+}  // namespace sh::menu

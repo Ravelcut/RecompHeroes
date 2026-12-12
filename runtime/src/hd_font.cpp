@@ -1,13 +1,5 @@
-// HD font: the game's text atlases redrawn at 4x with Nunito (SIL OFL, fonts/Nunito.ttf in
-// SonicHeroes.pak).
-//
-// Menus, dialogs and hints draw their letters into a 512x512 C8 atlas: one letter per 24x24 cell,
-// left-aligned, white. Which letter each cell holds is not known here, so each cell is recognised
-// against reference letters drawn with Arial (a close match to the game's font, from Windows; on
-// Linux the metric-compatible Liberation Sans, SIL OFL, in SonicHeroes.pak): the shapes that could
-// be confused (l / I / |) look alike in Nunito too. The recognised letter is then
-// drawn with Nunito into the cell of the 4x atlas, centred where the game's letter was, on the same
-// baseline and cap height. Cells that are not recognised keep the smoothed original.
+// HD font: text atlas cells recognised against reference letters and redrawn at 4x with Nunito.
+// Notas: docs/notas_codigo.md#hd-font
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>

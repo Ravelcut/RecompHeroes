@@ -5,6 +5,7 @@
 //   2x, white with the letter coverage in alpha, plus each cp1252 glyph's box.
 // Everything is cached for the life of the process (the menu uploads each image once). A thread
 // started at init decodes it all ahead, so the first opening does not wait for PNG decoding.
+#include "disc_assets.h"
 #include "platform.h"
 #include "runtime.h"
 
@@ -50,15 +51,6 @@ void aurora_pcmenu_set_assets(const AuroraMenuAssets* assets);
 }
 
 namespace sh {
-namespace disc {  // options_hex.cpp
-std::vector<uint8_t> ReadAll(const std::filesystem::path& p);
-bool OneFile(const std::vector<uint8_t>& one, const char* name, std::vector<uint8_t>& out);
-struct Tex {
-    uint32_t w = 0, h = 0;
-    std::vector<uint8_t> rgba;
-};
-bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out);
-}  // namespace disc
 namespace {
 
 struct Img {

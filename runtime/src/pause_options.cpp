@@ -1,20 +1,6 @@
-// In-stage pause menu with an Options line: Continue / Restart / Options / Quit.
-//
-// The game's 1-player pause menu has three lines; fn_80019BFC (ACTION::EnterPauseMode, called
-// every frame of pause mode 6 before the START confirm test) moves its cursor (+0x24C, 0..2) with
-// up / down, skipping Restart when restarting is not allowed. It is wrapped here
-// (config/recomp.ini [wrap]) by the same logic over four lines; the game's cursor is kept on its
-// third line (Quit) for both Options and Quit, and START on Options is taken from the pad state
-// before the game sees it: it opens the PC options menu (the game stays paused underneath, its pad
-// blocked while the menu is up) and closing that menu comes back to the pause menu.
-//
-// Drawing (gxcore kPause* roles): the box art is drawn one line taller, "Options" in the Quit
-// line and Quit (plus the selection bar while it is selected) one line lower. The "Options" word
-// and the taller box are built at startup from the pause menu's own textures on the player's disc
-// (game_disp<lang>.one): the letters are cut from the game's pre-rendered words (Continue,
-// Restart, Quit in the five languages) and set side by side, so the word uses the game's font and
-// shading. Nothing of the disc is shipped. The 2-player pause menu (split screen, game_disp2) uses
-// the same art and the same cursor function: it gets the Options line too.
+// Pause menu with an Options line (fn_80019BFC wrap, four lines); "Options" word and taller box
+// built from the disc's pause textures.
+// Notas: docs/notas_codigo.md#pause-options
 
 #include <algorithm>
 #include <cstdint>
@@ -24,6 +10,8 @@
 #include <filesystem>
 #include <vector>
 
+#include "disc_assets.h"
+#include "native_menu.h"
 #include "ppc_recomp_shared.h"
 #include "runtime.h"
 
@@ -42,26 +30,15 @@ extern PauseOpt g_pause_opt;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
 }  // namespace gxruntime::gxcore
 
-namespace sh::disc {
-std::vector<uint8_t> ReadAll(const std::filesystem::path& p);
-bool OneFile(const std::vector<uint8_t>& one, const char* name, std::vector<uint8_t>& out);
-struct Tex {
-    uint32_t w = 0, h = 0;
-    std::vector<uint8_t> rgba;
-};
-bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out);
-}  // namespace sh::disc
-
 namespace {
+using namespace sh::menu;
 namespace gxc = gxruntime::gxcore;
 using sh::disc::Tex;
 
-constexpr uint32_t kSoundMan = 0x8042C388u;  // sound manager pointer
-constexpr uint32_t kSeCursor = 0xE007u, kSeDecide = 0xE008u;
 constexpr uint32_t kPadPorts = 0x802408F8u;  // controller port of player 1 / player 2
 constexpr uint32_t kPadState = 0x8029BBD0u;  // pad state per port (0x4C bytes): +0x48 repeat record, +0x50 pressed
 constexpr uint32_t kTxdDict = 0x8042C3F0u;   // the stage HUD texture dictionary (game_disp)
-constexpr uint32_t kDown = 4u, kUp = 8u, kStart = 0x1000u;
+constexpr uint32_t kStart = 0x1000u;
 constexpr int kExtraRows = 29;  // rows the box art gains: the game's spacing between its lines
 
 // ---- The art ----
@@ -421,26 +398,9 @@ void Dump(const char* name, const std::vector<uint8_t>& rgba) {
 
 // ---- The cursor ----
 
-struct Frame {  // guest call with the caller's LR slot left alone (our own small frame)
-    PPCContext& ctx;
-    uint32_t sp;
-    explicit Frame(PPCContext& c) : ctx(c), sp(c.r[1]) {
-        ctx.r[1] = sp - 0x20u;
-        sh::Write32(ctx.r[1], sp);
-    }
-    ~Frame() { ctx.r[1] = sp; }
-};
-void Sound(PPCContext& ctx, uint8_t* base, uint32_t se) {
-    const uint32_t s = sh::Read32(kSoundMan);
-    if (s == 0)
-        return;
-    Frame f(ctx);
-    ctx.r[3] = s, ctx.r[4] = se, ctx.r[5] = 0, ctx.r[6] = 0;
-    sub_800B52E8(ctx, base);
-}
 // The game's test for a direction: auto-repeat (12 frames, then every frame) or a stick flick.
 bool Dir(PPCContext& ctx, uint8_t* base, uint32_t rec, uint32_t mask) {
-    Frame f(ctx);
+    GuestFrame f(ctx);
     ctx.r[3] = rec, ctx.r[4] = mask, ctx.r[5] = 12, ctx.r[6] = 1;
     sub_80015910(ctx, base);
     if (ctx.r[3] != 0)
@@ -450,7 +410,6 @@ bool Dir(PPCContext& ctx, uint8_t* base, uint32_t rec, uint32_t mask) {
     return ctx.r[3] != 0;
 }
 uint8_t Read8(uint32_t ea) { return sh::g_base[ea]; }
-bool IsRam(uint32_t ea) { return ea >= 0x80000000u && ea < 0x81800000u - 0x40u; }
 
 // Texel addresses of the box art and of the Quit word in the loaded HUD dictionary (1-player
 // game_disp or 2-player game_disp2: same pause textures); false when they are not there.
@@ -572,12 +531,12 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
     // Sounds of the PC options menu open over this screen, played by the game (cursor, decide, back).
     if (const uint32_t snd = aurora_pcmenu_take_sounds()) {
         if (snd & 1u)
-            Sound(ctx, base, kSeCursor);
+            PlaySe(ctx, base, kSeCursor);
         if (snd & 2u)
-            Sound(ctx, base, kSeDecide);
+            PlaySe(ctx, base, kSeDecide);
         if (snd & 4u)
-            Sound(ctx, base, 0xE009u);  // the game's back / cancel sound
-        ctx.r[3] = self;  // Sound() passes its arguments in r3..r6
+            PlaySe(ctx, base, kSeBack);
+        ctx.r[3] = self;  // PlaySe() used r3..r6
     }
     const uint32_t player = sh::Read32(self + 0x24u);
     const int lang = std::clamp(sh::g_settings.language, 0, 4);
@@ -643,12 +602,12 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
             }
         }
         if (g_cur.sel != before)
-            Sound(ctx, base, kSeCursor);
+            PlaySe(ctx, base, kSeCursor);
         const uint32_t pressed = sh::Read32(pad + 0x50u);
         if (g_cur.sel == 2 && (pressed & kStart) != 0u) {
             // Options: the game must not see this START (its cursor is on Quit).
             sh::Write32(pad + 0x50u, pressed & ~kStart);
-            Sound(ctx, base, kSeDecide);
+            PlaySe(ctx, base, kSeDecide);
             aurora_pcmenu_request_open();
             g_cur.wait_open = 30;
         }

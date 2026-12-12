@@ -682,9 +682,6 @@ void hook_Expand2__FPvPv(PPCContext& ctx, uint8_t* base) {
     PerfText(line);
 }
 #else
-namespace sh {
-uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size);  // main_menu_exit.cpp
-}
 void hle_Expand2__FPvPv(PPCContext& ctx, uint8_t* base) {
     const uint32_t dst = ctx.r[4], lr = ctx.lr;
     const uint32_t n = Prs(ctx, base, ctx.r[3], dst, nullptr);

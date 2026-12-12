@@ -1,13 +1,6 @@
-// First-run launcher: an animated menu where the player picks the game language and their own
-// Sonic Heroes disc image, which is checked, exported to game/ and verified (SHA-1 of main.dol and
-// every REL the recompiled code was built from). Once game/ exists the executable boots the game
-// directly and this window never shows again.
-//
-// Artwork: "launcher" folder next to the executable (background.png, title.png, character1.png,
-// character2.png, character3.png; .jpg also works). A file there wins; else the default art in
-// Launcher.pak (shipped next to the exe); else a placeholder is written there, ready to edit.
-// While background.png is still the untouched default the animated background is drawn instead.
-// "SonicHeroes.exe --launcher" opens this window even when the game is installed (to preview art).
+// First-run launcher: language + disc image, checked and exported to game/. Art from launcher/,
+// else Launcher.pak. --launcher opens it anyway.
+// Notas: docs/notas_codigo.md#installer
 #include "runtime.h"
 
 #include "disc_export.hpp"

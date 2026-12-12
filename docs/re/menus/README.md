@@ -8,6 +8,7 @@ marcas [V] verificado / [D] deducido. Scripts de lectura (solo leen el disco del
 
 | Documento | Qué cubre |
 |---|---|
+| [botones.md](botones.md) | **Receta corta: añadir una tarjeta a un menú** con `native_menu.h` (ejemplo SALIR) |
 | [motor.md](motor.md) | Capas, ciclo de vida de objetos, formato Rt2dMaestro completo, carga, render, receta para añadir un objeto nativo (§11), tabla de direcciones (§12) |
 | [menu_principal_extra.md](menu_principal_extra.md) | MAIN.ANM: canales de cursor, etiquetas de cada tarjeta, el micro zoom (keyframes del marco), pulsar A |
 | [submenus_transiciones.md](submenus_transiciones.md) | Anfitrión de pantallas y registro de ids, modos de ADV_MAINMENU, fondo TAdvBg, recetas de pantalla propia desde EXTRA (modo 15) y SALIR |

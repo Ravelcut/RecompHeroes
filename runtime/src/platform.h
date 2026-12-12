@@ -39,14 +39,9 @@ void SleepMs(unsigned ms);
 void TimerResolution1ms();  // finer Sleep granularity where the OS needs asking (Windows)
 unsigned long ThreadId();
 
-// Files and environment. Paths are std::filesystem; strings are UTF-8.
-// ExeDir: where the game keeps its files (game/, saves/, mods/, custom/, the ini, logs): next to the
-// executable, or next to the .AppImage file when run from an AppImage (its own folder is read-only).
-// Started by RecompLauncher: the game's folder ({install}, the parent of RECOMPLAUNCHER_DATA =
-// {install}/recompdata), laid out as a manual install; updates unpack over it and keep what the game
-// wrote (an unpacked AppImage's program is in {install}/usr/bin, replaced by every update).
-// ResourceDir: our read-only files shipped with the executable (SonicHeroes.pak, Launcher.pak,
-// initial_pipeline_cache.db): the executable's folder (inside the AppImage when run from one).
+// Files: ExeDir = writable game folder (next to the exe / AppImage / RecompLauncher install);
+// ResourceDir = read-only shipped files.
+// Notas: docs/notas_codigo.md#platform-paths
 std::filesystem::path ExeDir();
 std::filesystem::path ResourceDir();
 // Per-user cache dir: %APPDATA%\Sonic Heroes, ~/.local/share/Sonic Heroes; RecompLauncher: cache/shaders

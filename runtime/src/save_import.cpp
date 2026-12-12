@@ -1,22 +1,6 @@
-// Import Sonic Heroes saves (G9SE/8P) from Dolphin into our slot A memory card image, before the
-// card is loaded (DevicesInit). Players coming from Dolphin keep their progress.
-//
-// Sources:
-//  1. Folder `import/` next to the exe (tests: SH_IMPORT_DIR): every *.gci (Dolphin GCI folder files /
-//     exported saves: 0x40-byte DEntry + blocks) and every raw card image *.raw (any size 512 KB..16 MB,
-//     e.g. Dolphin's MemoryCardA.USA.raw). A source is renamed to <name>.importado once used (
-//     .importado-parcial when some of its saves did not fit); if it can't be renamed it is listed in
-//     import/importados.txt (name, size, time) and skipped from then on: never imported twice.
-//     Same-named files already on our card are replaced; between sources, the newest save wins.
-//  2. Automatic, once (marker saves/dolphin_importado.txt), only when our card has no G9SE/8P file yet
-//     (and only for the default card, not SH_CARD;
-//     tests: SH_DOLPHIN_DIR=<Dolphin GC folder> searches only there, also with SH_CARD): Dolphin's own
-//     folders (USA\Card A|B\*.gci, MemoryCardA|B.USA.raw); the source with the newest save wins. Dolphin's
-//     files are only read.
-// The card is backed up to <card>.bak-<yyyymmdd-hhmmss> before it changes. A card that exists but can't
-// be read, or holds data that is not a valid card, is never touched. A missing / blank card
-// becomes a freshly formatted 59-block card (serial built the way CARDFormat does with the zero flash ID
-// our SRAM reports, so the game's VerifyID accepts it).
+// Import G9SE/8P saves from Dolphin (import/ folder or, once, Dolphin's own folders) into slot A.
+// Card backed up first; unreadable cards never touched.
+// Notas: docs/notas_codigo.md#save-import
 #include <algorithm>
 #include <cctype>
 #include <chrono>

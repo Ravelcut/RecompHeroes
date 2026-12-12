@@ -1,10 +1,5 @@
-// Update check at startup: asks GitHub for the latest release
-// (3 s at most, silent when offline). Newer than SH_VERSION: a modal Yes / No / Don't ask again.
-// Yes: the package for this platform is downloaded next to the exe, checked against the release's
-// SHA-256, and a small script applies it once this process has closed (extracts over the folder,
-// only the program files: game/, saves/, mods/, custom/ and the ini are not in the package), then
-// starts the new version. Don't ask again: update_check = false in SonicHeroes.ini.
-// The modal is a placeholder (SDL message box) until the designed window exists.
+// Update check (GitHub latest release, 3 s max).
+// Notas: docs/notas_codigo.md#updater
 #include "platform.h"
 #include "runtime.h"
 

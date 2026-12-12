@@ -1,12 +1,5 @@
-// HD dialog letters for atlases the texture pack lacks.
-//
-// The game draws each dialog's letters into a 512x512 C8 glyph atlas (one letter per 24x24 cell,
-// left-aligned). The HD pack has 4x versions of the atlases of the English game; in another
-// language the atlas holds other letters in another order, so the pack misses it. Here each cell
-// of such an atlas is matched against the pack's HD letters (custom/hd_font_glyphs.png, built from
-// the player's own pack by tools/make_hd_font.py) and its HD version pasted into the smoothed 4x
-// atlas. Accented letters reuse the HD base letter under a sharp redraw of the game's accent, and
-// are saved to custom/hd_font_accents.png as they appear (loaded back next time).
+// HD dialog letters for atlases the texture pack lacks: cells matched against the pack's letters.
+// Notas: docs/notas_codigo.md#hd-text
 #include "runtime.h"
 
 #include <algorithm>

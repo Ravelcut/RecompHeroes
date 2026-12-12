@@ -254,19 +254,10 @@ void ModsLoadTextures(const std::filesystem::path& mods_dir);  // after the rend
 void ModsLoadCheats(const std::filesystem::path& mods_dir, const std::vector<uint8_t>& dol);
 void ModsCheatsTick();  // once per retrace, game thread
 
-// ---- main menu EXIT card, native (maestro_exit.cpp) ----
-// Adds a 5th card cloned from OPTIONS to the main menu's Rt2dMaestro stream (MAIN.ANM): buf holds it
-// from its 0x1B1 chunk, decompressed (little-endian), size bytes of cap. The card is moved by (dx, dy)
-// in the stream's space (y up); its textures are looked up by name in the current TXD; new segment
-// 'exit'..'exitented' after the last frame. Returns the new size, or 0 with buf untouched on failure or
-// if the stream already has 'exit' (*err says why).
-struct MaestroExitParams {
-    float dx, dy;
-    const char* plain_tex;  // card, e.g. "main_200" (as long as "main_007" or shorter)
-    const char* lit_tex;    // lit card, e.g. "main_201"
-};
-size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroExitParams& p, std::string* err);
-// main_menu_exit.cpp: the 4x art of the EXIT card's textures (gxcore texture hook, HD menu words).
+// ---- main menu EXIT card (main_menu_exit.cpp) ----
+// After each Expand2 (hle.cpp): MAIN.ANM gets the card. Returns the stream's new size.
+uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size);
+// Texture hook (button_icons.cpp): the card's 4x art with HD menu words.
 bool MainExitReplace(uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out, uint32_t& out_w,
                      uint32_t& out_h);
 

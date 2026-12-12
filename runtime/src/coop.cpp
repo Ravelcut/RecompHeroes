@@ -1,20 +1,6 @@
-// 2P mode: who is who. On the game's 2P menu (advertiseD ADV_2P, its mode list) a panel at the
-// bottom shows player 1 (the red 1J arrow of the 2P team select) and player 2 (the blue one) with the
-// controller / keyboard each one plays with, and the east face button (PS circle, Xbox B, GameCube X;
-// keyboard: the key of GameCube X) opens the Co-op settings menu, where each player claims a device
-// with START (a controller) or the keyboard's START key (Enter). Both are drawn by aurora
-// (pc_menu.cpp); this side follows the game (ADV_2P Exec), publishes the devices every frame and
-// applies a new assignment on the game thread, before PADRead.
-//
-// ADV_2P (decomp adv_2p.cpp): +0x28 mode (5 the mode list, 6 the players' screen, 8 a submenu),
-// +0x2C state. Its Exec, fn_1_10054 (recompiled at 0x90010140), is only called through the vtable:
-// replaced at run time (SetRelOverride), no recompiler [wrap].
-//
-// Devices: "controller 1 / 2" are the connected controllers by connection order (SDL instance ids
-// grow with every connection). A controller goes to its player's port with aurora's
-// PADSetPortForIndex (aurora keeps it while the game runs, also across a reconnection, but no longer
-// saves it: input.cpp); the keyboard follows keyboard_player (pad_led.cpp ApplyKeyboardPlayer), not
-// saved either (CoopIniKeyboardPlayer). A new run starts with the default order again.
+// 2P mode: device panel on ADV_2P and the Co-op settings menu (aurora draws both); assignment
+// applied on the game thread before PADRead.
+// Notas: docs/notas_codigo.md#coop
 #include <SDL3/SDL_gamepad.h>
 #include <dolphin/pad.h>
 
@@ -23,6 +9,7 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "native_menu.h"
 #include "ppc_recomp_shared.h"
 #include "runtime.h"
 
@@ -47,23 +34,10 @@ uint32_t aurora_pcmenu_take_sounds();
 namespace sh {
 namespace {
 constexpr uint32_t kAdv2pExec = 0x90010140u;  // fn_1_10054
-constexpr uint32_t kSoundMan = 0x8042C388u;
 uint32_t g_frame = 0;
 uint32_t g_seen = 0;  // g_frame when ADV_2P Exec last ran
 int32_t g_mode = -1, g_state = -1;
 
-// A guest call from the wrapper with a small frame of our own (the caller's LR slot left alone).
-void Sound(PPCContext& ctx, uint8_t* base, uint32_t se) {
-    const uint32_t s = Read32(kSoundMan);
-    if (s == 0)
-        return;
-    const uint32_t sp = ctx.r[1];
-    ctx.r[1] = sp - 0x20u;
-    Write32(ctx.r[1], sp);
-    ctx.r[3] = s, ctx.r[4] = se, ctx.r[5] = 0, ctx.r[6] = 0;
-    sub_800B52E8(ctx, base);
-    ctx.r[1] = sp;
-}
 
 void Adv2pExec(PPCContext& __restrict ctx, uint8_t* base) {
     const uint32_t self = ctx.r[3];
@@ -76,11 +50,11 @@ void Adv2pExec(PPCContext& __restrict ctx, uint8_t* base) {
     // The Co-op menu's sounds, with the game's own menu sounds (cursor, decide, back).
     if (const uint32_t snd = aurora_pcmenu_take_sounds()) {
         if (snd & 1u)
-            Sound(ctx, base, 0xE007u);
+            sh::menu::PlaySe(ctx, base, sh::menu::kSeCursor);
         if (snd & 2u)
-            Sound(ctx, base, 0xE008u);
+            sh::menu::PlaySe(ctx, base, sh::menu::kSeDecide);
         if (snd & 4u)
-            Sound(ctx, base, 0xE009u);
+            sh::menu::PlaySe(ctx, base, sh::menu::kSeBack);
     }
     ctx.r[3] = self;
     sub_90010140(ctx, base);

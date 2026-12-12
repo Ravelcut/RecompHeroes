@@ -1,13 +1,6 @@
-// Controller button icons: the game's GameCube button art (identified by texture content hash)
-// can be swapped for Xbox- or PlayStation-style prompts. Icons are drawn procedurally here (plain
-// circles, letters and geometric symbols) at 4x the texture size, so they stay sharp.
-//
-// The pad mapping is positional (aurora pad.cpp): south = A, west = B, east = X, north = Y. A prompt
-// for a GameCube button therefore shows the face button the player actually presses.
-//
-// Windows draws with GDI+ (Segoe UI letters); Linux with a small anti-aliased rasterizer here
-// (signed distances per pixel) and Liberation Sans Bold from SonicHeroes.pak through ImGui's
-// stb_truetype (compiled static in this file, as hd_font.cpp does).
+// Controller button icons: GameCube prompts (by texture hash) swapped for Xbox / PlayStation ones,
+// drawn at 4x (GDI+ on Windows, own rasterizer on Linux).
+// Notas: docs/notas_codigo.md#button-icons
 #include "runtime.h"
 
 #ifdef _WIN32

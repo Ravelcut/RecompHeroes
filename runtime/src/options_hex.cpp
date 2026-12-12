@@ -1,14 +1,5 @@
-// PC options as a native entry of the game's Options screen.
-//
-// The Options screen (REL module 1) lays out 5 hexagons (Audio, Rumble / Game Data, Language,
-// Movie) and moves its cursor with a 2+3 grid helper. fn_1_BF80 is its per-frame selection logic;
-// it is replaced here (config/recomp.ini [hle]) by the same logic on a 3+3 grid whose third upper
-// cell is the PC hexagon: the game's cursor stays on Rumble underneath while it is selected, and A
-// opens the PC options menu. gxcore lays the hexagons out 3+3 and draws the PC one with the game's
-// own hexagon art plus our icon (and our title while selected).
-//
-// Options object (r3): +0x2C state, +0x44/+0x48/+0x60..+0x6C submenu request, +0x94 option id,
-// +0x2CC cursor grid (ids[], +0x80 count, +0x84 cell, +0x88 wrap).
+// PC hexagon in the Options screen: fn_1_BF80 replaced by a 3+3 grid; A opens the PC menu.
+// Notas: docs/notas_codigo.md#options-hex
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -32,6 +23,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "disc_assets.h"
+#include "native_menu.h"
 #include "ppc_recomp_shared.h"
 #include "runtime.h"
 
@@ -52,42 +45,17 @@ std::vector<std::uint8_t> decode_ci(std::uint32_t format, std::uint32_t width, s
 }  // namespace gxruntime::gxcore
 
 namespace {
+using namespace sh::menu;
 namespace gxc = gxruntime::gxcore;
 #ifdef _WIN32
 using namespace Gdiplus;
 #endif
 
-constexpr uint32_t kPad = 0x80303EC8u;        // the game's pad reader
-constexpr uint32_t kSoundMan = 0x8042C388u;   // sound manager pointer
-constexpr uint32_t kSeCursor = 0xE007u, kSeDecide = 0xE008u;
-constexpr uint32_t kUp = 8, kDown = 4, kLeft = 1, kRight = 2;
 bool g_pc = false;  // PC hexagon selected
 
-// Guest call with the caller's LR slot left alone (our own small frame).
-struct Frame {
-    PPCContext& ctx;
-    uint32_t sp;
-    explicit Frame(PPCContext& c) : ctx(c), sp(c.r[1]) {
-        ctx.r[1] = sp - 0x20u;
-        sh::Write32(ctx.r[1], sp);
-    }
-    ~Frame() { ctx.r[1] = sp; }
-};
 
-bool Dir(PPCContext& ctx, uint8_t* base, uint32_t mask) {
-    ctx.r[3] = kPad, ctx.r[4] = mask, ctx.r[5] = 0;
-    sub_800A92E0(ctx, base);
-    return ctx.r[3] != 0;
-}
-void Sound(PPCContext& ctx, uint8_t* base, uint32_t se) {
-    const uint32_t s = sh::Read32(kSoundMan);
-    if (s == 0)
-        return;
-    ctx.r[3] = s, ctx.r[4] = se, ctx.r[5] = 0, ctx.r[6] = 0;
-    sub_800B52E8(ctx, base);
-}
 void SetOption(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t id) {
-    Sound(ctx, base, kSeCursor);
+    PlaySe(ctx, base, kSeCursor);
     sh::Write32(obj + 0x94u, id);
     ctx.r[3] = obj, ctx.r[4] = g_rel_sec[1][5] + 0xF48u, ctx.r[5] = id;
     sub_9000B128(ctx, base);  // title of the option
@@ -332,10 +300,12 @@ bool OneFile(const std::vector<uint8_t>& one, const char* name, std::vector<uint
     return false;
 }
 
-struct Tex {
-    uint32_t w = 0, h = 0;
-    std::vector<uint8_t> rgba;
-};
+void Rgb565(uint32_t v, uint8_t* d) {
+    d[0] = uint8_t(((v >> 11) & 31) * 255 / 31);
+    d[1] = uint8_t(((v >> 5) & 63) * 255 / 63);
+    d[2] = uint8_t((v & 31) * 255 / 31);
+    d[3] = 255;
+}
 
 void Rgb5a3(uint32_t v, uint8_t* d) {
     if (v & 0x8000u) {
@@ -449,10 +419,6 @@ bool TxdTexels(const std::vector<uint8_t>& t, const char* name, Tex& out, std::v
     walk(walk, 0, t.size(), 0);
     return found;
 }
-
-// menu_title_font.cpp: a title texture's colours onto one title palette (the letters below come
-// from several words, and the "Datos" word, source of the s, has a darker blue outline).
-bool TitleNormalize(std::vector<uint8_t>& rgba);
 }  // namespace sh::disc
 
 namespace {
@@ -714,15 +680,15 @@ void OptionsHexTitleFrame() {
 void hle_fn_1_BF80(PPCContext& ctx, uint8_t* base) {
     const uint32_t lr = ctx.lr;
     const uint32_t obj = ctx.r[3];
-    Frame frame(ctx);
+    GuestFrame frame(ctx);
     // Sounds of the PC options menu open over this screen, played by the game (cursor, decide, back).
     if (const uint32_t snd = aurora_pcmenu_take_sounds()) {
         if (snd & 1u)
-            Sound(ctx, base, kSeCursor);
+            PlaySe(ctx, base, kSeCursor);
         if (snd & 2u)
-            Sound(ctx, base, kSeDecide);
+            PlaySe(ctx, base, kSeDecide);
         if (snd & 4u)
-            Sound(ctx, base, 0xE009u);  // the game's back / cancel sound
+            PlaySe(ctx, base, kSeBack);
     }
     gxc::g_opt_alive_frame = gxc::g_hud_frame != 0 ? gxc::g_hud_frame : 1;
     ctx.r[3] = obj;
@@ -731,15 +697,15 @@ void hle_fn_1_BF80(PPCContext& ctx, uint8_t* base) {
     const uint32_t cell = sh::Read32(grid + 0x84u);
     if (!g_pc) {
         // Upper right of the 3+3 grid: right from Rumble, up from Movie.
-        const bool fromRumble = cell == 1 && Dir(ctx, base, kRight);
-        const bool fromMovie = cell == 4 && Dir(ctx, base, kUp);
+        const bool fromRumble = cell == 1 && PadDir(ctx, base, kRight);
+        const bool fromMovie = cell == 4 && PadDir(ctx, base, kUp);
         if (fromRumble || fromMovie) {
             g_pc = true;
             if (fromMovie) {
                 sh::Write32(grid + 0x84u, 1);
                 SetOption(ctx, base, obj, 1);  // the game's cursor waits on Rumble
             } else {
-                Sound(ctx, base, kSeCursor);
+                PlaySe(ctx, base, kSeCursor);
             }
         } else {
             ctx.r[3] = grid, ctx.r[4] = 2, ctx.r[5] = 3, ctx.r[6] = 0xFFFFFFFFu;
@@ -748,26 +714,24 @@ void hle_fn_1_BF80(PPCContext& ctx, uint8_t* base) {
             if (id != -1 && (uint32_t)id != sh::Read32(obj + 0x94u))
                 SetOption(ctx, base, obj, (uint32_t)id);
         }
-    } else if (Dir(ctx, base, kLeft)) {
+    } else if (PadDir(ctx, base, kLeft)) {
         g_pc = false;  // back to Rumble
-        Sound(ctx, base, kSeCursor);
-    } else if (Dir(ctx, base, kDown)) {
+        PlaySe(ctx, base, kSeCursor);
+    } else if (PadDir(ctx, base, kDown)) {
         g_pc = false;  // down-left: Movie
         sh::Write32(grid + 0x84u, 4);
         SetOption(ctx, base, obj, 4);
     }
     gxc::g_opt_pc_selected = g_pc;
 
-    ctx.r[3] = kPad, ctx.r[4] = 0xFFFFFFFFu;
-    sub_800A9398(ctx, base);
-    const uint32_t button = ctx.r[3];  // 1 back, 2 decide, 3 help
+    const Button button = PadButton(ctx, base);
     const uint32_t id = sh::Read32(obj + 0x94u);
-    if (button == 1) {
+    if (button == kBack) {
         g_pc = false;
         gxc::g_opt_pc_selected = false;
         Back(ctx, base, obj);
-    } else if (button == 2) {
-        Sound(ctx, base, kSeDecide);
+    } else if (button == kDecide) {
+        PlaySe(ctx, base, kSeDecide);
         if (g_pc) {
             aurora_pcmenu_request_open();
         } else if (id == 0 || id == 1 || id == 3) {
@@ -790,7 +754,7 @@ void hle_fn_1_BF80(PPCContext& ctx, uint8_t* base) {
         } else if (id == 5) {
             Back(ctx, base, obj);
         }
-    } else if (button == 3 && !g_pc) {
+    } else if (button == kHelp && !g_pc) {
         ctx.r[3] = obj, ctx.r[4] = sh::Read32(g_rel_sec[1][5] + 0x1018u + id * 4u);
         sub_800A8174(ctx, base);
     }
