@@ -1560,6 +1560,9 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     }
     uint64_t content_hash;
     bool from_prehash = false;  // hashed ahead on the present thread: the texels may have changed since
+    // Bound the memo before taking a reference into it (memo is written again further down).
+    if (s_hashMemo.size() >= 65536)
+      s_hashMemo.clear();
     auto& memo = s_hashMemo[memoKey];
     if (memo.frame == g_texHashFrame && g_texHashFrame != 0) {
       content_hash = memo.hash;
@@ -1569,8 +1572,6 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       content_hash = from_prehash ? pre->second.hash : XXH3_64bits(bytes, size);
       memo = {g_texHashFrame, content_hash};
     }
-    if (s_hashMemo.size() > 65536)
-      s_hashMemo.clear();
     const uint64_t texel_hash = content_hash;  // texels only (palette excluded)
     for (unsigned i = 0; i < gxc::g_watch_count; ++i)
       if (gxc::g_watch_hash[i] == texel_hash)
