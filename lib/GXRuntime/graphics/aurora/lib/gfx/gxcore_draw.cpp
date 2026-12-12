@@ -1994,7 +1994,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
         // mips (ours under a non-mip filter, or a texture pack's) serve any filter of a 3D draw.
         const bool use_mips = has_mips && (mipped || world_af);
         const uint16_t aniso =
-            use_mips ? std::max(gx_aniso, (uint16_t)std::min(std::max(1u, gxc::g_texture_anisotropy), 16u))
+            use_mips ? (gxc::g_texture_anisotropy <= 1u ? gx_aniso  // No (gx_aniso 1) / Original
+                                                        : (uint16_t)std::min(gxc::g_texture_anisotropy, 16u))
                      : (uint16_t)1;
         const wgpu::SamplerDescriptor smooth{
             .label = "GXCore Sampler",

@@ -198,7 +198,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   }
   {
     unsigned* a = m.anisotropy;
-    static const int kVals[] = {0, 1, 2, 4, 8, 16};  // 0 off, 1 the game's own (4x on stage floors)
+    static const int kVals[] = {0, 2, 1, 6, 8, 12, 16};  // menu order; 1 = the game's own (4x on stage floors)
     gfx.opts.push_back({T("Filtrado anisotrópico"),
                         T("Nitidez del suelo y las paredes vistos en ángulo, a lo lejos. No: sin filtrado anisotrópico. "
                         "Original (4x): el de la consola, solo en el suelo de los niveles. De 2x a 16x se aplica a todo "
@@ -206,13 +206,13 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                         "suave."),
                         Kind::Choice,
                         [a] {
-                          int i = 0;
-                          while (i < 5 && kVals[i] < static_cast<int>(*a))
-                            ++i;
-                          return i;
+                          for (int i = 0; i < 7; ++i)
+                            if (kVals[i] == static_cast<int>(*a))
+                              return i;
+                          return *a >= 16u ? 6 : *a >= 12u ? 5 : *a >= 8u ? 4 : *a >= 6u ? 3 : 2;
                         },
-                        [a](int v) { *a = static_cast<unsigned>(kVals[std::clamp(v, 0, 5)]); },
-                        {T("No"), T("Original (4x)"), "2x", "4x", "8x", "16x"}, 0, 0, 1});
+                        [a](int v) { *a = static_cast<unsigned>(kVals[std::clamp(v, 0, 6)]); },
+                        {T("No"), "2x", T("Original (4x)"), "6x", "8x", "12x", "16x"}, 0, 0, 1});
   }
   {
     auto [g, s] = toggle(m.model_shine);
