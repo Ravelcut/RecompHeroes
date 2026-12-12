@@ -1784,6 +1784,11 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
   float yz = 1.f;
   if (draw.projection_type == 1u) { // orthographic
     plan.ui_2d = true;
+    {  // debug: SH_SKIP_TEX=ortho drops the orthographic draws
+      static const char* s_sk = std::getenv("SH_SKIP_TEX");
+      if (s_sk != nullptr && std::strcmp(s_sk, "ortho") == 0)
+        return skip("dbg");
+    }
     float oa = 1.f, ob = 0.f;
     static const char* s_ol = std::getenv("SH_ORTHO_LOG");
     if (s_ol != nullptr) {  // debug: ortho draws
@@ -1910,20 +1915,29 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
       }
       const bool hud = vz_min <= vz_max && vz_max - vz_min < 1e-3f && vz_max > -16.f;
       plan.ui_2d = hud;
-      // Debug: SH_WIDE_LOG=<from_s>,<to_s> logs HUD draws in that time window to wide_log.txt.
+      {  // debug: SH_SKIP_TEX=hud | nh | <texture address, hex> drops those draws (find a HUD piece)
+        static const char* s_sk = std::getenv("SH_SKIP_TEX");
+        if (s_sk != nullptr && ((hud && std::strcmp(s_sk, "hud") == 0) || (!hud && std::strcmp(s_sk, "nh") == 0) ||
+                                std::strtoul(s_sk, nullptr, 16) == draw.texture.address))
+          return skip("dbg");
+      }
+      // Debug: SH_WIDE_LOG=<from_s>,<to_s> logs the z ALWAYS draws, HUD (H) and others (NH), in that
+      // time window to wide_log.txt.
       static const char* s_wl = std::getenv("SH_WIDE_LOG");
-      if (s_wl != nullptr && hud) {
+      if (s_wl != nullptr) {
         static const auto t0 = std::chrono::steady_clock::now();
         static double from = std::atof(s_wl), to = std::strchr(s_wl, ',') ? std::atof(std::strchr(s_wl, ',') + 1) : 1e9;
         const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         if (t >= from && t <= to) {
           static FILE* wf = std::fopen("wide_log.txt", "w");
           if (wf) {
-            std::fprintf(wf, "t=%.3f tex=%08X %ux%u f%u wrap=%X prim=%02X verts=%u x[%.3f,%.3f] y[%.3f,%.3f] z=%.3f at=%06X cm0=%04X m0=%X\n", t,
-                         draw.texture.address, draw.texture.width, draw.texture.height, draw.texture.format,
+            std::fprintf(wf, "%s t=%.3f tex=%08X %ux%u f%u wrap=%X prim=%02X verts=%u x[%.3f,%.3f] y[%.3f,%.3f] z=%.3f dz=%.5f at=%06X cm0=%04X m0=%X\n",
+                         hud ? "H " : "NH", t, draw.texture.address, draw.texture.width, draw.texture.height, draw.texture.format,
                          plan.tex_mode0 & 0xFu, draw.primitive & 0xF8u, plan.vertex_count, ndc_min, ndc_max, ndcy_min, ndcy_max, vz_max,
+                         vz_max - vz_min,
                          bp_valid_[0xF3] ? bp_regs_[0xF3] & 0xFFFFFFu : 0xFFFFFFu,
                          bp_valid_[0x41] ? bp_regs_[0x41] & 0xFFFFu : 0u, plan.tex_mode0 & 0xFFu);
+            std::fflush(wf);
           }
         }
       }
@@ -1994,6 +2008,26 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
         // on the same rows. A line reaching the middle third stays centred as a whole instead
         // of its side glyphs being anchored to the window edges (extents from the last frame).
         bool text_line = false;
+        // HUD elements anchored to a window edge (this and the previous frame): a piece drawn over
+        // one of them (Tails' flight gauge, quarter discs turning inside his ring) follows it.
+        struct AnchorRect {
+          float x0, x1, y0, y1;
+        };
+        static std::vector<AnchorRect> s_anchor_prev, s_anchor_cur;
+        static std::uint32_t s_anchor_frame = ~0u;
+        if (s_anchor_frame != g_hud_frame) {
+          s_anchor_prev.swap(s_anchor_cur);
+          s_anchor_cur.clear();
+          s_anchor_frame = g_hud_frame;
+        }
+        const float center_y = 0.5f * (ndcy_min + ndcy_max);
+        const auto over_anchor = [&]() {
+          for (const auto* v : {&s_anchor_prev, &s_anchor_cur})
+            for (const AnchorRect& r : *v)
+              if (center > r.x0 && center < r.x1 && center_y > r.y0 && center_y < r.y1)
+                return true;
+          return false;
+        };
         if (g_hud_widescreen && !touches) {
           struct RowExt {
             float lo, hi;
@@ -2031,7 +2065,8 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           // misses them (the line reaches the middle third late, an animating letter never has the
           // same extents twice) and their side letters and effects were anchored to the window
           // edges, then jumped. HUD anchored to the sides stays in the top and bottom bands.
-          if (std::fabs(ndcy_min + ndcy_max) < 0.5f && ndcy_max - ndcy_min < 0.8f && ndc_max - ndc_min < 0.8f)
+          if (std::fabs(ndcy_min + ndcy_max) < 0.5f && ndcy_max - ndcy_min < 0.8f && ndc_max - ndc_min < 0.8f &&
+              !over_anchor())
             text_line = true;
         }
         // Results screen (MISSION CLEAR): big translucent panels on both halves of the 4:3 area.
@@ -2127,6 +2162,8 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
         } else if (g_hud_widescreen && !touches && (center < -0.3f || center > 0.3f)) {
           const float edge = g_hud_area > 0.f ? std::min(1.f, xs * g_hud_area * 0.75f) : 1.f;
           x_shift = center < 0.f ? -(edge - xs) : edge - xs;
+          if (s_anchor_cur.size() < 256u)
+            s_anchor_cur.push_back({ndc_min, ndc_max, ndcy_min, ndcy_max});
         } else {
           float a = xs, b = 0.f;
           wide_2d_map(xs, ndc_min, ndc_max, &a, &b);
