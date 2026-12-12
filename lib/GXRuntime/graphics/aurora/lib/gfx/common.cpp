@@ -351,6 +351,17 @@ static void wait_for_gpu_progress(std::chrono::nanoseconds sleepDuration) {
   std::this_thread::sleep_for(sleepDuration);
 }
 
+// Same, but wakes as soon as a slot of `pool` is released (or a staging buffer is mapped) instead of
+// sleeping it out: on Windows a 100 us sleep lasts ~1 ms, the GPU then waited for the next frame.
+// The timeout stays the old sleep (events are still pumped while the worker is idle).
+static void wait_for_slot_progress(render_worker::FrameSlotPool& pool, size_t freeCount,
+                                   std::chrono::nanoseconds timeout) {
+  if (render_worker::is_idle()) {
+    enqueue_process_events();
+  }
+  pool.wait_free(freeCount, timeout);
+}
+
 static void pace_frame_start() {
   ZoneScopedN("Frame start pacing");
   if (g_frameSlots.free_count() == FrameSlotCount) {
@@ -398,6 +409,7 @@ static void map_staging_buffer(size_t slot, bool releaseSlotOnCompletion = false
           if (releaseSlotOnCompletion) {
             g_stagingSlots.release(slot);
           }
+          g_stagingSlots.notify();  // wait_for_staging_buffer
           return;
         }
         ASSERT(status == wgpu::MapAsyncStatus::Success, "Buffer mapping failed: {} {}", magic_enum::enum_name(status),
@@ -406,6 +418,7 @@ static void map_staging_buffer(size_t slot, bool releaseSlotOnCompletion = false
         if (releaseSlotOnCompletion) {
           g_stagingSlots.release(slot);
         }
+        g_stagingSlots.notify();  // wait_for_staging_buffer
       });
 }
 
@@ -1324,7 +1337,7 @@ static bool wait_for_staging_buffer(size_t slot) {
     if (mappingState == BufferMapState::Unmapped) {
       return false;
     }
-    wait_for_gpu_progress(std::chrono::milliseconds{1});
+    wait_for_slot_progress(g_stagingSlots, SIZE_MAX, std::chrono::milliseconds{1});
   }
 }
 
@@ -1338,7 +1351,7 @@ static size_t acquire_frame_slot() {
   const auto waitStart = PresentClock::now();
   while (true) {
     if (!g_deepFrameQueue && g_frameSlots.free_count() < FrameSlotCount - 1) {
-      wait_for_gpu_progress(std::chrono::microseconds{100});
+      wait_for_slot_progress(g_frameSlots, FrameSlotCount - 1, std::chrono::microseconds{100});
       continue;
     }
     if (const auto slot = g_frameSlots.try_acquire()) {
@@ -1347,7 +1360,7 @@ static size_t acquire_frame_slot() {
       TracyPlot("aurora: frameSlotWaitMs", waitMs);
       return *slot;
     }
-    wait_for_gpu_progress(std::chrono::microseconds{100});
+    wait_for_slot_progress(g_frameSlots, 1, std::chrono::microseconds{100});
   }
 }
 
@@ -1361,7 +1374,7 @@ static std::optional<size_t> acquire_mapped_staging_buffer() {
       g_stagingSlots.release(*slot);
       return std::nullopt;
     }
-    wait_for_gpu_progress(std::chrono::microseconds{100});
+    wait_for_slot_progress(g_stagingSlots, 1, std::chrono::microseconds{100});
   }
 }
 

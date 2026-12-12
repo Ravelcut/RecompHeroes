@@ -337,7 +337,22 @@ void FrameSlotPool::release(size_t slot) {
       m_freeSlots[slot] = true;
     }
   }
-  m_cv.notify_one();
+  m_cv.notify_all();
+}
+
+void FrameSlotPool::wait_free(size_t count, std::chrono::nanoseconds timeout) {
+  std::unique_lock lock{m_mutex};
+  m_cv.wait_for(lock, timeout,
+                [&] { return m_kick || static_cast<size_t>(std::ranges::count(m_freeSlots, true)) >= count; });
+  m_kick = false;
+}
+
+void FrameSlotPool::notify() {
+  {
+    std::lock_guard lock{m_mutex};
+    m_kick = true;
+  }
+  m_cv.notify_all();
 }
 
 void FrameSlotPool::reset() {

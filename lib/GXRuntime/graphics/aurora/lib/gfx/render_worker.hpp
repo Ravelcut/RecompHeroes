@@ -66,11 +66,16 @@ public:
   void release(size_t slot);
   void reset();
   [[nodiscard]] size_t free_count() const;
+  // Waits until `count` slots are free, notify() is called or `timeout` passes.
+  void wait_free(size_t count, std::chrono::nanoseconds timeout);
+  // Wakes wait_free without releasing a slot (a staging buffer finished mapping).
+  void notify();
 
 private:
   mutable std::mutex m_mutex;
   std::condition_variable m_cv;
   std::vector<bool> m_freeSlots;
+  bool m_kick = false;
 };
 
 void initialize();
