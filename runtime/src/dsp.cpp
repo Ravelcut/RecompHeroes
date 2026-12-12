@@ -239,6 +239,15 @@ void ProcessVoice(const Voice& v) {
     int32_t aux_vol[4];
     for (int k = 0; k < 4; k++)
         aux_vol[k] = v.R16(kAuxVol[k]);
+    // Volume ramps: the PB deltas only change with ApplyUpdates (block edges), read them there.
+    int32_t delta_l, delta_r, aux_delta[4];
+    auto load_deltas = [&] {
+        delta_l = (int16_t)v.R16(pb::kDeltaL);
+        delta_r = (int16_t)v.R16(pb::kDeltaR);
+        for (int k = 0; k < 4; k++)
+            aux_delta[k] = (int16_t)v.R16(kAuxVol[k] + 2);
+    };
+    load_deltas();
     for (int i = 0; i < kAxFrame; i++) {
         if (i && (i % 32) == 0) {  // per-millisecond parameter updates
             store();
@@ -255,6 +264,7 @@ void ProcessVoice(const Voice& v) {
             vol_r = v.R16(pb::kVolR);
             for (int k = 0; k < 4; k++)
                 aux_vol[k] = v.R16(kAuxVol[k]);
+            load_deltas();
         }
         frac += ratio;
         while (frac >= 0x10000u) {
@@ -273,15 +283,15 @@ void ProcessVoice(const Voice& v) {
         if (ctrl & 0x2)
             g_mix_r[i] += s * vol_r >> 15;
         if (ctrl & 0x8) {
-            vol_l = std::clamp(vol_l + (int16_t)v.R16(pb::kDeltaL), 0, 0x7FFF);
-            vol_r = std::clamp(vol_r + (int16_t)v.R16(pb::kDeltaR), 0, 0x7FFF);
+            vol_l = std::clamp(vol_l + delta_l, 0, 0x7FFF);
+            vol_r = std::clamp(vol_r + delta_r, 0, 0x7FFF);
         }
         for (int k = 0; k < 4; k++) {
             if (!(ctrl & kAuxBit[k]))
                 continue;
             g_aux[k >> 1][k & 1][i] += s * aux_vol[k] >> 15;
             if (ctrl & (k < 2 ? 0x40 : 0x800))
-                aux_vol[k] = std::clamp(aux_vol[k] + (int16_t)v.R16(kAuxVol[k] + 2), 0, 0x7FFF);
+                aux_vol[k] = std::clamp(aux_vol[k] + aux_delta[k], 0, 0x7FFF);
         }
         if (!d.running)
             break;
@@ -478,19 +488,16 @@ void AramDma() {
     const uint32_t len = cnt & 0x03FFFFE0u;
     uint8_t* ram = GuestPtr(mm, len);
     if (ram) {
-        for (uint32_t i = 0; i < len; i++) {
-            const uint32_t addr = ar + i;
-            // No expansion ARAM for the game (its size probe sees none): above 16 MB writes are
-            // dropped and reads see the host-only area (zero until the runtime fills it).
-            if (addr >= kAramHostBase && (!to_mram || addr >= g_aram.size())) {
-                if (to_mram)
-                    ram[i] = 0;
-                continue;
-            }
-            if (to_mram)
-                ram[i] = g_aram[addr];
-            else
-                g_aram[addr] = ram[i];
+        // No expansion ARAM for the game (its size probe sees none): above 16 MB writes are
+        // dropped and reads see the host-only area (zero until the runtime fills it), zero past it.
+        const uint32_t lim = to_mram ? static_cast<uint32_t>(g_aram.size()) : kAramHostBase;
+        const uint32_t n = ar < lim ? std::min(len, lim - ar) : 0u;
+        if (to_mram) {
+            if (n != 0)
+                std::memcpy(ram, g_aram.data() + ar, n);
+            std::memset(ram + n, 0, len - n);
+        } else if (n != 0) {
+            std::memcpy(g_aram.data() + ar, ram, n);
         }
     }
     g_regs[0x28 / 2] = 0;
