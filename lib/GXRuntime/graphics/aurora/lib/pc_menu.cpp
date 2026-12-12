@@ -200,8 +200,9 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     unsigned* a = m.anisotropy;
     static const int kVals[] = {1, 2, 4, 8, 16};
     gfx.opts.push_back({T("Filtrado anisotrópico"),
-                        T("Nitidez del suelo y las paredes vistos en ángulo, a lo lejos. Necesita el filtrado de "
-                        "texturas suave."),
+                        T("Nitidez del suelo y las paredes vistos en ángulo, a lo lejos. Original: la de la consola "
+                        "(4x en el suelo de los niveles). 8x y 16x afinan más y dan mipmaps a las texturas que no los "
+                        "traen. Necesita el filtrado de texturas suave."),
                         Kind::Choice,
                         [a] {
                           int i = 0;
@@ -210,7 +211,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                           return i;
                         },
                         [a](int v) { *a = static_cast<unsigned>(kVals[std::clamp(v, 0, 4)]); },
-                        {T("No"), "2x", "4x", "8x", "16x"}, 0, 0, 1});
+                        {T("Original"), "2x", "4x", "8x", "16x"}, 0, 0, 1});
   }
   {
     auto [g, s] = toggle(m.model_shine);

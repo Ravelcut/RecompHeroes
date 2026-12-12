@@ -46,7 +46,8 @@ void CpuSeconds(double& thread_s, double& process_s) {
 }
 using Clock = std::chrono::steady_clock;
 // SH_PERF_SPIKE_MS=<ms>: hitch threshold (default 25); SH_PERF_SECONDS=1: a summary line for every
-// second (worst frame), not only the slow ones (A/B of menu transitions).
+// second (worst frame), not only the slow ones (A/B of menu transitions), here and in perf_bajones.log
+// (with the average GPU time).
 const double kSpikeMs = [] {
     const char* e = std::getenv("SH_PERF_SPIKE_MS");
     return e != nullptr && std::atof(e) > 0 ? std::atof(e) : 25.0;

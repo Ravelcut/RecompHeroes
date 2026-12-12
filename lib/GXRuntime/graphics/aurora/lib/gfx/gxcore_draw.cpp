@@ -200,6 +200,10 @@ absl::flat_hash_map<TextureKey, TextureHandle> g_textureCache;
 // perf.log breakdown of new-texture cost (render thread): decode, replacement/upscale, GPU upload.
 double g_texPerfMs[3] = {};
 uint32_t g_texPerfCount = 0;
+// Generated mips (AF extras): textures and total ms since start (SH_TEX_COST, SH_TEX_MODES).
+double g_texGenMs = 0.0;
+uint32_t g_texGenCount = 0;
+uint64_t g_texGenBytes = 0;  // their extra levels, RGBA8
 // address -> the keys cached at that guest address (newest last). When new content arrives at an
 // address (movie streaming, screen transitions), the oldest entry for that address is evicted so
 // the content-hashed cache stays bounded to a few live entries per buffer instead of accumulating
@@ -1214,6 +1218,73 @@ uint32_t mip_levels_of(uint32_t mode0, uint32_t mode1) {
   return std::min(((mode1 >> 8) & 0xFFu) / 16u + 1u, 11u);
 }
 
+// Anisotropic filtering extras (smooth filter, anisotropy > 1, 3D draws): a single-level texture gets a
+// mip chain of its own at its first decode, so distant and grazing surfaces filter instead of shimmering
+// (half the stage textures of Rail Canyon, Frog Forest, Lost Jungle and the special stages have none),
+// and the sampler uses mips and AF under any GX min filter. Off (anisotropy 1): the game's own filtering.
+// SH_AF_OLD=1 (A/B tests): the filtering before these extras and before the game's own 4x.
+const bool g_afOld = std::getenv("SH_AF_OLD") != nullptr;
+bool af_world(const gxc::DrawPlan& plan) {
+  return gxc::g_texture_smooth && gxc::g_texture_anisotropy > 1u && !plan.ui_2d && !g_afOld;
+}
+
+inline uint32_t px_load(const uint8_t* p) {
+  uint32_t v;
+  std::memcpy(&v, p, 4);
+  return v;
+}
+
+// Fully opaque RGBA8 (an alpha-tested fence or leaf would thin out in a box-filtered mip).
+bool all_opaque(const uint8_t* px, size_t count) {
+  uint8_t a = 255;
+  for (size_t i = 0; i < count; ++i)
+    a &= px[i * 4u + 3u];
+  return a == 255;
+}
+
+// Appends the box-filtered (2x2 average) mip chain of a w x h RGBA8 level 0, down to 1x1, as
+// new_static_texture_2d reads it. Returns the level count.
+uint32_t append_box_mips(std::vector<uint8_t>& px, uint32_t w, uint32_t h) {
+  size_t total = 0;
+  for (uint32_t lw = w, lh = h;; lw = std::max(lw >> 1, 1u), lh = std::max(lh >> 1, 1u)) {
+    total += size_t(lw) * lh * 4u;
+    if (lw == 1u && lh == 1u)
+      break;
+  }
+  px.resize(total);
+  uint32_t levels = 1;
+  size_t src = 0, dst = size_t(w) * h * 4u;
+  while (w > 1u || h > 1u) {
+    const uint32_t nw = std::max(w >> 1, 1u), nh = std::max(h >> 1, 1u);
+    const size_t dx = w > 1u ? 4u : 0u, dy = h > 1u ? size_t(w) * 4u : 0u;  // a 1-wide side repeats
+    for (uint32_t y = 0; y < nh; ++y) {
+      const uint8_t* r0 = px.data() + src + size_t(2u * y) * w * 4u;
+      uint8_t* out = px.data() + dst + size_t(y) * nw * 4u;
+      for (uint32_t x = 0; x < nw; ++x, r0 += 8, out += 4) {
+        const uint32_t a = px_load(r0), b = px_load(r0 + dx), c = px_load(r0 + dy), d = px_load(r0 + dy + dx);
+        const uint32_t lo = (a & 0x00FF00FFu) + (b & 0x00FF00FFu) + (c & 0x00FF00FFu) + (d & 0x00FF00FFu) + 0x00020002u;
+        const uint32_t hi = (a >> 8 & 0x00FF00FFu) + (b >> 8 & 0x00FF00FFu) + (c >> 8 & 0x00FF00FFu) +
+                            (d >> 8 & 0x00FF00FFu) + 0x00020002u;
+        const uint32_t v = (lo >> 2 & 0x00FF00FFu) | (hi >> 2 & 0x00FF00FFu) << 8;
+        std::memcpy(out, &v, 4);
+      }
+    }
+    src = dst;
+    dst += size_t(nw) * nh * 4u;
+    w = nw;
+    h = nh;
+    ++levels;
+  }
+  return levels;
+}
+
+// Guest addresses decoded again within ~2 s (animated or rewritten textures): no generated mips for a
+// while (a rebuild per change, and a texture flipping between mipped and not would pop).
+struct GenSeen {
+  uint64_t last = 0, quiet_from = 0;
+};
+absl::flat_hash_map<uint32_t, GenSeen> g_genSeen;
+
 // The bytes resolve_texture_handle hashes: level 0 and the readable mip levels after it.
 uint32_t texel_span(uint32_t tsize, uint32_t format, uint32_t width, uint32_t height, uint32_t available,
                     uint32_t levels) {
@@ -1423,12 +1494,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
   // guest-identity + content-hash decode cache. Shared by the single-texmap fast
   // path and the multi-texmap path (63/Mfin, e.g. THP YUV Y/U/V on texmap 0/1/2).
   // Mip levels the game stores: only when the min filter uses mipmaps.
-  auto mip_levels = [](uint32_t mode0, uint32_t mode1) -> uint32_t {
-    const uint32_t minf = (mode0 >> 5) & 7u;
-    if (!(minf == 1u || minf == 2u || minf == 5u || minf == 6u))
-      return 1u;
-    return std::min(((mode1 >> 8) & 0xFFu) / 16u + 1u, 11u);
-  };
+  auto mip_levels = [](uint32_t mode0, uint32_t mode1) -> uint32_t { return mip_levels_of(mode0, mode1); };
+  const bool world_af = af_world(plan);
   auto resolve_texture_handle =
       [&](uint32_t address, uint32_t tsize, uint32_t format, uint32_t width,
           uint32_t height, const void* data, uint32_t available, bool has_tlut,
@@ -1532,10 +1599,15 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     // Bilinear HUD filter: colour bled into cut-out texels (no dark stair-stepped fringe).
     const bool bleed = !smooth && gxc::g_ui_filter == 1 && plan.ui_2d && levels <= 1u &&
                        width * height <= 262144u;
-    if (smooth)
-      content_hash ^= 0x5a17e0d5c0ffee11ull;
-    else if (bleed)
-      content_hash ^= 0x0b1eed0b1eed5a17ull;
+    // AF extras: a single-level power-of-two texture of a 3D draw may get mips of its own (af_world):
+    // its own cache identity (the same texels in a 2D draw, or with AF off, keep one level).
+    auto pow2 = [](uint32_t v) { return v != 0u && (v & (v - 1u)) == 0u; };
+    const bool gen_mips = world_af && levels <= 1u && width >= 8u && height >= 8u && pow2(width) && pow2(height);
+    const uint64_t salt = smooth     ? 0x5a17e0d5c0ffee11ull
+                          : bleed    ? 0x0b1eed0b1eed5a17ull
+                          : gen_mips ? 0x6d1b5eed0a150f16ull
+                                     : 0ull;
+    content_hash ^= salt;
     // Only the palette entries the format can index: the menus load 256-entry TLUTs for C4
     // textures, and the 480 bytes past their 16 colours hold game data rewritten every frame
     // (OPTIONS / CHALLENGE screens re-decoded ~11 textures per frame, ~30 fps on slower PCs).
@@ -1559,11 +1631,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       const uint64_t now_hash = XXH3_64bits(bytes, size);
       if (now_hash != texel_hash) {
         memo.hash = now_hash;
-        uint64_t h = now_hash;
-        if (smooth)
-          h ^= 0x5a17e0d5c0ffee11ull;
-        else if (bleed)
-          h ^= 0x0b1eed0b1eed5a17ull;
+        uint64_t h = now_hash ^ salt;
         if (ci && has_tlut && tlut_data != nullptr) {
           const uint32_t max_entries = format == 8u ? 16u : format == 9u ? 256u : 16384u;
           h = XXH3_64bits_withSeed(
@@ -1581,7 +1649,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     }
     // New content for this identity: evict any prior entry cached at the same
     // guest address (its buffer was overwritten) to keep the cache bounded.
-    const uint32_t addr_slot = address | (smooth ? 1u : bleed ? 2u : 0u);  // addresses are aligned
+    const uint32_t addr_slot = address | (smooth ? 1u : bleed ? 2u : gen_mips ? 4u : 0u);  // addresses are aligned
     auto addrIt = g_textureAddrKey.find(addr_slot);
     // Debug: SH_TEX_MISS=<from_s>,<to_s> lists every texture decode (tex_miss.txt).
     static const char* s_tm = std::getenv("SH_TEX_MISS");
@@ -1592,9 +1660,9 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       static FILE* mf = std::fopen("tex_miss.txt", "w");
       const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       if (mf != nullptr && t >= from && t <= to)
-        std::fprintf(mf, "t=%.3f addr=%08X %ux%u f%u lv%u hash=%016llx tlut=%08X prev=%d smooth=%d bleed=%d\n", t,
-                     address, width, height, format, level_count, (unsigned long long)content_hash, tlut_address,
-                     addrIt != g_textureAddrKey.end() ? 1 : 0, smooth ? 1 : 0, bleed ? 1 : 0);
+        std::fprintf(mf, "t=%.3f addr=%08X %ux%u f%u lv%u hash=%016llx tlut=%08X prev=%d smooth=%d bleed=%d gen=%d\n",
+                     t, address, width, height, format, level_count, (unsigned long long)content_hash, tlut_address,
+                     addrIt != g_textureAddrKey.end() ? 1 : 0, smooth ? 1 : 0, bleed ? 1 : 0, gen_mips ? 1 : 0);
     }
     // gxcore owns the decode for every format: produce tightly-packed RGBA8 and
     // upload it as a pre-decoded PC texture (no substrate re-conversion).
@@ -1629,6 +1697,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     const auto perf_t1 = PerfClock::now();
     g_texPerfMs[0] += std::chrono::duration<double, std::milli>(perf_t1 - perf_t0).count();
     auto perf_t2 = perf_t1;
+    bool gen_done = false;  // mips of our own (AF extras)
     TextureHandle handle;
     if (!decoded.empty()) {
       if ((width == 512u || width == 1024u) && height == 512u && format == 6u)  // FMV frame
@@ -1753,6 +1822,27 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
           up_w = width * 4u;
           up_h = height * 4u;
         }
+        if (gen_mips && level_count == 1u && !own_replacement && up_w == width && up_h == height &&
+            decoded.size() == size_t(width) * height * 4u) {
+          if (g_genSeen.size() > 65536u)
+            g_genSeen.clear();
+          GenSeen& seen = g_genSeen[address];
+          const uint64_t frame = g_frameCounter;
+          if (seen.last != 0u && frame - seen.last < 120u)
+            seen.quiet_from = frame + 600u;  // rewritten texture: none for the next ~10 s
+          seen.last = frame;
+          if (frame >= seen.quiet_from && all_opaque(decoded.data(), size_t(width) * height)) {
+            const auto g0 = PerfClock::now();
+            level_count = append_box_mips(decoded, width, height);
+            gen_done = true;
+            ++g_texGenCount;
+            g_texGenBytes += decoded.size() - size_t(width) * height * 4u;
+            const double ms = std::chrono::duration<double, std::milli>(PerfClock::now() - g0).count();
+            g_texGenMs += ms;
+            g_texPerfMs[1] += ms;  // counted with the processing, not the upload
+            perf_t2 += std::chrono::duration_cast<PerfClock::duration>(PerfClock::now() - g0);
+          }
+        }
         const uint32_t mips = std::max(level_count, 1u);
         uint32_t ncells = 0;
         const uint64_t* cells = hd_font_buf != nullptr && width == 512u && mips == 1u && up_w == kHdAtlasW &&
@@ -1796,9 +1886,10 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
         const double d0 = std::chrono::duration<double, std::milli>(perf_t1 - perf_t0).count();
         const double d1 = std::chrono::duration<double, std::milli>(perf_t2 - perf_t1).count();
         const double d2 = std::chrono::duration<double, std::milli>(perf_t3 - perf_t2).count();
-        if (d0 + d1 + d2 > 0.5)
-          std::fprintf(s_cost, "%ux%u f%u lv%u hash %016llx | decode %.2f proc %.2f upload %.2f ms\n", width, height,
-                       format, level_count, (unsigned long long)texel_hash, d0, d1, d2), std::fflush(s_cost);
+        if (d0 + d1 + d2 > 0.5 || gen_done)
+          std::fprintf(s_cost, "%ux%u f%u lv%u hash %016llx | decode %.2f proc %.2f upload %.2f ms | mips propios %u, %.1f ms, %llu KB\n",
+                       width, height, format, level_count, (unsigned long long)texel_hash, d0, d1, d2, g_texGenCount,
+                       g_texGenMs, (unsigned long long)(g_texGenBytes >> 10)), std::fflush(s_cost);
       }
     }
     // Debug: SH_TEX_CHURN=1 logs every texture decode+upload (tex_churn.txt): which guest textures
@@ -1855,8 +1946,9 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
   if (plan.pipeline.shader.textured != 0) {
     // GX TX_SETMODE0 -> WebGPU sampler (wrap 0 clamp / 1 repeat / 2 mirror;
     // mag bit 4 linear; min 0-2 nearest, 4-6 linear).
+    // world_af: AF extras for this draw (af_world); has_mips: the bound texture has more than one level.
     auto make_sampler_uncached = [](uint32_t mode0, uint32_t mode1, uint32_t width, uint32_t height,
-                                    bool linear) {
+                                    bool linear, bool world_af, bool has_mips) {
       // GX only repeats/mirrors power-of-two sizes; other sizes always clamp.
       auto pow2 = [](uint32_t v) { return v != 0u && (v & (v - 1u)) == 0u; };
       if (!pow2(width))
@@ -1873,11 +1965,19 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       };
       const uint32_t minf = (mode0 >> 5) & 7u;
       const bool mipped = !(minf == 0u || minf == 4u);
+      const float max_lod = float((mode1 >> 8) & 0xFFu) / 16.f;
+      // TX_SETMODE0 max_aniso (bits 19-20: 1x/2x/4x). The game asks 4x for its mipmapped stage
+      // textures (fn_8004A81C); the GameCube applied it, so it is the floor in both filter modes.
+      const uint16_t gx_aniso =
+          mipped && has_mips && !g_afOld ? uint16_t(1u << std::min((mode0 >> 19) & 3u, 2u)) : uint16_t(1);
       if (linear) {
         // Smooth: bilinear/trilinear (+ anisotropic) regardless of the game's
-        // point-sampling, which turns blocky when rendered above 640x480.
+        // point-sampling, which turns blocky when rendered above 640x480. With the AF extras the
+        // mips (ours under a non-mip filter, or a texture pack's) serve any filter of a 3D draw.
+        const bool use_mips = has_mips && (mipped || world_af);
         const uint16_t aniso =
-            mipped ? (uint16_t)std::max(1u, gxc::g_texture_anisotropy) : (uint16_t)1;
+            use_mips ? std::max(gx_aniso, (uint16_t)std::min(std::max(1u, gxc::g_texture_anisotropy), 16u))
+                     : (uint16_t)1;
         const wgpu::SamplerDescriptor smooth{
             .label = "GXCore Sampler",
             .addressModeU = wrap(mode0 & 3u),
@@ -1886,11 +1986,16 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
             .minFilter = wgpu::FilterMode::Linear,
             .mipmapFilter = wgpu::MipmapFilterMode::Linear,
             .lodMinClamp = float(mode1 & 0xFFu) / 16.f,
-            .lodMaxClamp = mipped ? float((mode1 >> 8) & 0xFFu) / 16.f : 0.f,
+            .lodMaxClamp = !use_mips                                 ? 0.f
+                           : mipped && (max_lod > 0.f || !world_af) ? max_lod
+                                                                    : 16.f,  // the game's, or all of ours
             .maxAnisotropy = aniso,
         };
         return sampler_ref(smooth);
       }
+      // Original: the game's filters; WebGPU only takes anisotropy with every filter linear, which is
+      // the case the game asks it for (LIN_MIP_LIN, linear mag).
+      const bool all_linear = (mode0 & 0x10u) != 0u && minf == 6u;
       const wgpu::SamplerDescriptor samplerDescriptor{
           .label = "GXCore Sampler",
           .addressModeU = wrap(mode0 & 3u),
@@ -1902,8 +2007,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
           .mipmapFilter = (minf == 2u || minf == 6u) ? wgpu::MipmapFilterMode::Linear
                                                      : wgpu::MipmapFilterMode::Nearest,
           .lodMinClamp = float(mode1 & 0xFFu) / 16.f,
-          .lodMaxClamp = (minf == 0u || minf == 4u) ? 0.f
-                                                   : float((mode1 >> 8) & 0xFFu) / 16.f,
+          .lodMaxClamp = (minf == 0u || minf == 4u) ? 0.f : max_lod,
+          .maxAnisotropy = all_linear ? gx_aniso : (uint16_t)1,
       };
       return sampler_ref(samplerDescriptor);
     };
@@ -1913,31 +2018,50 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     const bool lin = plan.ui_2d && gxc::g_ui_filter != 0 ? true
                      : plan.ui_2d                       ? false
                                                         : gxc::g_texture_smooth;
-    auto make_sampler = [&](uint32_t mode0, uint32_t mode1, uint32_t width, uint32_t height) {
+    auto make_sampler = [&](uint32_t mode0, uint32_t mode1, uint32_t width, uint32_t height, bool has_mips) {
       thread_local std::unordered_map<uint64_t, wgpu::Sampler> t_memo;
       auto pow2 = [](uint32_t v) { return v != 0u && (v & (v - 1u)) == 0u; };
       const uint64_t key = uint64_t(mode0 & 0xFFu) | uint64_t(mode1 & 0xFFFFu) << 8 |
                            uint64_t(pow2(width)) << 24 | uint64_t(pow2(height)) << 25 |
                            uint64_t(lin) << 26 |
-                           uint64_t(std::min(gxc::g_texture_anisotropy, 255u)) << 27;
+                           uint64_t(std::min(gxc::g_texture_anisotropy, 255u)) << 27 |
+                           uint64_t((mode0 >> 19) & 3u) << 35 | uint64_t(world_af) << 37 | uint64_t(has_mips) << 38;
       if (const auto it = t_memo.find(key); it != t_memo.end())
         return it->second;
-      wgpu::Sampler made = make_sampler_uncached(mode0, mode1, width, height, lin);
+      wgpu::Sampler made = make_sampler_uncached(mode0, mode1, width, height, lin, world_af, has_mips);
       t_memo.emplace(key, made);
       return made;
+    };
+    // Debug: SH_TEX_MODES=1 lists each texture of a draw once per sampler setup (tex_modes.txt): GX
+    // mode0/mode1, levels bound, 2D or 3D.
+    static FILE* s_modes = std::getenv("SH_TEX_MODES") != nullptr ? std::fopen("tex_modes.txt", "w") : nullptr;
+    auto log_modes = [&](uint32_t address, uint32_t w, uint32_t h, uint32_t fmt, uint32_t mode0, uint32_t mode1,
+                         const TextureHandle& bound) {
+      static absl::flat_hash_set<uint64_t> s_seen;
+      const uint64_t k = XXH3_64bits_withSeed(&mode0, 4, uint64_t(address) << 32 ^ mode1 ^ uint64_t(plan.ui_2d) << 31 ^
+                                                             uint64_t(bound ? bound->mipCount : 0u) << 24);
+      if (s_seen.insert(k).second)
+        std::fprintf(s_modes, "%llu addr=%08X %ux%u f%u mode0=%08X (min %u mag %u edge %u aniso %u) max_lod %u lv %u ui %d\n",
+                     (unsigned long long)g_frameCounter, address, w, h, fmt, mode0, (mode0 >> 5) & 7u, (mode0 >> 4) & 1u,
+                     ((mode0 >> 8) & 1u) ^ 1u, (mode0 >> 19) & 3u, (mode1 >> 8) & 0xFFu, bound ? bound->mipCount : 0u,
+                     plan.ui_2d ? 1 : 0),
+            std::fflush(s_modes);
     };
     if (plan.texmap_mask == 0u) {
       // Single-texmap fast path: primary texture at binding 0/1 (unchanged).
       if (plan.has_texture) {
-        const auto sampler = make_sampler(
-            plan.tex_uv_unit && lin ? plan.tex_mode0 & ~0xFu : plan.tex_mode0, plan.tex_mode1,
-            plan.tex_width, plan.tex_height);
         TextureHandle bound = resolve_texture_handle(
             plan.tex_address, plan.tex_size, plan.tex_format, plan.tex_width,
             plan.tex_height, plan.tex_data, plan.tex_available, plan.has_tlut,
             plan.tlut_address, plan.tlut_format, plan.tlut_entries,
             plan.tlut_data, plan.tlut_available, mip_levels(plan.tex_mode0, plan.tex_mode1));
+        if (s_modes != nullptr)
+          log_modes(plan.tex_address, plan.tex_width, plan.tex_height, plan.tex_format, plan.tex_mode0,
+                    plan.tex_mode1, bound);
         if (bound) {
+          const auto sampler = make_sampler(
+              plan.tex_uv_unit && lin ? plan.tex_mode0 & ~0xFu : plan.tex_mode0, plan.tex_mode1,
+              plan.tex_width, plan.tex_height, bound->mipCount > 1u);
           const std::array entries{
               WGPUBindGroupEntry{.binding = 0,
                                  .textureView =
@@ -1981,8 +2105,10 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
           complete = false;
           break;
         }
+        if (s_modes != nullptr)
+          log_modes(pt.address, pt.width, pt.height, pt.format, pt.mode0, pt.mode1, bound);
         held[heldCount] = bound;
-        heldSamplers[heldCount] = make_sampler(pt.mode0, pt.mode1, pt.width, pt.height);
+        heldSamplers[heldCount] = make_sampler(pt.mode0, pt.mode1, pt.width, pt.height, bound->mipCount > 1u);
         entries[entryCount++] = WGPUBindGroupEntry{
             .binding = 2u * t, .textureView = bound->sampleTextureView.Get()};
         entries[entryCount++] = WGPUBindGroupEntry{.binding = 2u * t + 1u,
