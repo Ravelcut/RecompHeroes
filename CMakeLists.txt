@@ -10,6 +10,16 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 # threads all cheaper. 4-core CPU at 200 FPS, Seaside Hill: half the seconds under 55 FPS.
 # SH_LTO=OFF builds without (faster links).
 option(SH_LTO "Link-time optimisation in Release builds" ON)
+# Linux/macOS clang: link with lld (GNU ld + the LLVM gold plugin redid the whole ThinLTO codegen of
+# the recompiled code on every relink, with no cache).
+set(SH_USE_LLD OFF)
+if(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    find_program(SH_LD_LLD NAMES ld.lld)
+    if(SH_LD_LLD)
+        set(SH_USE_LLD ON)
+        add_link_options("-fuse-ld=lld")
+    endif()
+endif()
 if(SH_LTO)
     include(CheckIPOSupported)
     check_ipo_supported(RESULT SH_IPO_OK OUTPUT SH_IPO_MSG LANGUAGES C CXX)
@@ -18,6 +28,8 @@ if(SH_LTO)
         # ThinLTO cache: a relink only recompiles the modules that changed.
         if(CMAKE_LINKER MATCHES "lld-link")
             add_link_options("$<$<CONFIG:Release>:/lldltocache:${CMAKE_BINARY_DIR}/lto.cache>")
+        elseif(SH_USE_LLD)
+            add_link_options("$<$<CONFIG:Release>:-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/lto.cache>")
         endif()
     else()
         message(STATUS "SH_LTO: not supported here (${SH_IPO_MSG})")
