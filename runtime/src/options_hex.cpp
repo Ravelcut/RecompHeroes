@@ -1,5 +1,5 @@
 // PC hexagon in the Options screen: fn_1_BF80 replaced by a 3+3 grid; A opens the PC menu.
-// Notas: docs/notas_codigo.md#options-hex
+// Notas: docs/notas_codigo.md#options_hex
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "bytes.h"
 #include "disc_assets.h"
 #include "native_menu.h"
 #include "ppc_recomp_shared.h"
@@ -277,9 +278,6 @@ bool Prs(const uint8_t* s, size_t n, std::vector<uint8_t>& out) {
     return false;
 }
 
-uint32_t Le32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (uint32_t(p[3]) << 24); }
-uint32_t Be32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
-uint32_t Be16(const uint8_t* p) { return (p[0] << 8) | p[1]; }
 
 // One file of a Heroes .one archive (name table, then PRS-compressed entries).
 bool OneFile(const std::vector<uint8_t>& one, const char* name, std::vector<uint8_t>& out) {
@@ -762,12 +760,11 @@ void hle_fn_1_BF80(PPCContext& ctx, uint8_t* base) {
 }
 
 namespace sh {
-// Game language: byte +0x13 of the DOL settings block at *(r13 - 0x6BE0), in the game's order
-// 0 jp, 1 en, 2 fr, 3 es, 4 de, 5 it, 6 ko (OnLangChange reads it; the Text*.utx table follows it).
-// The game boots in English and a loaded save puts its own language there, so the launcher / ini
-// language is written over it every frame. A change made in the game's own Options (the options
-// screen ran in the last 30 s) is taken over instead and saved to the ini. Changes from the PC menu
-// apply on the next start, like before (the game only reloads its texts when it changes it itself).
+// Game language (settings block +0x13, game order 0 jp 1 en 2 fr 3 es 4 de 5 it 6 ko): ini language
+// forced every frame; a change in the game's own Options is taken and saved.
+// Notas: docs/notas_codigo.md#options_hex-game-language
+int g_game_language = -1;
+
 void SyncGameLanguage() {
     static const uint8_t kToGame[5] = {1, 4, 2, 3, 5};  // ours: 0 en, 1 de, 2 fr, 3 es, 4 it
     static int session = -1;

@@ -85,12 +85,8 @@ struct GxChunk {
     std::vector<GxEvent> events;
 };
 
-// Publish mid-frame once this much FIFO is buffered so parsing overlaps the
-// game producing the rest of the frame. Small: RenderWare waits on draw-sync
-// tokens (GXSetDrawSync + GXReadDrawSync spin) ~3 times per frame, and each
-// wait lasts as long as the render thread needs to parse the unpublished
-// backlog. 48 KB: 1.27 ms per wait (3.8 ms/frame of game-thread spinning in
-// Seaside Hill); 8 KB: 0.11 ms (0.32 ms/frame), less total CPU too.
+// Publish every 8 KB of FIFO so the render thread parses while the game builds the frame.
+// Notas: docs/notas_codigo.md#aurora_gx_thread-publish-size
 constexpr std::size_t kPublishBytes = 8 * 1024;
 // SH_GX_PUBLISH_KB overrides the mid-frame publish size (tuning).
 const std::size_t g_publish_bytes = [] {
@@ -162,17 +158,8 @@ constexpr std::size_t kFeedPiece = 1024;
 
 void feed_piece(const std::uint8_t* p, std::size_t n);
 
-// 60 FPS without vsync (mailbox, the default): a game frame is presented at a steady point after its
-// VI retrace (the console shows a frame at a retrace), not as soon as it is drawn. Mailbox shows a
-// frame at the first refresh after it is done; the moment it is done varies by a few milliseconds
-// with the game's and the renderer's work, and on a 120-240 Hz display that moved frames across
-// refreshes (held 2, 3 or 4 refreshes: a choppy 60, #70). With vsync on, the swap chain's wait
-// already ties presents to the display: off. The point is when frames have been ready lately (95th
-// percentile of the last 64) plus 1 ms, at most 9 ms (Linux 14) after the retrace; a frame ready later is
-// presented at once. Not while interpolating (it has its own clock). The wait ignores the game
-// waiting on this thread (it does GXDrawDone right after each frame and then idles until the next
-// retrace), but when the game misses a retrace (loading, heavy scenes) pacing pauses for a second:
-// holding a busy game slowed it down (a load spike once held every frame ~14 ms for 20 s).
+// 60 FPS without vsync: present at a steady point after the retrace (p95 ready time + 1 ms, #70).
+// Notas: docs/notas_codigo.md#aurora_gx_thread-60-fps-pacing
 double pace_wait(std::int64_t retrace_ns, std::int64_t now_ns, double* lat_out);
 
 void pace_present(std::int64_t retrace_ns, std::int64_t handed_ns) {
@@ -201,13 +188,9 @@ void pace_present(std::int64_t retrace_ns, std::int64_t handed_ns) {
 }
 
 void complete_fence(GxEvent& ev);
-// Fences queued behind the present being paced: the game waits on them (RenderWare sets a draw-sync
-// token right after GXCopyDisp and spins on it) while this thread sleeps until the pacing point, so
-// the game stood still 1.3-4.3 ms a frame. A fence only promises that the commands before it have
-// read guest memory; when everything before it in the queued chunks just sets registers (NOP, CP,
-// direct XF, BP, vertex-cache invalidate: nothing read from guest memory), it is completed now.
-// Caller holds g_mutex.
-bool fifo_registers_only(const std::vector<std::uint8_t>& f, std::size_t from, std::size_t to) {
+// Fences behind only register writes complete at once (the game spins on them). Caller holds g_mutex.
+// Notas: docs/notas_codigo.md#aurora_gx_thread-early-fences
+bool fifo_registers_only(const FifoBytes& f, std::size_t from, std::size_t to) {
     std::size_t i = from;
     while (i < to) {
         const std::uint8_t op = f[i];

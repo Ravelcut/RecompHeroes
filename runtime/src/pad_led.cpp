@@ -1,5 +1,5 @@
 // Controller light bar in the team's colours (stage leader / story select page / default blue).
-// Notas: docs/notas_codigo.md#pad-led
+// Notas: docs/notas_codigo.md#pad_led
 #include <dolphin/pad.h>
 
 #include <cstdint>

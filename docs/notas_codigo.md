@@ -411,38 +411,8 @@ Game language: byte +0x13 of the DOL settings block at *(r13 - 0x6BE0), in the g
 0 jp, 1 en, 2 fr, 3 es, 4 de, 5 it, 6 ko (OnLangChange reads it; the Text*.utx table follows it).
 The game boots in English and a loaded save puts its own language there, so the launcher / ini
 language is written over it every frame. A change made in the game's own Options (the options
-screen ran in the last 30 s) is taken over instead and saved to the ini.
-What the game's Options do on choosing a text language (sub_9000BAD4 → sub_9000A948): SetModeSwitch
-(ms, 0x13, lang) (byte + fn_8011273C: the language's texture dictionary kept in the DOL, table
-0x80288B28), host 0x80303EC8 +0x58 |= 0x10 (sub_800A9224: at the next screen switch the host frees
-and reloads texts, hints and font: sub_800CE010.. / sub_800CD138, OnLangChange, sub_80110C38, font)
-and the Options screen leaves to itself (+0x44 = 7, mode 2): its adv_option.one is read again in
-the new language. Every menu screen reads its advertise/<lang>/*.one at Load, so the main menu
-changes when it is entered again.
-A PC menu change: SetModeSwitch while a menu screen runs (also whenever the language SetModeSwitch
-last saw, g_lang_txd, is not ours). Texts and hints are reloaded by hand on a screen waiting for the
-player (sub_800CE010 / OnLangChange, sub_80110C18 / sub_80110C38 between hints, host+0x5C told):
-host flag 0x10 is not used, since its path also stops the music (sub_800CC280) and the next Load
-starts it from the top. 15 frames after the last change, with the PC menu still up (its blurred
-backdrop hides the game; the pad is neutral under it), the screen on show leaves to itself and is
-created again; once settled and its HD words loaded the PC menu takes its backdrop again
-(aurora_pcmenu_retake_backdrop; the old one stays drawn until the new one is ready).
-Per screen (only from the modes that wait for the player; the new object gets its place back):
-main menu 5/6/8 (host+0x0C set to 5 / 10 before it leaves: its dtor copies it to host+0x10, the
-previous screen its ctor reads; item written back in mode 1), Story 6/7 page < 4 (fn_1_7854 +
-selector before SetMode(6)), Challenge 5/6 (stage, team and the stage's frame once in 5), Options 6,
-CG theatre 6 (item), 2P 5 and 6 with nobody/one ready (category, then A as the game does, then both
-teams back). Not reloaded (next screen): title and Audio room (their own code stops and restarts
-the music), progressive scan, game files 3/8 (new memory card manager, card checked again), PAL,
-CG player, Last Story, 2P stage choice, and any transition, window or decided choice. Only
-ADV_MAINMENU's ctor reads host+0x10/+0x0C (RE 2026-12-13).
-In a stage (stage_language.cpp): OnLangChange at once; every language's game_disp<team><lang>.one has
-the same textures, so the texture hook draws each one of the stage's language as the same-named one
-of the new language (map by texel hash, built off-thread) with its HD word on top; g_game_language
-(HD words, the pause's Options word, set again under the PC menu) follows once the map is in; the
-hints are reloaded between hints. Undone when the stage is left or its HUD loaded again.
-PC hexagon title: English cut from the disc's letters (HD from the pak); other languages the PC menu's
-own title (Opciones PC, PC-Einstellungen...) drawn with MakeTitle (Windows; Linux keeps English).
+screen ran in the last 30 s) is taken over instead and saved to the ini. Changes from the PC menu
+apply on the next start, like before (the game only reloads its texts when it changes it itself).
 ```
 
 ## main stack sampler

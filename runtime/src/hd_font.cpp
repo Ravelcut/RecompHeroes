@@ -1,5 +1,5 @@
 // HD font: text atlas cells recognised against reference letters and redrawn at 4x with Nunito.
-// Notas: docs/notas_codigo.md#hd-font
+// Notas: docs/notas_codigo.md#hd_font
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -36,6 +36,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "bytes.h"
 #include "platform.h"
 #include "runtime.h"
 
@@ -349,11 +350,8 @@ bool TtLoad(TtFont& f) {
     return !f.bytes.empty() && stbtt_InitFont(&f.info, f.bytes.data(), stbtt_GetFontOffsetForIndex(f.bytes.data(), 0)) != 0;
 }
 
-// Liberation Sans as Arial vertically (font units, both 2048 per em): Arial's capitals and digits
-// are 1466 tall, Liberation's 1409; Arial's ascenders (b d l ...) end at that same 1466, Liberation's
-// at 1484. Without this I and l, which Arial draws the same height (the game's l / I cells look
-// alike too), differ by a pixel and the game's I came out as l ("lnicio"); Liberation's t, shorter
-// against the cap height than Arial's 1409, came out as f or not at all.
+// Liberation Sans scaled to Arial's vertical metrics (I / l / t recognition).
+// Notas: docs/notas_codigo.md#hd_font-liberation-as-arial
 float ArialY(float y, int cp, float yMax) {
     const bool upper = (cp >= '0' && cp <= '9') || (cp >= 'A' && cp <= 'Z') || (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) ||
                        cp == 0x152 || cp == 0x20AC;
@@ -1073,13 +1071,8 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
         return p[3] != 0 && (std::abs(p[0] - p[1]) > 8 || std::abs(p[1] - p[2]) > 8);
     };
     std::lock_guard lock(g_mutex);
-    // gxcore asks twice per new atlas (test with hd4x null, then draw): the cell classification of
-    // the test is kept and reused by the draw when the texels are the same (it was half the cost).
-    // The game fills the cells in reading order (21 per row) with the distinct letters of its text
-    // and leaves the rest of the buffer as it was: after a stage that is stale memory, coloured noise
-    // in hundreds of cells, never sampled ("Continue without saving" on leaving a stage, #90). A
-    // leading run of letters (empty cells allowed) is enough then; the noise after it is copied
-    // as it is, at 4x, without the smoothing.
+    // Classification cached between the test and the draw; stale cells after the letters copied as they are.
+    // Notas: docs/notas_codigo.md#hd_font-atlas-classification
     struct Cell {
         int16_t cx, cy, bw, bh;
         int code, x0, x1;
@@ -1194,11 +1187,8 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
     const bool strict = s_strict;
     const int letters = s_letters, cells = s_count, lead = s_lead;
     const bool mostly = strict || (letters >= 4 && letters * 3 >= cells);
-    // Otherwise the atlas must start with a run of letters at the first cell, where the game puts
-    // the first one. Letters after a cell that is not one are still a real text atlas with odd
-    // cells ("Save successful" in Options, file select): it used to stay original whole. Cells up
-    // to the last letter found are smoothed, the rest (stale memory the game does not sample)
-    // copied 4x.
+    // Otherwise: a leading run of letters; cells past the last letter are copied 4x unsmoothed.
+    // Notas: docs/notas_codigo.md#hd_font-leading-letters
     const bool ok = strict ? letters > 0 : mostly || (s_lead0 && lead >= 3);
     size_t last_letter = 0;
     for (size_t i = 0; i < s_cells.size(); ++i)
@@ -1326,16 +1316,15 @@ uint64_t KnownSig() {
     return h;
 }
 
-uint32_t Rd32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 
 void LoadKnown() {
     std::vector<uint8_t> f;
     if (!CacheRead("hd_font_letters.bin", f) || f.size() < 20 || std::memcmp(f.data(), "SHFL", 4) != 0 ||
-        Rd32(&f[4]) != kKnownVersion)
+        Le32(&f[4]) != kKnownVersion)
         return;
     uint64_t sig = 0;
     std::memcpy(&sig, &f[8], 8);
-    const size_t n = Rd32(&f[16]);
+    const size_t n = Le32(&f[16]);
     if (sig != KnownSig() || f.size() < 20 + n * kKnownRec) {
         Log("hd font: hd_font_letters.bin de otra versión, se ignora");
         return;
@@ -1349,7 +1338,7 @@ void LoadKnown() {
             int16_t x0 = 0, x1 = 0;
             std::memcpy(&x0, r + kKnownKey + 4, 2);
             std::memcpy(&x1, r + kKnownKey + 6, 2);
-            const int code = int32_t(Rd32(r + kKnownKey));
+            const int code = int32_t(Le32(r + kKnownKey));
             if (!g_known.emplace(std::string(reinterpret_cast<const char*>(r), kKnownKey), std::array<int, 3>{code, x0, x1})
                      .second)
                 continue;

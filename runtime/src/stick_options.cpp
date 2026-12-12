@@ -1,5 +1,5 @@
 // Controles: stick dead zones and camera inversion (aurora radial dead zone, game clamp kept).
-// Notas: docs/notas_codigo.md#stick-options
+// Notas: docs/notas_codigo.md#stick_options
 #include <dolphin/pad.h>
 
 #include <algorithm>

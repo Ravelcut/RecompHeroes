@@ -172,16 +172,8 @@ const wgpu::BindGroupLayout& texture_bind_group_layout(uint32_t used_mask = 1u) 
   return s_layouts[used_mask];
 }
 
-// Guest-identity texture cache (S13 A3). Keyed by the texture's guest identity
-// AND the TLUT identity it indexes: the same CI image bytes re-palettized to a
-// different TLUT decode to different pixels, so the palette address/format/
-// entries are part of the key. 63/Mfin adds `content_hash` (xxh3 of the actual
-// source texels + TLUT): the live game reuses one guest texture-buffer address
-// for different images across screens (stadium select overwrites the captain
-// art) and streams movie frames through a single buffer, so identity alone would
-// bind the stale decode. Hashing the content makes a content change under an
-// unchanged identity a distinct entry (Dolphin/Aurora texel-hash model). Static
-// replay fixtures never rewrite an address, so the no-reconvert property holds.
+// Texture cache key: guest identity + TLUT + content hash (buffers are reused for other images).
+// Notas: docs/notas_codigo.md#gxcore_draw-texture-cache-key
 struct TextureKey {
   uint32_t address;
   uint32_t size;
@@ -209,20 +201,9 @@ uint32_t g_texPerfCount = 0;
 double g_texGenMs = 0.0;
 uint32_t g_texGenCount = 0;
 uint64_t g_texGenBytes = 0;  // their extra levels, RGBA8
-// address -> the keys cached at that guest address (newest last). When new content arrives at an
-// address (movie streaming, screen transitions), the oldest entry for that address is evicted so
-// the content-hashed cache stays bounded to a few live entries per buffer instead of accumulating
-// every historical frame. A few, not one: animated textures cycle a handful of contents through
-// one buffer, and a single slot made them decode again every frame (stage water, 2x per frame).
-// Small textures (16 KB or less: animated water/shadow frames) keep a longer history.
-// Retired decoded textures, reused for new content of the same size. Some textures get new texels
-// (or a new palette) every frame (Ocean Palace: a 64x64 I8 water map and an 8x8 C8 HUD element):
-// each new content used to create a texture, a view and a bind group, Dawn calls that take the
-// device lock, which the render worker holds while it submits and presents (2+ ms of waiting per
-// game frame with interpolation on). A reused texture keeps its view, so its bind group is found in
-// the cache. Reuse only once no draw of the current or the previous game frame binds it (interp
-// in-between presents replay the current game frame's draws); the new texels are uploaded in this
-// frame's packet, ordered after every earlier frame's draws. SH_TEX_RECYCLE=0 turns it off.
+// Per-address history (bounded), and retired textures reused for same-size new content
+// (SH_TEX_RECYCLE=0 off).
+// Notas: docs/notas_codigo.md#gxcore_draw-texture-eviction-and-recycling
 uint64_t g_texSeq = 0;  // game frames (interpolation's in-between presents do not count)
 constexpr uint64_t kTexRecycleAge = 3;
 const bool g_texRecycleOn = [] {
@@ -775,13 +756,8 @@ void create_pipeline_async(const PipelineConfig& config, std::function<void(wgpu
   });
 }
 
-// Encoder state of the current render pass (render worker thread), so that render() skips the
-// calls that would set what is already set: Dawn validates and records every call, and a frame
-// re-encodes ~400-2000 draws per present (each in-between present of interpolation too). The
-// geometry buffers are bound once per pass and the draw's place in them is given as first index /
-// base vertex (same vertices fetched; the shaders do not read vertex_index). reset_render_state()
-// at each pass start and after any draw of another renderer (they set their own state).
-// SH_ENCODE_DEDUP=0: one call per binding as before (comparison).
+// Render pass encoder state: skip calls that set what is already set (SH_ENCODE_DEDUP=0 off).
+// Notas: docs/notas_codigo.md#gxcore_draw-encoder-dedup
 namespace {
 struct EncState {
   const void* vbuf = nullptr;
@@ -939,21 +915,11 @@ void reset_texture_cache() {
 
 const TextureCacheStats& texture_cache_stats() { return g_textureCacheStats; }
 
-// Resolve the current EFB region into a texture the guest-identity path can bind
-// later, keyed by the copy's destination address (63/S16). Mirrors aurora
-// lib/dolphin/gx/GXFrameBuffer.cpp copy_tex on the same substrate: map the EFB
-// source rect through the logical->render scaling, allocate (or reuse) a resolve
-// target, then gfx::resolve_pass — which converts per format (tex_copy_conv,
-// incl. depth targets) and optionally clears the EFB to the game's copy-clear
-// color/Z afterwards. The bound draw's geometry is already in the pass (the
-// sink flushed the pending draw before firing this).
+// EFB copy into a texture keyed by its destination address (as aurora copy_tex).
+// Notas: docs/notas_codigo.md#gxcore_draw-efb-copy
 void copy_efb_to_texture(const gxc::EfbCopyCommand& cmd) {
-  // Mirror the copy-clear color/Z (BP 0x4F-0x51 at this copy) into the gx
-  // state GXSetCopyClear would have written: begin_frame's pass-0 EFB clear
-  // reads g_gxState.clearColor/clearDepth, and in gxcore mode the live gx
-  // layer that normally maintains them is bypassed. Without this every frame
-  // cleared to the default alpha=1 and e.g. the Strikers shadow-grab alpha
-  // background inverted (glxSwap display-copy clears to {0,0,0,0}).
+  // Mirror the copy-clear colour / Z into g_gxState (begin_frame clears with it).
+  // Notas: docs/notas_codigo.md#gxcore_draw-copy-clear
   gx::g_gxState.clearColor = {
       static_cast<float>(cmd.clear_r) / 255.f,
       static_cast<float>(cmd.clear_g) / 255.f,
@@ -1074,17 +1040,9 @@ static void draw_top_note(const gxc::DrawPlan& plan) {
                      plan.ui_2d});
 }
 
-// Persistent geometry cache. ~90% of a frame's draws carry the same final vertex/index bytes as a
-// draw of the previous frame (static level geometry: only the matrices, separate uniforms, move).
-// Such a draw is uploaded once and then drawn from g_geomVertexBuffer/g_geomIndexBuffer: the
-// per-frame staging traffic drops to the bytes that really changed. Keyed by the exact bytes, so a
-// hit draws precisely what an upload would have. Entries go in only on their second consecutive
-// frame (one-off and CPU-skinned geometry stays out). The buffers are two halves used as
-// generations: entries of the current and the previous generation are valid; when the current
-// half fills, the next frame starts a new generation over the oldest half (its entries die; live
-// previous-generation hits are copied forward). Cache copies are encoded at frame end, after the
-// frame's passes, so a region is never rewritten under a draw of the frame that reads it.
-// SH_GEOM_CACHE=0 turns it off.
+// Persistent geometry cache: draws with the same bytes as last frame are drawn from GPU buffers
+// (two generations). SH_GEOM_CACHE=0 off.
+// Notas: docs/notas_codigo.md#gxcore_draw-geometry-cache
 namespace {
 struct GeomEntry {
   uint32_t v, i;          // absolute offsets in the cache buffers
@@ -1232,12 +1190,8 @@ uint32_t mip_levels_of(uint32_t mode0, uint32_t mode1) {
   return std::min(((mode1 >> 8) & 0xFFu) / 16u + 1u, 11u);
 }
 
-// Anisotropic filtering extras (smooth filter, anisotropy > 1, 3D draws): a single-level texture gets a
-// mip chain of its own at its first decode, so distant and grazing surfaces filter instead of shimmering
-// (half the stage textures of Rail Canyon, Frog Forest, Lost Jungle and the special stages have none),
-// and the sampler uses mips and AF under any GX min filter. Original (anisotropy 1): the game's own
-// filtering (its 4x on the stage floors); No (0): no AF at all, not even the game's.
-// SH_AF_OLD=1 (A/B tests): the filtering before these extras and before the game's own 4x.
+// AF extras: own mip chain for single-level textures, mips + AF on any min filter. SH_AF_OLD=1: before.
+// Notas: docs/notas_codigo.md#gxcore_draw-anisotropic-extras
 const bool g_afOld = std::getenv("SH_AF_OLD") != nullptr;
 bool af_world(const gxc::DrawPlan& plan) {
   return gxc::g_texture_smooth && gxc::g_texture_anisotropy > 1u && !plan.ui_2d && !g_afOld;
@@ -1457,12 +1411,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     const float oz = plan.viewport[5];
     const float width = sx * 2.0f;
     const float height = -sy * 2.0f;
-    // Upscaled rendering samples sub-pixels the console never does: the game's
-    // 2D starts half a pixel in (RenderWare style), which at 1x still covers
-    // pixel 0 but leaves the first upscaled row/column empty. Shift by
-    // 0.5 - 0.5/scale so the first render pixel center lands on that edge
-    // (zero at native 640x480). Each axis on its own: 16:9 at 1x is 853x480,
-    // wider only (the left render column stayed empty: white line).
+    // Upscaled 2D: shift by 0.5 - 0.5/scale per axis so the game's half-pixel start covers the edge.
+    // Notas: docs/notas_codigo.md#gxcore_draw-2d-half-pixel-shift
     float shiftX = 0.f, shiftY = 0.f;
     {
       const auto [lw, lh] = gx::logical_fb_size();

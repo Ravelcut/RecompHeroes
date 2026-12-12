@@ -1597,12 +1597,8 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     }
   }
 
-  // Lighting uniforms (S15): 8 XF lights + 4 material/ambient registers. Light
-  // words (gx_recomp.h): [3]=RGBA8 color, [4..6]=cosatt, [7..9]=distatt,
-  // [10..12]=pos, [13..15]=dir (f32 bit patterns). Lights are read only when a
-  // light is enabled (lit_valid); the material registers are read by any channel
-  // taking the full path (register material/ambient or lighting). Both are left
-  // zero otherwise — the WGSL for such a draw never references them.
+  // Lighting uniforms: 8 XF lights + material / ambient registers, read only when used.
+  // Notas: docs/notas_codigo.md#gxcore-lighting-uniforms
   auto unpack_rgba8 = [](std::uint32_t col, std::int32_t out[4]) {
     out[0] = static_cast<std::int32_t>((col >> 24) & 0xFFu);
     out[1] = static_cast<std::int32_t>((col >> 16) & 0xFFu);
@@ -1770,12 +1766,8 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     *a = (rq - lq) / (rp - lp);
     *b = lq - *a * lp;
   };
-  // Full-screen 640x480 art (boot logos, drawn as a flat perspective plane) keeps its 4:3 size,
-  // centred, its edge columns continued to the window edges (see still_full below).
-  // FMV frames (512x512 RGBA8) are zoomed to fill the window with their aspect kept
-  // (a little is cropped top/bottom) instead of being stretched.
-  // A 4:3 video with side bars: 1 logical pixel wider per side, under the bars. Its edge column
-  // is otherwise only partly covered and shows the white EFB clear (1x: 853x480 target).
+  // Full-screen 640x480 art stays 4:3 with edges continued; FMV frames zoomed to fill (aspect kept).
+  // Notas: docs/notas_codigo.md#gxcore-full-screen-art-and-fmv
   constexpr float kMovieOverscan = 1.f + 2.f / 640.f;
   const bool still_tex = draw.texture.width == 640u && draw.texture.height == 480u;
   const bool picture_tex = (draw.texture.width == 512u || draw.texture.width == 1024u) &&
@@ -1859,13 +1851,9 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
          draw.viewport[0] * 2.f >= g_perspective_min_width) &&
         bp_valid_[0x40] && (bp_regs_[0x40] & 0x11u) == 0x11u)
       ++g_world_draw_count;
-    // HUD in widescreen: this game draws its HUD and menus in perspective on a flat plane
-    // close to the camera (all vertices at one view z, z func ALWAYS): mapped like 2D above.
-    // With g_hud_widescreen (in levels), elements in the left/right third that do not touch
-    // an edge are anchored to the window edges instead of the 4:3 area.
-    // Text sheet glyphs (C4/C8 square 256/512) on one flat plane close to the camera: the subtitles
-    // of the in-engine cutscenes and the hints use z LEQUAL (the HUD path below needs ALWAYS) and were
-    // blended as 3D by frame interpolation, their letters jumbled in the in-between images (#96).
+    // Widescreen HUD (flat perspective plane, z ALWAYS) mapped like 2D; side elements anchored to the
+    // edges in levels. Text sheets on a flat plane (LEQUAL) too (#96).
+    // Notas: docs/notas_codigo.md#gxcore-widescreen-hud
     if ((draw.texture.format == 8u || draw.texture.format == 9u) && draw.texture.width == draw.texture.height &&
         (draw.texture.width == 256u || draw.texture.width == 512u) && plan.vertex_count <= 64u) {
       float z0 = 1e9f, z1 = -1e9f;
@@ -1971,13 +1959,8 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
             touch_l && touch_r)
           s_title_frame = g_hud_frame;
         const bool title_screen = s_title_frame != ~0u && g_hud_frame - s_title_frame <= 1u;
-        // In levels (and their loading screen) side elements are anchored to the window
-        // edge without stretching, also panels touching one edge (loading screen side panels
-        // with zigzag borders, team emblems on them).
-        // Stage loading screen (a stage is active but no 3D world has been drawn lately): its
-        // layout stays 4:3 and centred (animated team emblems, zigzag panels, band tiles);
-        // panels touching one edge are continued to the window edge with their outermost
-        // texel column instead of being stretched or shifted.
+        // Levels: side elements anchored without stretching; stage loading screen stays 4:3, edges continued.
+        // Notas: docs/notas_codigo.md#gxcore-loading-screen-layout
         static std::uint32_t s_world_seen = 0;
         static auto s_world_time = std::chrono::steady_clock::now();
         const auto hud_now = std::chrono::steady_clock::now();
@@ -2825,13 +2808,8 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     }
   }
 
-  // Cached N/B/T fallback (Dolphin VertexLoaderManager normal_cache /
-  // ConstantManager cached_normal). Expose the incoming cross-draw cache in the
-  // uniform so a draw whose format omits an attribute reads the last-decoded
-  // vertex's value instead of a zero input (normalize(0) = NaN). Then, if THIS
-  // draw carried the attribute, advance the cache to its LAST vertex's raw
-  // object-space value (Dolphin writes the cache on the loader's m_remaining==0
-  // vertex). N/B/T are appended in the fixed vertex layout at these float slots.
+  // Cached N/B/T (as Dolphin): a draw lacking them reads the last decoded vertex's values.
+  // Notas: docs/notas_codigo.md#gxcore-cached-normals
   if (cached != nullptr) {
     // Only where the shader reads them (gxcore_shader: vsc.cached_* replaces a missing input):
     // a draw carrying the attribute keeps zeros, so consecutive draws of one model have equal

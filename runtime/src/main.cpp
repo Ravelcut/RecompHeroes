@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cwchar>
 #include <cstdlib>
+#include "bytes.h"
 #include "runtime.h"
 
 #include "ppc_config.h"
@@ -72,7 +73,6 @@ namespace {
 FILE* g_log = nullptr;
 std::mutex g_log_mutex;
 
-uint32_t Be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
 std::filesystem::path ExeDir() { return plat::ExeDir(); }
 
@@ -301,11 +301,8 @@ void LogThreadStack(unsigned long tid, const char* tag = "render", bool ours_onl
 extern "C" int __llvm_profile_write_file(void);
 #endif
 
-// Walks a suspended thread's stack with the OS unwind tables (no dbghelp, no allocation: StackWalk64
-// while the thread was suspended inside the heap or dbghelp could deadlock the sampler). Code without
-// unwind data (driver JIT, shader compilers) is taken for a leaf, which can lead the walk to a bad
-// stack address: the read faults are caught and the walk stops there (before, they killed the game
-// when the render thread was sampled in a level).
+// Walks a suspended thread's stack with the unwind tables; faulting reads end the walk.
+// Notas: docs/notas_codigo.md#main-stack-sampler
 static void SampleStack(CONTEXT ctx, DWORD64* pcs, int max) {
     __try {
         for (int n = 0; n < max && ctx.Rip != 0; ++n) {
@@ -710,12 +707,8 @@ static void LinuxWindowIdentity(AuroraBackendConfig& cfg) {
 }
 #endif
 
-// --precompile (started hidden by the launcher after installing): opens the renderer only, lets
-// the pipeline thread compile the bundled seed list (initial_pipeline_cache.db) into the GPU
-// shader cache, prints "done total" progress lines on stdout and exits. The first real launch
-// then loads the compiled shaders instead of building them while the menus wait.
-// RecompLauncher: pad mappings and the shader caches go in the game's folder too (cache/shaders),
-// with everything else the game writes (plat::ExeDir). Otherwise aurora's own places.
+// --precompile: compile the bundled pipeline list and exit. RecompLauncher: caches in the game folder.
+// Notas: docs/notas_codigo.md#main-precompile-and-launcher-paths
 static void LauncherPaths(AuroraBackendConfig& cfg) {
     static std::string user, cache;
     const std::filesystem::path data = plat::LauncherGameDir();

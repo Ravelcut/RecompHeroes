@@ -1,5 +1,5 @@
 // HD dialog letters for atlases the texture pack lacks: cells matched against the pack's letters.
-// Notas: docs/notas_codigo.md#hd-text
+// Notas: docs/notas_codigo.md#hd_text
 #include "runtime.h"
 
 #include <algorithm>

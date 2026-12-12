@@ -1,4 +1,5 @@
 // GDI+-like drawing for the Linux launcher / update window (ui_posix.h).
+#include "bytes.h"
 #include "ui_posix.h"
 
 #include "imgui.h"
@@ -17,8 +18,6 @@ constexpr float kPi = 3.14159265358979f;
 
 ImU32 Col(Color c) { return IM_COL32(c.r, c.g, c.b, c.a); }
 
-uint16_t Be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
-uint32_t Be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 
 // (hhea ascender - descender) / unitsPerEm: ImGui sizes a font by that height, GDI+ by the em.
 float EmToPixelHeight(const std::vector<uint8_t>& ttf) {

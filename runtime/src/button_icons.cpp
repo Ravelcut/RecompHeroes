@@ -1,6 +1,6 @@
 // Controller button icons: GameCube prompts (by texture hash) swapped for Xbox / PlayStation ones,
 // drawn at 4x (GDI+ on Windows, own rasterizer on Linux).
-// Notas: docs/notas_codigo.md#button-icons
+// Notas: docs/notas_codigo.md#button_icons
 #include "runtime.h"
 
 #ifdef _WIN32

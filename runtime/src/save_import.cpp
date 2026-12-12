@@ -1,6 +1,6 @@
 // Import G9SE/8P saves from Dolphin (import/ folder or, once, Dolphin's own folders) into slot A.
 // Card backed up first; unreadable cards never touched.
-// Notas: docs/notas_codigo.md#save-import
+// Notas: docs/notas_codigo.md#save_import
 #include <algorithm>
 #include <cctype>
 #include <chrono>

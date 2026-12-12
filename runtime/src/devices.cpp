@@ -207,12 +207,8 @@ static bool AutoStick(int& x, int& y, int& cx, int& cy, int port = 0) {
 // Ports with a controller, from the last latch (SiTransfer answers type queries from it: no extra
 // host pad read per SI command).
 static uint32_t g_connected_mask = 1u;
-// Ports whose SI input buffer holds this retrace's latch. The real SI polls twice per field
-// (SIPOLL Y = 2), so a second PADRead later in the frame finds fresh data (RDST). In 2P the game
-// (30 FPS) calls PADRead twice ~1 ms apart: on the GC the slow CPU spaced them past the next poll;
-// here the second one found RDST clear -> PAD_ERR_TRANSFER with zeroed buttons, and every held
-// button turned into a new press each frame (jump repeating). A status read re-arms RDST for a
-// latched port whose data the game already took (same data, as a poll in between would give).
+// SI latch: a second PADRead in the same retrace gets the same data (2P held buttons, no repeats).
+// Notas: docs/notas_codigo.md#devices-si-latch
 static uint32_t g_si_latched = 0;
 // SH_PAD_TRACE=1: logs the game's PADStatus (button/err of ports 1-2, DOL 0x8029C1D4; port 1's sticks
 // after the game's PADClamp) when it changes, and how many times the game read each port's SI buffer
@@ -970,9 +966,18 @@ void SignalPeToken(uint16_t token) {
     RaiseIrq();
 }
 
-// Tags the following draws as playable-character ones: XF 0x104F (reserved, unused by GX, inside the
-// register window the renderer snapshots per draw) = 1 / 0. Only into the live FIFO, never into a
-// display list being built.
+// XF 0x104F = playable-character draws; XF 0x104E = depth bias (float bits). Live FIFO only.
+// Notas: docs/notas_codigo.md#devices-xf-tags
+void GxDepthBias(float ndc) {
+    if (!FifoLinked())
+        return;
+    uint32_t bits;
+    std::memcpy(&bits, &ndc, 4);
+    GatherWrite(0x10, 1);
+    GatherWrite(0x104Eu, 4);
+    GatherWrite(bits, 4);
+}
+
 void GxTagPlayer(bool on) {
     if (!FifoLinked())
         return;

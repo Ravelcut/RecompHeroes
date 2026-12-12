@@ -1,6 +1,6 @@
 // Pause menu with an Options line (fn_80019BFC wrap, four lines); "Options" word and taller box
 // built from the disc's pause textures.
-// Notas: docs/notas_codigo.md#pause-options
+// Notas: docs/notas_codigo.md#pause_options
 
 #include <algorithm>
 #include <cstdint>

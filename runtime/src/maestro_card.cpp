@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "bytes.h"
 #include "native_menu.h"
 
 namespace sh::menu {
@@ -37,9 +38,6 @@ constexpr size_t kMtxSize = 12 + 12 + 48 + 4;  // 0xD header, 0x1 header, f32[12
 constexpr size_t kMtxPos = 24 + 9 * 4;         // f32 pos.x, pos.y
 constexpr int kNumLabels = 5;
 
-uint32_t Rd32(const uint8_t* p) {
-    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
-}
 void Wr32(uint8_t* p, uint32_t v) {
     p[0] = uint8_t(v);
     p[1] = uint8_t(v >> 8);
@@ -96,8 +94,8 @@ void Serialize(const Item& it, std::vector<uint8_t>& o) {
 }
 
 void Move(std::array<uint8_t, kMtxSize>& m, float dx, float dy) {
-    float x = std::bit_cast<float>(Rd32(&m[kMtxPos]));
-    float y = std::bit_cast<float>(Rd32(&m[kMtxPos + 4]));
+    float x = std::bit_cast<float>(Le32(&m[kMtxPos]));
+    float y = std::bit_cast<float>(Le32(&m[kMtxPos + 4]));
     x = x + dx;
     y = y + dy;
     Wr32(&m[kMtxPos], std::bit_cast<uint32_t>(x));
@@ -188,7 +186,7 @@ struct Reader {
     }
     uint32_t U() {
         if (!Need(4)) return 0;
-        uint32_t v = Rd32(b + p);
+        uint32_t v = Le32(b + p);
         p += 4;
         return v;
     }
@@ -471,7 +469,7 @@ size_t AddCard(uint8_t* buf, size_t size, size_t cap, const CardSpec& spec, std:
     auto clone = [&](int32_t src, uint32_t new_rep, const char* tex) -> const char* {
         const Child& c = s.children[size_t(src)];
         std::set<uint32_t> used;
-        for (size_t at : c.shapes) used.insert(Rd32(buf + at));
+        for (size_t at : c.shapes) used.insert(Le32(buf + at));
         if (used.size() != 1) return "card object without a single rep";
         uint32_t rep = *used.begin();
         if (rep >= uint32_t(nrep) || s.reps[rep].names.empty()) return "card rep without texture";
@@ -507,7 +505,7 @@ size_t AddCard(uint8_t* buf, size_t size, size_t cap, const CardSpec& spec, std:
     for (int32_t k = 0; k <= f0; k++) Apply(st, A.frames[size_t(k)].items);
     auto lit_it = st.find(lit);
     if (lit_it == st.end() || !(lit_it->second.mask & 8)) return Fail(err, "lit card has no depth");
-    const int32_t lit_depth = int32_t(Rd32(&lit_it->second.show[4]));
+    const int32_t lit_depth = int32_t(Le32(&lit_it->second.show[4]));
 
     // twins in the existing frames
     std::vector<std::vector<Item>> added(static_cast<size_t>(nfr));
@@ -566,8 +564,8 @@ size_t AddCard(uint8_t* buf, size_t size, size_t cap, const CardSpec& spec, std:
         } else if (drop.count(o)) {
             auto ci = cst.find(o);
             want = Item{};
-            if (ci != cst.end() && (ci->second.mask & 8) && Rd32(&ci->second.show[0]) != 0)
-                want = ShowItem(o, 0, int32_t(Rd32(&ci->second.show[4])));
+            if (ci != cst.end() && (ci->second.mask & 8) && Le32(&ci->second.show[0]) != 0)
+                want = ShowItem(o, 0, int32_t(Le32(&ci->second.show[4])));
         }
         auto ci = cst.find(o);
         const Item have = ci != cst.end() ? ci->second : Item{};
@@ -643,11 +641,11 @@ size_t AddCard(uint8_t* buf, size_t size, size_t cap, const CardSpec& spec, std:
     }
     frames_delta += int64_t(new_frames.size());
     pat.emplace_back(s.nlabels_at, uint32_t(s.labels.size() + kNumLabels));
-    pat.emplace_back(s.scene_size_at, Rd32(buf + s.scene_size_at) + uint32_t(new_reps.size() + new_children.size()));
+    pat.emplace_back(s.scene_size_at, Le32(buf + s.scene_size_at) + uint32_t(new_reps.size() + new_children.size()));
     pat.emplace_back(s.nchildren_at, uint32_t(nch + 2));
     pat.emplace_back(s.nreps_at, uint32_t(nrep + 2));
     pat.emplace_back(A.ncels_at, uint32_t(nfr + len));
-    pat.emplace_back(A.size_at, uint32_t(int64_t(Rd32(buf + A.size_at)) + size_delta));
+    pat.emplace_back(A.size_at, uint32_t(int64_t(Le32(buf + A.size_at)) + size_delta));
     pat.emplace_back(A.nframes_at, uint32_t(nfr + len));
     ins.push_back({s.labels_end, 0, std::move(new_labels)});
     ins.push_back({s.reps_end, 0, std::move(new_reps)});
@@ -670,7 +668,7 @@ size_t AddCard(uint8_t* buf, size_t size, size_t cap, const CardSpec& spec, std:
     ins.push_back({s.end, 2, std::move(new_anims)});
     int64_t total = 0;
     for (const Insert& i : ins) total += int64_t(i.bytes.size());
-    pat.emplace_back(4, uint32_t(int64_t(Rd32(buf + 4)) + total - (frames_delta - size_delta)));
+    pat.emplace_back(4, uint32_t(int64_t(Le32(buf + 4)) + total - (frames_delta - size_delta)));
 
     const size_t out_size = size + size_t(total);
     if (out_size > cap) return Fail(err, "buffer too small");

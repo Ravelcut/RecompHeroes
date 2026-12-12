@@ -1,5 +1,5 @@
 // Words in the game's title font for the PC menu: letters cut from the disc's title textures.
-// Notas: docs/notas_codigo.md#menu-title-font
+// Notas: docs/notas_codigo.md#menu_title_font
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

@@ -320,12 +320,8 @@ int ModsNeedRestart() {
     return 0;
 }
 
-// ---- Gecko codes ----
-// Dolphin game ini files inside a mod (any *.ini with a [Gecko] section, e.g. GameSettings\G9SE8P.ini).
-// Codes listed under [Gecko_Enabled] run; with no such section every code of the file runs.
-// They are applied once per retrace on the game thread, like Dolphin. Memory writes and
-// conditions work; code patches (writes into the executable's code, C2 assembly inserts) cannot:
-// the game's code is recompiled to native code and never read back from memory.
+// ---- Gecko codes from mod ini files ([Gecko_Enabled]); memory writes only, no code patches ----
+// Notas: docs/notas_codigo.md#mods-gecko-codes
 namespace {
 
 struct GeckoCode {

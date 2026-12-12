@@ -1,5 +1,6 @@
 // Disc reads served from the exported game/ directory: disc offsets are mapped back to the
 // files they came from through the disc's own FST (game/sys/fst.bin).
+#include "bytes.h"
 #include "runtime.h"
 
 #include <algorithm>
@@ -39,7 +40,6 @@ std::list<OpenFile> g_open;  // LRU of open handles
 // FST names are Shift-JIS; the exporter wrote them as Unicode file names.
 std::filesystem::path FstName(const std::string& name) { return plat::FstName(name); }
 
-uint32_t Be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
 bool ReadAll(const std::filesystem::path& path, std::vector<uint8_t>* out) {
     std::ifstream f(path, std::ios::binary);

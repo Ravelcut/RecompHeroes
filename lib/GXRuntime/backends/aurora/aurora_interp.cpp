@@ -1,18 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Frame interpolation (more than 60 FPS without touching the game's 60 Hz logic).
-//
-// The game logic stays tied to its 60 Hz retrace. Instead of drawing each game frame once, the
-// render thread records the frame's draws (gxcore DrawPlans) and EFB copies, pairs every draw with
-// the same draw of the previous game frame, and presents extra frames in between: each paired
-// draw's matrices (camera and object: modelview, normal, projection, texture and skinning
-// matrices, light positions) are blended from the previous frame to the latest. The picture is
-// one game frame behind (it shows the path from frame N-1 to N while N+1 is being made).
-//
-// Pairing: a key from the draw's textures, vertex/index counts and a sample of its object-space
-// vertices (identical between frames for rigid models); draws sharing a key (rings, clones) pair
-// with the previous draw nearest in view space. Unpaired draws, 2D/HUD draws and the special
-// passes (subtitles, PC hexagon) are drawn as in the latest frame. Jumps (camera cuts, teleports)
-// are drawn without blending.
+// Frame interpolation: in-between presents blend each draw's matrices from the previous game frame
+// (one frame behind). Draws paired by a texture / count / vertex-sample key.
+// Notas: docs/notas_codigo.md#aurora_interp
 #include "aurora_backend_private.h"
 
 #include <aurora/aurora.h>
@@ -753,13 +742,8 @@ void pair_frames() {
             continue;
         float t[3];
         translation(e.pose, t);
-        // The candidates exactly there first (positions only); the vertices are compared only when
-        // there are several (a single one is taken whatever its vertices: same result, without the
-        // scattered vertex reads).
-        // The first one there with the same vertex fingerprint is taken at once: the same sampled
-        // positions (vert_dist 0, what the pick below looks for first), known from the fingerprints
-        // alone. Before, every draw went on through its key's other candidates (some 30 a draw,
-        // about 2000 draws a frame) and then read both draws' vertices to confirm it.
+        // Exact-position candidates first; same vertex fingerprint wins at once.
+        // Notas: docs/notas_codigo.md#aurora_interp-exact-candidates
         static std::vector<int> exact;
         exact.clear();
         int scanned = 0, hit = -1;
@@ -820,12 +804,8 @@ void pair_frames() {
             continue;
         float t[3];
         translation(e.pose, t);
-        // Nearest previous draw, preferring one turned the same way. A pair of mirrored pieces a
-        // unit apart (a character's two pupils: same mesh and texture) crossed over when the
-        // character moved against the camera's motion: each eye took the other's previous draw,
-        // the mirror made both jumps, and unpaired they moved by the camera alone while the head
-        // blended with its own motion: pupils behind the eye whites for whole shots (event 207,
-        // Amy after the cut from Cream).
+        // Nearest previous draw, preferring the same orientation (mirrored pupils swapped otherwise).
+        // Notas: docs/notas_codigo.md#aurora_interp-mirrored-pieces
         int best = -1, best_ok = -1, twin = -1;
         float best_d = 0.f, best_ok_d = 0.f;
         int scanned = 0;
@@ -997,14 +977,8 @@ void pair_frames() {
                 }
             return m;
         };
-        // Pieces with no source at all join their object's too: the borrowing above needs the normal
-        // matrix equal as well, and unlit pieces keep a stale one (Casino Park, Bingo Highway, Egg
-        // Fleet: thousands of pieces a minute moved by the camera only, apart from their object).
-        // The source is the one most of the object agrees on (votes weighted by vertex count; the
-        // best fit only breaks ties). Taking the best fit alone picked the least motion: for a
-        // running character a mispaired piece standing still, so its head blended from there while
-        // its eyes (other bones) kept their own motion, and the pupils sank behind the eye whites
-        // in the in-between images (white eyes, 0.9.0).
+        // Unsourced pieces take the source most of their object agrees on (vertex-weighted vote).
+        // Notas: docs/notas_codigo.md#aurora_interp-object-vote
         struct Vote {
             std::uint64_t group;
             int src;
@@ -1954,22 +1928,9 @@ std::chrono::microseconds sub_us() { return std::chrono::microseconds(static_cas
 
 }  // namespace
 
-// The presents a second really used. Linux: never more than the display's refresh. Interpolation
-// forces FIFO vsync, so the display takes at most one image per refresh; asking more (240 on a 180 Hz
-// screen) gave cadence k = 4 at 180 presents/s: each game frame held 4 refreshes (22 ms) and every
-// 4th frame skipped to catch up, the picture running at 3/4 speed with a jump (the "slow motion",
-// FPS counter stuck at 180). Limited, 240 on 180 Hz runs k = 3; on a 60 Hz screen interpolation is
-// off. Windows too (2026-12-07): with interpolation's forced vsync its presents stop at the refresh
-// as well (120 asked on a 59 Hz screen: 60 presents/s, the pace guard then cut to 60 after a few
-// seconds, "stuck at 60"). SH_INTERP_NOLIMIT=1: off.
-// Rates above the refresh (2026-12-08): with the user's vsync off and a non-blocking present mode
-// (mailbox, else immediate) the rate is kept, not limited: presents go out on the steady clock at the
-// asked rate (180 on a 59 or 144 Hz screen: 180 presents/s) and the display shows the latest at each
-// refresh, its blend matching the moment it was drawn (at most one present period, 5.6 ms at 180,
-// away from the refresh). Below the refresh the same (120 on 144 Hz: under FIFO the clock lost ticks).
-// FIFO + cadence stays for rates at the refresh (+-2; 180 on 180 Hz: mailbox there drifted against the
-// refreshes, an image dropped or shown twice now and then). With vsync on (or no such mode) the old
-// limit to the refresh applies.
+// Presents per second used: limited to the refresh under FIFO; above it with vsync off and
+// mailbox / immediate. SH_INTERP_NOLIMIT=1: no limit.
+// Notas: docs/notas_codigo.md#aurora_interp-present-rate
 void update_rate() {
     int r = g_req_rate;
     static const bool nolimit = std::getenv("SH_INTERP_NOLIMIT") != nullptr;
@@ -2008,16 +1969,8 @@ void pace_note(const char* fmt, double a, double b, double c) {
     g_note_ready.store(1, std::memory_order_release);
 }
 
-// Pace guard (#96, Steam Deck report: the cutscenes before a level out of step with their voices
-// above 60 FPS). Each in-between image draws the whole frame again. A GPU that cannot keep up holds
-// the render thread and the game thread waits for it: the game ran below its 60 Hz while the sound
-// kept real time (Linux, software GL, 120 asked: 22-62 presents/s and the game at ~30 frames/s; at 60
-// the same machine kept the game at full speed). And a display slower than the asked rate (refresh
-// unknown, e.g. Xvfb or a nested compositor) gives fewer presents than the cadence needs: frames cut,
-// the picture skipping. Judged once a second from the frames' arrival (stall-free seconds only):
-// the game under 54 frames/s for 3 seconds in a row turns interpolation off until the rate is asked
-// again (next level); presents under 90 % of the cadence's need for 2 seconds cap the rate at the
-// measured one (60 or less: off).
+// Pace guard (#96): if the game slows (GPU cannot keep up), lower the rate or turn interpolation off.
+// Notas: docs/notas_codigo.md#aurora_interp-pace-guard
 void pace_guard(Clock::time_point now) {
     static Clock::time_point s_t0{}, s_last{};
     static unsigned s_frames = 0, s_slow = 0, s_good = 0, s_warm = 0;
@@ -2075,15 +2028,9 @@ void pace_guard(Clock::time_point now) {
     }
     if (stall)  // a hitch (pipelines, disc) in this second: not judged
         return;
-    // No long locks (user 2026-12-08: "que nunca se bloquee abajo"; paused at 240, 66 presents/s
-    // capped it to 60 until the next level). Fewer presents than asked is not judged any more: they go
-    // out as the PC can (a paused or static picture gives fewer). Only the game slowing counts: under
-    // 54 frames/s for 5 seconds (not the first 5 after a load) lowers the rate by a quarter (not below
-    // 72); good seconds raise it again (a quarter of the asked rate every 2 s, up to the rate that
-    // slowed it only after 20 s). Still slow at 72: off, retried after 10 s (#96, a GPU that cannot
-    // draw the in-between frames). With vsync on no lower rate: under FIFO only the refresh paces
-    // right (0.9.5: 144 -> 108 on a 144 Hz screen, the picture falling apart; user 2026-12-09), so
-    // there it goes straight to off and retries.
+    // Under 54 frames/s for 5 s: rate down a quarter (min 72), back up on good seconds; still slow: off,
+    // retry after 10 s. Vsync on: straight to off.
+    // Notas: docs/notas_codigo.md#aurora_interp-pace-guard-rules
     if (fps < 54.0) {
         s_good = 0;
         if (++s_slow >= 5) {

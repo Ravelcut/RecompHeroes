@@ -131,11 +131,9 @@ namespace gxruntime::gxcore {
 extern float g_perspective_x_scale;
 }
 
-// RenderWare camera frustum (fn_8019C9DC builds it, then calls fn_80199E98 for the bounding
-// box of its 8 corners). In widescreen the renderer widens the horizontal field of view by
-// 1 / g_perspective_x_scale, so objects culled against the 4:3 frustum vanish at the sides:
-// widen the left/right planes (camera+0x94, 6 x {normal, dist, closest-corner bytes}) and
-// the corners (camera+0x124) by the same factor before the box is computed.
+// Widescreen: widen the camera frustum side planes and corners by 1 / g_perspective_x_scale
+// (fn_80199E98 hook) so objects at the sides are not culled.
+// Notas: docs/notas_codigo.md#hle-widescreen-frustum
 void hook_fn_80199E98(PPCContext& ctx, uint8_t* base) {
     if (ctx.lr != 0x8019CA28u)
         return;
@@ -300,12 +298,8 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     }
 }
 
-// The GP finishes instantly: raise PE "finish" (delivered once GXDrawDone re-enables interrupts).
-// Threaded GX: like the real GP, PE "finish"/token fire once the render thread has consumed
-// every command written so far (the game then reuses that memory). The game thread is not
-// blocked meanwhile: other guest threads (audio, streaming) keep running, as on hardware.
-// SH_FRAME_TRACE=<from_s>: frametrace.log, 10 s of frame events (ms after the frame's VI retrace):
-// where the game spends the time between the retrace and its GXCopyDisp (present).
+// PE finish / token fire once the render thread consumed the commands. SH_FRAME_TRACE: frametrace.log.
+// Notas: docs/notas_codigo.md#hle-pe-finish-and-frame-trace
 void FrameTrace(const char* what, unsigned arg) {
     static const char* e = std::getenv("SH_FRAME_TRACE");
     if (e == nullptr)
@@ -324,11 +318,8 @@ void FrameTrace(const char* what, unsigned arg) {
                  LastRetraceSteadyNs() / 1000000);
 }
 
-// 2P at 60 FPS (two_player_60, Otros; off = the console game). Split screen: the game manager
-// (fn_8001AB48) runs one world tick per viewport each frame (+0x264 = 2: 2 ChkController/PADRead)
-// and asks for each frame to stay 2 retraces (fn_801AD5E0(2)): 60 ticks/s shown at 30 FPS. On:
-// one retrace per frame and the tick loop stops after its first tick: 60 ticks/s at 60 FPS, the
-// same game speed. fn_800215A8 is called right after the loop's remaining count (+0x268) drops.
+// 2P at 60 FPS (Otros two_player_60): one retrace per frame, one world tick per frame.
+// Notas: docs/notas_codigo.md#hle-2p-at-60-fps
 void hook_fn_801AD5E0(PPCContext& ctx, uint8_t*) {
     if (sh::g_settings.two_player_60 && ctx.r[3] == 2u)
         ctx.r[3] = 1u;
@@ -422,13 +413,9 @@ void wrap_memset(PPCContext& ctx, uint8_t* base) {
     sub_80003100_orig(ctx, base);
 }
 
-// RenderWare draw-sync check (fn_801B2894(token) -> 1 once GXReadDrawSync has passed the token): its
-// callers spin on it before reusing memory the GPU may still read. Not passed yet: wait for the
-// render thread (IdleForGpu) before the caller asks again.
-// Two callers only look once and go on: the skin / morph instancer (fn_802267A4, return 0x802268B4)
-// builds a fresh vertex buffer when the GPU still reads the old one, and the retrace handler
-// (0x801ABB00) frees a frame-buffer slot on a later retrace. Sleeping there cost up to 0.25 ms per
-// animated model per viewport: in 2P with both teams in view the game frame went past 16.7 ms (#146).
+// Draw-sync check (fn_801B2894): wait for the render thread before the caller spins again, except
+// for the two callers that only look once (#146).
+// Notas: docs/notas_codigo.md#hle-draw-sync-wait
 PPC_EXTERN_FUNC(sub_801B2894_orig);
 void wrap_fn_801B2894(PPCContext& ctx, uint8_t* base) {
     const uint32_t ret = uint32_t(ctx.lr);
@@ -475,12 +462,9 @@ void wrap_fn_800813F4(PPCContext& ctx, uint8_t* base) { PlayerDisp<sub_800813F4_
 PPC_EXTERN_FUNC(sub_90005DA8_orig);
 void wrap_fn_1_5CBC(PPCContext& ctx, uint8_t* base) { PlayerDisp<sub_90005DA8_orig>(ctx, base); }
 
-// Team select characters (advertiseD adv_player): Disp (fn_1_5CBC) only draws the extra clumps
-// (eyelids and eyelashes at +0xEC, wings at +0xC4/+0xD8) once the frame counter at +0x194 (0 at
-// creation, +1 per Exec) passes 2, because the first updates still pose them wrong (Rouge's wings
-// open, away from her back), so a newly picked team shows Rouge without them for 2 frames. That is
-// the original game: kept by default. Nitpick option (nitpick_team_select): a new character's first
-// Exec (fn_1_5E8C) runs three times, so its first drawn frame is already the settled one.
+// Team select: Otros nitpick_team_select runs a new character's first Exec three times (no missing
+// wings / eyelids on its first frames). Off = the original.
+// Notas: docs/notas_codigo.md#hle-team-select-first-frames
 PPC_EXTERN_FUNC(sub_90005F78_orig);
 void wrap_fn_1_5E8C(PPCContext& ctx, uint8_t* base) {
     const uint32_t self = ctx.r[3];
@@ -520,12 +504,9 @@ void sh::NoteFrameDrawn() {
     g_drawn_since_tick = true;
 }
 
-// Loading without a picture: menu loads advance one step per game frame, and the game's
-// per-frame tick (fn_8001D718: perf, VIWaitForRetrace, pads) waits a VI retrace even when the
-// frame drew nothing, so on PC, with instant disc reads, title -> menus, file select and team
-// select froze 4-6 frames (~66-85 ms). A tick that follows an undrawn frame makes the next
-// retrace fire at once; drawn frames keep the real 60 Hz. (Also speeding CRI's file server,
-// adxm_fs_proc, measured worse.) SH_REAL_LOAD_PACING=1 keeps the console pacing.
+// Undrawn frames make the next retrace fire at once: no 4-6 frame freezes in menu loads.
+// SH_REAL_LOAD_PACING=1 keeps the console pacing.
+// Notas: docs/notas_codigo.md#hle-load-pacing
 void FrameTrace(const char* what, unsigned arg);
 static void FastUndrawnFrame(PPCContext& ctx) {
     static const bool off = std::getenv("SH_REAL_LOAD_PACING") != nullptr;
@@ -569,12 +550,8 @@ static void FastUndrawnFrame(PPCContext& ctx) {
     }
 }
 
-// CRI's file server (adxm_fs_proc: `while (act) { VIWaitForRetrace(); SVM_ExecSvrFs(); }`) streams the
-// boot's SH_VOICE_E.afs table one 2 KB sector per vsync (19 sectors, ~320 ms on the static logo screen)
-// while main polls GetDvdreadingStatus. The DVD read and its interrupt complete at once here, yet extra
-// SVM_ExecSvrFs / SVM_ExecSvrMwIdle passes in the same vsync (tried at VIWaitForRetrace / OSSuspendThread
-// entry with interrupts on, and inside OSSleepThread) issue no further read: the ADXSTM/ADXF chain only
-// moves on at the next vsync. Left at console pacing (2026-11-29, see PENDIENTES 35c).
+// CRI's file server stays at console pacing (one sector per vsync).
+// Notas: docs/notas_codigo.md#hle-cri-file-server-pacing
 
 void hook_OSSleepThread(PPCContext& ctx, uint8_t*) {
     FastUndrawnFrame(ctx);
