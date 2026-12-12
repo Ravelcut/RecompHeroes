@@ -45,7 +45,13 @@ void CpuSeconds(double& thread_s, double& process_s) {
 #endif
 }
 using Clock = std::chrono::steady_clock;
-constexpr double kSpikeMs = 25.0;
+// SH_PERF_SPIKE_MS=<ms>: hitch threshold (default 25); SH_PERF_SECONDS=1: a summary line for every
+// second (worst frame), not only the slow ones (A/B of menu transitions).
+const double kSpikeMs = [] {
+    const char* e = std::getenv("SH_PERF_SPIKE_MS");
+    return e != nullptr && std::atof(e) > 0 ? std::atof(e) : 25.0;
+}();
+const bool g_every_second = std::getenv("SH_PERF_SECONDS") != nullptr;
 const Clock::time_point g_t0 = Clock::now();
 std::mutex g_mu;
 FILE* g_file = nullptr;
@@ -94,7 +100,7 @@ void Track(Second& s, const char* who, double t, double ms, uint32_t pipes) {
         ++s.hitches;
     if (t - s.start >= 1.0) {
         const double fps = s.frames / (t - s.start);
-        if (fps < 58.0 || s.hitches > 0)
+        if (fps < 58.0 || s.hitches > 0 || g_every_second)
             Line("%8.2f %s seg: %.0f fps, peor %.1f ms, %d tirones, pipes %u | %s", t, who, fps, s.worst, s.hitches,
                  s.pipes, g_rel);
         s = Second{};
