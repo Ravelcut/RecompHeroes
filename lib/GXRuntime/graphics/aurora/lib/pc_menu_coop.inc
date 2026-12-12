@@ -582,9 +582,9 @@ void coop_body(ImDrawList* dl, const AuroraRecompMenu& m, const Layout& L, doubl
   }
   // Note under the rows.
   {
-    const char* note = g_coopStep >= 2 ? T("¡Listo!") : T("Cada jugador pulsa START en su mando, o Enter en el teclado.");
+    const char* note = g_coopStep >= 2 ? T("¡Listo!") : T("Cada jugador pulsa [START] en su mando, o [ENTER] en el teclado.");
     const float k = 1.3f * s;
-    const float tw = text_w(note, k);
-    text(dl, ImVec2((P(xa, 0).x + P(xb, 0).x - tw) * 0.5f, P(0, 742.f).y), k, rgba(225, 232, 255, 0.92f * cA), note);
+    const float tw = rich_w(note, k);
+    rich_text(dl, ImVec2((P(xa, 0).x + P(xb, 0).x - tw) * 0.5f, P(0, 742.f).y), k, rgba(225, 232, 255, 0.92f * cA), note);
   }
 }

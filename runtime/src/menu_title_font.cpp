@@ -10,6 +10,7 @@
 //
 // Prototype with the same algorithm (pixel for pixel): the A1 phase scripts (tfont.py, tword.py).
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -711,6 +712,73 @@ Glyph MakeSlash(const Alphabet& A) {
     return g;
 }
 
+// '?' (and '¿', the same turned round, down to the descender as in Spanish): a hook as thick as the
+// l's stem over a short stem and a round dot, cap height, filled and outlined as '/' is.
+Glyph MakeQuestion(const Alphabet& A, bool inverted) {
+    int sw = 5;
+    const auto l = A.g.find('l');
+    int x0, y0, x1, y1;
+    if (l != A.g.end() && FillBox(l->second, x0, y0, x1, y1))
+        sw = x1 - x0 + 1;
+    const int hgt = kCapH + 1, M = 5;
+    const int fw = std::max(sw * 2 + 4, (hgt * 3 + 2) / 5);  // fill width
+    const int w = fw + 2 * M + 1, h = hgt + 2 * M;
+    const float hs = sw * 0.5f, r = (fw - sw) * 0.5f;
+    const float cx = M + fw * 0.5f, cy = M + hs + r;
+    std::vector<std::pair<float, float>> line;  // the stroke's centre line
+    for (int i = 0; i <= 28; ++i) {
+        const float t = 3.35f - float(i) * (3.35f + 0.95f) / 28.f;  // from left of centre, over the top, to lower right
+        line.push_back({cx + r * std::cos(t), cy - r * std::sin(t)});
+    }
+    const float dot_r = sw * 0.62f, dot_y = M + hgt - dot_r;
+    line.push_back({cx, cy + r + hs * 0.6f});
+    line.push_back({cx, dot_y - dot_r - sw * 0.9f});
+    auto inside = [&](float x, float y) {
+        if ((x - cx) * (x - cx) + (y - dot_y) * (y - dot_y) <= dot_r * dot_r)
+            return true;
+        for (size_t i = 1; i < line.size(); ++i) {
+            const float ax = line[i - 1].first, ay = line[i - 1].second, bx = line[i].first, by = line[i].second;
+            const float dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+            const float t = len2 > 0.f ? std::clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0.f, 1.f) : 0.f;
+            const float ex = ax + dx * t - x, ey = ay + dy * t - y;
+            if (ex * ex + ey * ey <= hs * hs)
+                return true;
+        }
+        return false;
+    };
+    std::vector<int> cov(size_t(w) * h, 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int c = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++)
+                    c += inside(x + (2 * sx + 1) / 8.f, y + (2 * sy + 1) / 8.f) ? 1 : 0;
+            cov[inverted ? size_t(h - 1 - y) * w + (w - 1 - x) : size_t(y) * w + x] = c;
+        }
+    Glyph g(w, h);
+    // '¿' hangs from the x-height: its turned dot on top, its hook below the baseline.
+    g.base = M + hgt - 1 - (inverted ? hgt - 1 - kXH : 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const int c = cov[size_t(y) * w + x];
+            if (c > 0) {
+                const int k = c * 255 / 16;
+                g.px[size_t(y) * w + x] = Snap(Pack(k, k, 255, 255), A.pal);
+                continue;
+            }
+            int m = kInf;
+            for (int yy = std::max(0, y - 5); yy < std::min(h, y + 6); yy++)
+                for (int xx = std::max(0, x - 5); xx < std::min(w, x + 6); xx++)
+                    if (cov[size_t(yy) * w + xx] >= 8)
+                        m = std::min(m, (xx - x) * (xx - x) + (yy - y) * (yy - y));
+            if (m <= kR2)
+                g.px[size_t(y) * w + x] = A.prof[size_t(m)];
+        }
+    FillBox(g, x0, y0, x1, y1);
+    g.fx0 = x0, g.fx1 = x1;
+    return g;
+}
+
 void Complete(Alphabet& A) {
     if (!A.g.count('y')) {
         Glyph y;
@@ -719,6 +787,10 @@ void Complete(Alphabet& A) {
     }
     if (!A.g.count('/'))
         A.g['/'] = MakeSlash(A), A.made += " /";
+    if (!A.g.count('?'))
+        A.g['?'] = MakeQuestion(A, false), A.made += " ?";
+    if (!A.g.count(U'\u00BF'))
+        A.g[U'\u00BF'] = MakeQuestion(A, true), A.made += " inverted ?";
     for (const Acc& a : kAcc) {
         if (A.g.count(a.c) || !A.g.count(a.base))
             continue;

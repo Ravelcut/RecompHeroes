@@ -119,7 +119,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   }
   {
     auto [g, s] = toggle(m.fullscreen);
-    screen.opts.push_back({T("Pantalla completa"), T("Pantalla completa sin bordes. También con F11 o Alt+Intro."),
+    screen.opts.push_back({T("Pantalla completa"), T("Pantalla completa sin bordes. También con [F11] o [ALT]+[ENTER]."),
                            Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
   }
   {
@@ -327,7 +327,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     auto [gx, sx] = toggle(m.invert_camera_x);
     pads.opts.push_back({T("Invertir eje X de la cámara"),
                          T("Invierte izquierda y derecha del stick derecho (stick C) y de sus teclas: en la vista en "
-                         "primera persona del juego. L y R (girar la cámara) no cambian; se pueden "
+                         "primera persona del juego. [L] y [R] (girar la cámara) no cambian; se pueden "
                          "intercambiar en esta pestaña."),
                          Kind::Toggle, gx, sx, {T("No"), T("Sí")}, 0, 0, 1});
     auto [gy, sy] = toggle(m.invert_camera_y);
@@ -338,8 +338,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   }
   cats.push_back(std::move(ui));
   if (controls) {
-    const char* how = T("Elige mando o teclado con izquierda / derecha y pulsa A o Enter: luego pulsa el botón o la "
-                        "tecla nuevos (Esc cancela). Si ya hacía otra acción, se intercambian. Supr la quita.");
+    const char* how = T("Elige mando o teclado con izquierda / derecha y pulsa [A]: luego pulsa el botón o la "
+                        "tecla nuevos ([ESC] cancela). Si ya hacía otra acción, se intercambian. [DEL] la quita.");
     for (int i = 0; i < ctl::count(); ++i) {
       Opt o{T(ctl::action_name(i)), how, Kind::Bind, [] { return 0; }, [](int) {}, {}, 0, 0, 1};
       o.bind = i;
@@ -1206,6 +1206,11 @@ void test_keys(double now) {
   }
 }
 
+int g_promptStyle = 0;  // prompt_style() of this frame (help text icons)
+float rich_w(const std::string& line, float k);
+void rich_text(ImDrawList* dl, ImVec2 p, float k, ImU32 col, const std::string& line);
+std::vector<std::string> rich_wrap(const char* s, float k, float maxw);
+
 #include "pc_menu_coop.inc"
 #include "pc_menu_controls.inc"
 #include "pc_menu_rich.inc"
@@ -2033,8 +2038,8 @@ void draw(const AuroraRecompMenu* mp) {
       const std::vector<std::string> lines = rich_wrap(opt.box, k, L.noteW * s);
       float y = P(0, 952.f).y;
       for (const std::string& l : lines) {
-        text(dl, ImVec2(P(L.nameX, 0).x, y), k, rgba(225, 232, 255, 0.92f * cA), l.c_str());
-        y += line_h(k);
+        rich_text(dl, ImVec2(P(L.nameX, 0).x, y), k, rgba(225, 232, 255, 0.92f * cA), l);
+        y += line_h(k) * 1.18f;  // room for the icons
       }
     }
     if (m.mods_restart != nullptr && m.mods_restart()) {
