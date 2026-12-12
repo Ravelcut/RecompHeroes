@@ -195,64 +195,16 @@ using UpdateApply = std::function<int()>;
 int UpdateWindow(const std::string& version, const std::string& page_url, UpdateApply apply, bool preview);
 // Keeps the game language on the launcher / ini one (options_hex.cpp); called every frame.
 void SyncGameLanguage();
-void NoteGameBeat();
-void SettingsUpdateFrame();    // once per presented frame
-void PerfGameFrame();          // perf.log: game thread frame (GXCopyDisp)
-void PerfPresent();            // perf.log: presented frame (render thread)
-void PerfMenuMs(double ms);
-uint32_t PipelinesQueued();  // pipelines waiting to compile (aurora stats)
-bool PerfStallCheck();
-void PerfText(const char* text);
-double PerfSeconds();  // perf.log clock (seconds since start)
-double GuestIdleSeconds();
-void DvdPerfTake(uint32_t* reads, double* ms);
-uint32_t DvdReadsTotal();  // disc reads since the last call  // game thread time spent in the guest OS idle loop (all threads asleep)
-void PerfRel(const char* what, const char* name);
-
-// ---- input and camera ----
-void StickOptionsBefore();  // stick_options.cpp: before the host pad read
-void StickScripted(int& x, int& y, bool c_stick);
-void CameraInvert(int& cx, int& cy);
-bool StickRadial(bool c_stick);  // that stick uses our radial dead zone
-void PadLedFrame();              // pad_led.cpp
-void PadLedNoteStory(uint32_t task);
-void ApplyKeyboardPlayer();      // game thread, before PADRead
-int KeyboardPort();              // 0 or 1
-void CoopInit();                 // coop.cpp: before the game starts
-void CoopFrame();
-void CoopApplyPending();         // game thread, before PADRead
-int CoopIniKeyboardPlayer();
-void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
-uint16_t SkipIntroButtons();     // pad-1 buttons it presses
-void ButtonIconsUpdate();        // button_icons.cpp: apply style (and auto-detect)
-
-// ---- menus ----
-void OptionsHexInit();        // options_hex.cpp: PC hexagon
-void OptionsHexTitleFrame();
-void SyncGameLanguage(PPCContext& ctx, uint8_t* base);  // game language = the ini one, every frame
-extern int g_game_language;   // 0 en, 1 de, 2 fr, 3 es, 4 it; -1 not yet
-// stage_language.cpp: the game language changed inside a stage (HUD / pause art, hints).
-void StageHudLoaded();
-int StageLanguageFrame(PPCContext& ctx, uint8_t* base, int session, bool in_stage, bool changed);
-bool StageLangReplace(uint64_t hash, uint32_t w, uint32_t h, std::vector<uint8_t>& out, uint32_t& out_w,
-                      uint32_t& out_h);
-extern int g_lang_txd;        // last language given to SetModeSwitch (game order; its DOL texture dictionary)
-void PauseOptionsInit();      // pause_options.cpp
-// After each Expand2 (hle.cpp): MAIN.ANM gets the EXIT card (main_menu_exit.cpp). Returns the new size.
-uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size);
-// Texture hook: the EXIT card's 4x art with HD menu words.
-bool MainExitReplace(uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out, uint32_t& out_w,
-                     uint32_t& out_h);
-
-// ---- HD text (menu_words.cpp, hd_font.cpp) ----
+extern int g_game_language;  // language in effect this session (0 en, 1 de, 2 fr, 3 es, 4 it), -1 not yet
+// HD menu words (menu_words.cpp): with HD fonts on and the game in Spanish, the disc's word textures
+// redrawn at 4x (SonicHeroes.pak menu_words/es). Texture hook part, and the per-frame update (game thread).
 bool MenuWordsReplace(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
                       uint32_t& out_w, uint32_t& out_h);
 void MenuWordsFrame();
 bool MenuWordsActive();
-bool MenuWordsReady();  // active and loaded
-// 4x cleaned art / letter layer of a disc word texture.
+bool MenuWordsReady();  // active and the words loaded
 bool MenuWordsParts(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>* art,
-                    std::vector<uint8_t>* layer);
+                    std::vector<uint8_t>* layer);  // 4x cleaned art / letter layer of a disc word texture
 bool MenuWordsPauseWord(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);  // pause "Opciones" at 4x
 bool HdFontOn();           // "Fuente HD" as the texture hooks see it
 void HdFontPreload();      // off the render thread, once
@@ -282,8 +234,8 @@ bool LauncherPakFile(const std::string& name, std::vector<uint8_t>& bytes);
 bool PakLoad(const std::string& name, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);  // SonicHeroes.pak PNG
 bool PakFile(const std::string& name, std::vector<uint8_t>& bytes);                           // any file
 
-// ---- mods.cpp ----
-// Mod folders that load: not starting with '_' or '.', not turned off; name order.
+// ---- mods (mods.cpp) ----
+// Mod folders that load: not starting with '_' or '.', not turned off in the ini; name order.
 std::vector<std::filesystem::path> ModsEnabled(const std::filesystem::path& mods_dir);
 // Options menu list (render thread).
 void ModsMenuInit(const std::filesystem::path& mods_dir);

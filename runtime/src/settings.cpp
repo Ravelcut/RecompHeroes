@@ -76,6 +76,7 @@ struct AuroraRecompMenu {
     int* deadzone_right;
     bool* invert_camera_x;
     bool* invert_camera_y;
+    bool* main_menu_exit;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);

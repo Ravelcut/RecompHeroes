@@ -49,6 +49,7 @@ extern "C" struct AuroraRecompMenu {
   int* deadzone_right;        // Controles: right (C) stick dead zone, same
   bool* invert_camera_x;      // Controles: camera (right / C stick and its keys) left-right inverted; null = hidden
   bool* invert_camera_y;      // Controles: camera up-down inverted
+  bool* main_menu_exit;       // Otros: EXIT card in the game's main menu (runtime main_menu_exit.cpp)
 };
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with

@@ -316,11 +316,11 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                            [p] { return *p < 0 ? 0 : std::clamp((*p + 2) / 5, 0, 10) + 1; },
                            [p](int v) { *p = v <= 0 ? -1 : (std::clamp(v, 1, 11) - 1) * 5; }, names, 0, 0, 1});
     };
-    deadzone(m.deadzone_left, T("Zona muerta del stick izquierdo"),
+    deadzone(m.deadzone_left, T("Zona muerta stick izquierdo"),
              T("Cuánto hay que inclinar el stick izquierdo para que el personaje responda. Súbela si se mueve "
              "solo; bájala para más precisión. Es circular y el resto del recorrido se reescala: llega igual al "
              "máximo. Original: como hasta ahora (24 % en cada eje)."));
-    deadzone(m.deadzone_right, T("Zona muerta del stick derecho"),
+    deadzone(m.deadzone_right, T("Zona muerta stick derecho"),
              T("Cuánto hay que inclinar el stick derecho (stick C, la cámara) para que el juego responda. Súbela "
              "si la cámara se mueve sola o pasa sola a primera persona; bájala para más precisión. Original: "
              "como hasta ahora (24 % en cada eje)."));
@@ -1358,6 +1358,8 @@ void draw(const AuroraRecompMenu* mp) {
     text(dl, ImVec2(p.x, p.y + th * 0.5f - mid_off(k)), k, rgba(255, 255, 255, alpha), g_status.c_str());
   };
 
+  if (g_open)
+    g_quitRequest = false;  // the PC menu is up: no quit dialog behind it
   if (!g_open) {
     toast(1.f);
     // 2P mode list: who is who, and the Co-op settings on the east button.
@@ -2099,8 +2101,6 @@ void aurora_pcmenu_set_status(const char* text) {
 void aurora_pcmenu_set_assets(const AuroraMenuAssets* assets) { aurora::pcmenu::g_assets = assets; }
 // Quit dialog (pc_menu_quit.inc): where the game is on a Back press (runtime skip_intro.cpp).
 void aurora_quitdlg_set_query(int (*query)()) { aurora::pcmenu::g_quitQuery = query; }
-// Quit dialog: whether East (B / Circle) is the pad's Back button (runtime button_icons.cpp).
-void aurora_quitdlg_set_east_query(int (*query)()) { aurora::pcmenu::g_quitEastQuery = query; }
 // Opens the quit dialog on the next frame, as Back on the title does (any thread).
 void aurora_quitdlg_request_open() { aurora::pcmenu::g_quitRequest = true; }
 // While the menu is up (not fading out): the game's 2D is not drawn in stages (runtime, gxcore).

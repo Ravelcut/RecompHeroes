@@ -35,6 +35,7 @@ std::uint32_t g_opt_alive_frame = 0;
 bool g_opt_pc_selected = false;
 unsigned g_opt_title_slot = 1;
 PauseOpt g_pause_opt;
+MainExit g_main_exit;
 namespace {
 // PE pixel format (BP 0x43 bits 0-2): only RGBA6_Z24 (1) keeps alpha in the EFB (Dolphin
 // EFBHasAlphaChannel). Never written = GXInit's RGB8_Z24.
@@ -91,7 +92,7 @@ void append_gx_rgba8(std::vector<std::uint8_t>& gx, const std::uint8_t* rgba, st
 
 void set_opt_texture_scaled(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba,
                             float scale) {
-  if (slot >= 4u || rgba == nullptr || w == 0u || h == 0u)
+  if (slot >= kOptSlots || rgba == nullptr || w == 0u || h == 0u)
     return;
   OptTex t;
   t.w = (w + 3u) & ~3u;
@@ -102,7 +103,7 @@ void set_opt_texture_scaled(unsigned slot, std::uint32_t w, std::uint32_t h, con
   g_opt_tex[slot] = std::move(t);
 }
 void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba) {
-  if (slot >= 4u || rgba == nullptr || w == 0u || h == 0u)
+  if (slot >= kOptSlots || rgba == nullptr || w == 0u || h == 0u)
     return;
   OptTex t;
   t.w = (w + 3u) & ~3u;
@@ -149,6 +150,15 @@ void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, con
 }
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba) {
   set_opt_texture_scaled(slot, w, h, rgba, 1.f);
+}
+void set_opt_texture_exact(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba) {
+  if (slot >= kOptSlots || rgba == nullptr || w == 0u || h == 0u)
+    return;
+  OptTex t;
+  t.w = w, t.h = h;  // GX tiles padded past the edge (append_gx_rgba8), as the game's own textures
+  t.gx.reserve(std::size_t((w + 3u) & ~3u) * ((h + 3u) & ~3u) * 4u);
+  append_gx_rgba8(t.gx, rgba, w, h);
+  g_opt_tex[slot] = std::move(t);
 }
 float g_perspective_min_width = 600.f;
 bool g_hud_widescreen = false;
