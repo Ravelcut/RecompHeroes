@@ -6,7 +6,9 @@
 #include <dolphin/si.h>
 #include <SDL3/SDL_mouse.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <sys/stat.h>
 #include <ranges>
 
@@ -294,6 +296,10 @@ bool g_blockPAD = false;
 bool g_userMappingSet = false;
 std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_userMapping{};
 bool g_suppressHeldOnRead = false;
+// PADSetStickDeadZones: radial dead zone per stick (left, right) in percent, < 0 = m_deadZones as before;
+// the game's own per-axis minimum, added back to every moved axis.
+int g_stickDeadZone[2] = {-1, -1};
+int g_stickGameMinimum = 0;
 std::array<PADButton, PAD_CHANMAX> g_suppressedButtons{};
 std::array<bool, PAD_CHANMAX> g_suppressLeftTrigger{};
 std::array<bool, PAD_CHANMAX> g_suppressRightTrigger{};
@@ -693,6 +699,26 @@ static int dominant_axis_value(const int physical, const int virtualValue, const
   return std::clamp(std::abs(virtualValue) > std::abs(physical) ? virtualValue : physical, min, max);
 }
 
+// Radial dead zone of `percent` on a stick given as -1..1 (y up): inside it 0, past it the rest of the
+// travel rescaled to the full range; every moved axis starts at the game's own minimum (its PADClamp
+// takes that off again), so the game sees the rescaled value and the two dead zones do not stack.
+static void radial_stick(const float fx, const float fy, const int percent, s8& outX, s8& outY) {
+  const float m = std::sqrt(fx * fx + fy * fy);
+  const float dz = static_cast<float>(std::clamp(percent, 0, 50)) / 100.f;
+  if (m <= dz || m <= 0.f) {
+    outX = outY = 0;
+    return;
+  }
+  const float scale = (std::min(m, 1.f) - dz) / (1.f - dz) / m;  // new length / old
+  const int minimum = std::clamp(g_stickGameMinimum, 0, 100);
+  auto axis = [&](const float f) {
+    const int q = static_cast<int>(std::lround(std::abs(f) * scale * static_cast<float>(127 - minimum)));
+    return static_cast<s8>(q == 0 ? 0 : (f < 0.f ? -(minimum + q) : minimum + q));
+  };
+  outX = axis(fx);
+  outY = axis(fy);
+}
+
 static void merge_virtual_status(PADStatus& status, const PADStatus& virtualStatus) {
   status.button |= virtualStatus.button;
   status.extButton |= virtualStatus.extButton;
@@ -850,7 +876,12 @@ u32 PADRead(PADStatus* status) {
       auto xl = static_cast<Sint16>((xlPos + -xlNeg) / 2);
       // SDL's gamepad y-axis is inverted from GC's
       auto yl = static_cast<Sint16>((-ylPos + ylNeg) / 2);
-      if (controller->m_deadZones.useDeadzones) {
+      if (g_stickDeadZone[0] >= 0) {
+        s8 rx = 0, ry = 0;
+        radial_stick(static_cast<float>(xl) / 32767.f, -static_cast<float>(yl) / 32767.f, g_stickDeadZone[0], rx, ry);
+        xl = rx;
+        yl = ry;
+      } else if (controller->m_deadZones.useDeadzones) {
         if (std::abs(xl) > controller->m_deadZones.stickDeadZone) {
           xl /= 256;
         } else {
@@ -877,7 +908,12 @@ u32 PADRead(PADStatus* status) {
       auto xr = static_cast<Sint16>((xrPos + -xrNeg) / 2);
       // SDL's gamepad y-axis is inverted from GC's
       auto yr = static_cast<Sint16>((-yrPos + yrNeg) / 2);
-      if (controller->m_deadZones.useDeadzones) {
+      if (g_stickDeadZone[1] >= 0) {
+        s8 rx = 0, ry = 0;
+        radial_stick(static_cast<float>(xr) / 32767.f, -static_cast<float>(yr) / 32767.f, g_stickDeadZone[1], rx, ry);
+        xr = rx;
+        yr = ry;
+      } else if (controller->m_deadZones.useDeadzones) {
         if (std::abs(xr) > controller->m_deadZones.substickDeadZone) {
           xr /= 256;
         } else {
@@ -1474,6 +1510,22 @@ void PADSerializeMappings() {
   }
 
   save_keyboard_bindings();
+}
+
+void PADSetStickDeadZones(const s32 leftPercent, const s32 rightPercent, const s32 gameMinimum) {
+  g_stickDeadZone[0] = leftPercent < 0 ? -1 : std::min<s32>(leftPercent, 50);
+  g_stickDeadZone[1] = rightPercent < 0 ? -1 : std::min<s32>(rightPercent, 50);
+  g_stickGameMinimum = gameMinimum;
+}
+
+void PADApplyStickDeadZone(const f32 x, const f32 y, const BOOL right, s8* outX, s8* outY) {
+  const int percent = g_stickDeadZone[right ? 1 : 0];
+  if (percent < 0) {
+    *outX = static_cast<s8>(std::clamp(static_cast<int>(std::lround(x * 127.f)), -127, 127));
+    *outY = static_cast<s8>(std::clamp(static_cast<int>(std::lround(y * 127.f)), -127, 127));
+    return;
+  }
+  radial_stick(x, y, percent, *outX, *outY);
 }
 
 PADDeadZones* PADGetDeadZones(const u32 port) {

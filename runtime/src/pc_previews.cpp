@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include "platform.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -38,7 +39,8 @@ constexpr uint64_t kOptionsHex[2] = {0x42c9bc618d433e21ull, 0x363f39cfb06b0cb9ul
 
 
 // SH_SETAT="t:key=v,key=v;t:key=v": at t seconds (SH_BURST clock) change those settings
-// (aspect 0/1/2, scale, fs, vsync, hud, hudf, tex, aniso, shine, fps, pillar, btn, nitteam).
+// (aspect 0/1/2, scale, fs, vsync, hud, hudf, tex, aniso, shine, fps, pillar, btn, nitteam, hdfont,
+// bettercam, dzl/dzr dead zones -1|0..50, invx/invy).
 struct SetAt {
     double t;
     std::string changes;

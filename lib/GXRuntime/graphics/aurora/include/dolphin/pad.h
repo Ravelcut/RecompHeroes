@@ -203,6 +203,12 @@ void PADClearKeyBindings(u32 port);
 void PADSetKeyboardActive(u32 port, BOOL active);
 
 PADDeadZones* PADGetDeadZones(u32 port);
+/* Recomp: radial dead zone of every controller's left / right stick, percent 0..50 of the travel (the
+   rest rescaled to the full range); < 0 = the per-axis dead zones above, as before. gameMinimum: the
+   game's own per-axis dead zone, added back to every moved axis (runtime stick_options.cpp). */
+void PADSetStickDeadZones(s32 leftPercent, s32 rightPercent, s32 gameMinimum);
+/* That dead zone on a stick given as -1..1 (y up), -127..127 out (tests' scripted sticks). */
+void PADApplyStickDeadZone(f32 x, f32 y, BOOL right, s8* outX, s8* outY);
 const char* PADGetButtonName(PADButton);
 const char* PADGetNativeButtonName(u32 button);
 const char* PADGetAxisName(PADAxis);

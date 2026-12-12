@@ -214,23 +214,26 @@ static uint32_t g_connected_mask = 1u;
 // button turned into a new press each frame (jump repeating). A status read re-arms RDST for a
 // latched port whose data the game already took (same data, as a poll in between would give).
 static uint32_t g_si_latched = 0;
-// SH_PAD_TRACE=1: logs the game's PADStatus (button/err of ports 1-2, DOL 0x8029C1D4) when it
-// changes, and how many times the game read each port's SI buffer since the last retrace.
+// SH_PAD_TRACE=1: logs the game's PADStatus (button/err of ports 1-2, DOL 0x8029C1D4; port 1's sticks
+// after the game's PADClamp) when it changes, and how many times the game read each port's SI buffer
+// since the last retrace.
 static uint32_t g_si_reads[4] = {};
 static void PadTrace() {
     static const bool on = std::getenv("SH_PAD_TRACE") != nullptr;
     if (!on || g_base == nullptr)
         return;
-    static uint32_t last[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}, last_reads = 0xFFFFFFFFu;
+    static uint32_t last[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}, last_reads = 0xFFFFFFFFu, last_sticks = 0xFFFFFFFFu;
     const uint8_t* st = g_base + 0x8029C1D4u;
+    const uint32_t sticks = (uint32_t)st[2] << 24 | (uint32_t)st[3] << 16 | (uint32_t)st[4] << 8 | st[5];
     uint32_t cur[2];
     for (int ch = 0; ch < 2; ch++)
         cur[ch] = (uint32_t)st[ch * 12] << 24 | (uint32_t)st[ch * 12 + 1] << 16 | st[ch * 12 + 10];
     const uint32_t reads = g_si_reads[0] | g_si_reads[1] << 8 | g_connected_mask << 16;
-    if (cur[0] != last[0] || cur[1] != last[1] || reads != last_reads)
-        Log("padtrace: p1 btn %04X err %d | p2 btn %04X err %d | si reads %u/%u conn %X", cur[0] >> 16,
-            (int)(int8_t)cur[0], cur[1] >> 16, (int)(int8_t)cur[1], g_si_reads[0], g_si_reads[1], g_connected_mask);
-    last[0] = cur[0]; last[1] = cur[1]; last_reads = reads;
+    if (cur[0] != last[0] || cur[1] != last[1] || reads != last_reads || sticks != last_sticks)
+        Log("padtrace: p1 btn %04X err %d stick %d %d c %d %d | p2 btn %04X err %d | si reads %u/%u conn %X",
+            cur[0] >> 16, (int)(int8_t)cur[0], (int)(int8_t)st[2], (int)(int8_t)st[3], (int)(int8_t)st[4],
+            (int)(int8_t)st[5], cur[1] >> 16, (int)(int8_t)cur[1], g_si_reads[0], g_si_reads[1], g_connected_mask);
+    last[0] = cur[0]; last[1] = cur[1]; last_reads = reads; last_sticks = sticks;
     g_si_reads[0] = g_si_reads[1] = g_si_reads[2] = g_si_reads[3] = 0;
 }
 
@@ -240,6 +243,7 @@ void SiLatchPads() {
     uint32_t connected = 1u;
     if (dol_platform_available()) {
         ApplyKeyboardPlayer();
+        StickOptionsBefore();  // Controles: stick dead zones (aurora applies them)
         dol_platform_pad_read(pads);
         connected = ConnectedMask(pads);
     }
@@ -249,14 +253,17 @@ void SiLatchPads() {
     if (connected & 2u) {
         pads[1].button |= AutoInputButtons(1);
         if (int sx = 0, sy = 0, cx = 0, cy = 0; AutoStick(sx, sy, cx, cy, 1)) {
+            StickScripted(sx, sy, false);  // a scripted analog stick gets the Controles dead zone
             pads[1].stick_x = static_cast<decltype(pads[1].stick_x)>(sx);
             pads[1].stick_y = static_cast<decltype(pads[1].stick_y)>(sy);
         }
     }
     if (int sx = 0, sy = 0, cx = 0, cy = 0; AutoStick(sx, sy, cx, cy)) {
+        StickScripted(sx, sy, false);
         pads[0].stick_x = static_cast<decltype(pads[0].stick_x)>(sx);
         pads[0].stick_y = static_cast<decltype(pads[0].stick_y)>(sy);
         if (cx != 0 || cy != 0) {
+            StickScripted(cx, cy, true);
             pads[0].substick_x = static_cast<decltype(pads[0].substick_x)>(cx);
             pads[0].substick_y = static_cast<decltype(pads[0].substick_y)>(cy);
         }

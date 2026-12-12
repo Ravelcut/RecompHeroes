@@ -76,13 +76,6 @@ struct AuroraRecompMenu {
     int* deadzone_right;
     bool* invert_camera_x;
     bool* invert_camera_y;
-    bool* main_menu_exit;
-    bool* menu_east_back;
-    bool* hold_b_skip_cutscene;
-    bool* pause_modern;
-    bool* skip_ending_credits;
-    bool* nitpick_team_blast_homing;
-    bool* menu_keep_bgm;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);

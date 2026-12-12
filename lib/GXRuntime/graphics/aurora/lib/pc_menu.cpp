@@ -305,6 +305,39 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                        Kind::Choice, [kp] { return *kp == 2 ? 1 : 0; }, [kp](int v) { *kp = v == 1 ? 2 : 1; },
                        {T("Jugador 1"), T("Jugador 2")}, 0, 0, 1});
   }
+  if (m.deadzone_left != nullptr && m.deadzone_right != nullptr) {
+    // Original (-1: aurora's own, 24 % per axis), then a radial dead zone of 0..50 % in steps of 5.
+    static const char* const kPct[] = {"0 %",  "5 %",  "10 %", "15 %", "20 %", "25 %",
+                                       "30 %", "35 %", "40 %", "45 %", "50 %"};
+    auto deadzone = [&](int* p, const char* label, const char* desc) {
+      std::vector<const char*> names = {T("Original (24 %)")};
+      names.insert(names.end(), std::begin(kPct), std::end(kPct));
+      pads.opts.push_back({label, desc, Kind::Choice,
+                           [p] { return *p < 0 ? 0 : std::clamp((*p + 2) / 5, 0, 10) + 1; },
+                           [p](int v) { *p = v <= 0 ? -1 : (std::clamp(v, 1, 11) - 1) * 5; }, names, 0, 0, 1});
+    };
+    deadzone(m.deadzone_left, T("Zona muerta del stick izquierdo"),
+             T("Cuánto hay que inclinar el stick izquierdo para que el personaje responda. Súbela si se mueve "
+             "solo; bájala para más precisión. Es circular y el resto del recorrido se reescala: llega igual al "
+             "máximo. Original: como hasta ahora (24 % en cada eje)."));
+    deadzone(m.deadzone_right, T("Zona muerta del stick derecho"),
+             T("Cuánto hay que inclinar el stick derecho (stick C, la cámara) para que el juego responda. Súbela "
+             "si la cámara se mueve sola o pasa sola a primera persona; bájala para más precisión. Original: "
+             "como hasta ahora (24 % en cada eje)."));
+  }
+  if (m.invert_camera_x != nullptr && m.invert_camera_y != nullptr) {
+    auto [gx, sx] = toggle(m.invert_camera_x);
+    pads.opts.push_back({T("Invertir eje X de la cámara"),
+                         T("Invierte izquierda y derecha del stick derecho (stick C) y de sus teclas: en la vista en "
+                         "primera persona del juego. L y R (girar la cámara) no cambian; se pueden "
+                         "intercambiar en esta pestaña."),
+                         Kind::Toggle, gx, sx, {T("No"), T("Sí")}, 0, 0, 1});
+    auto [gy, sy] = toggle(m.invert_camera_y);
+    pads.opts.push_back({T("Invertir eje Y de la cámara"),
+                         T("Invierte arriba y abajo del stick derecho (stick C) y de sus teclas: en la vista en "
+                         "primera persona del juego."),
+                         Kind::Toggle, gy, sy, {T("No"), T("Sí")}, 0, 0, 1});
+  }
   cats.push_back(std::move(ui));
   if (controls) {
     const char* how = T("Elige mando o teclado con izquierda / derecha y pulsa A o Enter: luego pulsa el botón o la "
