@@ -666,6 +666,10 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
 // custom\buttons\<style>_<hash>.png: an edited file replaces the drawn icon (any size).
 bool ReplaceEditable(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
                      uint32_t& out_w, uint32_t& out_h) {
+    if (sh::MainExitReplace(w, h, rgba, out, out_w, out_h))  // main menu EXIT card (main_menu_exit.cpp)
+        return true;
+    if (sh::MenuWordsReplace(hash, w, h, rgba, out, out_w, out_h))  // HD menu words (menu_words.cpp)
+        return true;
     if (g_style <= 1)
         return false;
     for (const uint64_t b : kShoulderBacks)

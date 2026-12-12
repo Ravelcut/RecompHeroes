@@ -682,5 +682,13 @@ void hook_Expand2__FPvPv(PPCContext& ctx, uint8_t* base) {
     PerfText(line);
 }
 #else
-void hle_Expand2__FPvPv(PPCContext& ctx, uint8_t* base) { ctx.r[3] = Prs(ctx, base, ctx.r[3], ctx.r[4], nullptr); }
+namespace sh {
+uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size);  // main_menu_exit.cpp
+}
+void hle_Expand2__FPvPv(PPCContext& ctx, uint8_t* base) {
+    const uint32_t dst = ctx.r[4], lr = ctx.lr;
+    const uint32_t n = Prs(ctx, base, ctx.r[3], dst, nullptr);
+    ctx.r[3] = sh::MainMenuAfterExpand(ctx, base, dst, n);  // MAIN.ANM: the EXIT card
+    ctx.lr = lr;
+}
 #endif

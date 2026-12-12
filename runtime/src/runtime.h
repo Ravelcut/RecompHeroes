@@ -19,6 +19,10 @@ constexpr uint32_t kGuestRamSize = kMem1Size;
 constexpr uint32_t kGuestRamEnd = 0x80000000u + kGuestRamSize;  // first address past guest RAM
 constexpr uint32_t kLockedCacheSize = 0x4000u;
 extern uint8_t* g_base;  // 4 GB reservation; MEM1 lives at g_base + 0x80000000
+// Guest RAM kept out of the game's arena at boot (main.cpp SetupBoot), zeroed: tables the runtime
+// hands to the game that must outlive any of its heaps (the main menu's extended label table).
+constexpr uint32_t kGuestScratchSize = 0x1000u;
+extern uint32_t g_guest_scratch;
 bool MemoryInit();
 // Host pointer for a guest virtual (0x8/0xC) or physical (< 0x01800000) address, or nullptr.
 uint8_t* GuestPtr(uint32_t address, uint32_t size = 1);
@@ -250,20 +254,21 @@ void ModsLoadTextures(const std::filesystem::path& mods_dir);  // after the rend
 void ModsLoadCheats(const std::filesystem::path& mods_dir, const std::vector<uint8_t>& dol);
 void ModsCheatsTick();  // once per retrace, game thread
 
-// ---- PC options menu art (menu_assets.cpp; the subtitle font from hd_font.cpp) ----
-struct MenuFontSheets {
-    std::vector<uint8_t> rgba4x;  // 1024 x 3072: font/a_euascii_0..2.png stacked at 4x, white + coverage
-    int16_t sheet[256];           // per cp1252 code: its sheet, -1 none
-    uint16_t x0[256], x1[256], y0[256];  // its 1x box on the stacked sheets (y0: top of its 26-px row)
-    int cap = 4, base = 20;       // cap top and baseline rows within a row
+// ---- main menu EXIT card, native (maestro_exit.cpp) ----
+// Adds a 5th card cloned from OPTIONS to the main menu's Rt2dMaestro stream (MAIN.ANM): buf holds it
+// from its 0x1B1 chunk, decompressed (little-endian), size bytes of cap. The card is moved by (dx, dy)
+// in the stream's space (y up); its textures are looked up by name in the current TXD; new segment
+// 'exit'..'exitented' after the last frame. Returns the new size, or 0 with buf untouched on failure or
+// if the stream already has 'exit' (*err says why).
+struct MaestroExitParams {
+    float dx, dy;
+    const char* plain_tex;  // card, e.g. "main_200" (as long as "main_007" or shorter)
+    const char* lit_tex;    // lit card, e.g. "main_201"
 };
-bool HdFontMenuSheets(bool hd, MenuFontSheets& out);
-void MenuAssetsInit();  // registers the menu's art callbacks with aurora; preloads off-thread
-// Words in the game's title font, built from the player's disc (menu_title_font.cpp); lang 0 en,
-// 1 de, 2 fr, 3 es, 4 it. The cached form loads / saves custom\menu_text\<lang>_<id>.png.
-bool MenuTitleWord(const char* utf8, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
-bool MenuTitleWordCached(int lang, const char* id, const char* utf8, std::vector<uint8_t>& rgba, uint32_t& w,
-                         uint32_t& h);
+size_t MaestroAddExitCard(uint8_t* buf, size_t size, size_t cap, const MaestroExitParams& p, std::string* err);
+// main_menu_exit.cpp: the 4x art of the EXIT card's textures (gxcore texture hook, HD menu words).
+bool MainExitReplace(uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out, uint32_t& out_w,
+                     uint32_t& out_h);
 
 // ---- log ----
 void Log(const char* fmt, ...);

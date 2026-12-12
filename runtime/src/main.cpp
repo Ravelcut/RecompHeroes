@@ -52,6 +52,7 @@ extern "C" unsigned long dol_aurora_present_tid();
 extern "C" unsigned long aurora_render_worker_tid();
 
 namespace sh {
+uint32_t g_guest_scratch = 0;  // runtime.h
 // Game-thread beat (debug tools, each game frame): the render watchdog cannot see a game thread stuck
 // in a loop, since the render thread keeps beating while it waits for frames.
 std::atomic<unsigned long long> g_game_beat{0};
@@ -121,6 +122,7 @@ bool LoadDol(const std::vector<uint8_t>& dol) {
     return true;
 }
 
+
 bool SetupBoot(const std::filesystem::path& game) {
     std::vector<uint8_t> boot, bi2;
     const std::vector<uint8_t>& fst = DvdFst();
@@ -135,10 +137,12 @@ bool SetupBoot(const std::filesystem::path& game) {
     const uint32_t fst_size = (uint32_t)fst.size();
     const uint32_t fst_addr = (0x81800000u - fst_size) & ~31u;
     const uint32_t bi2_addr = (fst_addr - (uint32_t)bi2.size()) & ~31u;
+    g_guest_scratch = (bi2_addr - kGuestScratchSize) & ~31u;  // below bi2, out of the arena
+    std::memset(GuestPtr(g_guest_scratch, kGuestScratchSize), 0, kGuestScratchSize);
     std::memcpy(GuestPtr(fst_addr, fst_size), fst.data(), fst_size);
     std::memcpy(GuestPtr(bi2_addr, (uint32_t)bi2.size()), bi2.data(), bi2.size());
     Write32(0x80000030u, 0);         // arena low: from the DOL
-    Write32(0x80000034u, bi2_addr);  // arena high
+    Write32(0x80000034u, g_guest_scratch);  // arena high (the runtime's scratch above it)
     Write32(0x80000038u, fst_addr);
     Write32(0x8000003Cu, Be32(&boot[0x42C]));
     Write32(0x800000CCu, 0);  // NTSC

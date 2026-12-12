@@ -90,17 +90,6 @@ struct PauseOpt {
   int sel = 0;                       // highlighted line: 0 Continue, 1 Restart, 2 Options, 3 Quit
 };
 extern PauseOpt g_pause_opt;
-// Main menu EXIT card (runtime main_menu_exit.cpp): the game's four 266x116 cards are recognised by
-// their texel addresses while the main menu runs; the EXIT card is drawn from a lower card's sprite,
-// half a row below the lower row and centred (art: slot 8 plain, 9 lit).
-struct MainExit {
-  std::uint32_t frame = 0;       // g_hud_frame when the main menu last ran (0: never)
-  std::uint32_t tex[4][2] = {};  // texel addresses by cell (0 1P, 1 2P, 2 EXTRA, 3 OPTIONS): plain, lit
-  int cursor = 0;                // the game's cursor cell
-  bool selected = false;         // EXIT has the cursor (the game's stays on `cursor`, shown plain)
-  bool art = false;              // slots 8 / 9 hold the art
-};
-extern MainExit g_main_exit;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
 // Same, the texture keeping its exact width (no rounding up to whole tiles: art that maps 1:1 on a
 // game sprite of that width).

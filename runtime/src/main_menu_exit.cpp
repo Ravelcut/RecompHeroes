@@ -1,23 +1,30 @@
-// EXIT card in the game's main menu (option "Botón SALIR en el menú principal", Otros, default on).
+// EXIT card in the game's main menu (option "Botón SALIR en el menú principal", Otros).
 //
-// The main menu (advertiseD ADV_MAINMENU, mode 5) has four cards on a 2x2 grid: 1P PLAY (cell 0)
-// over 2P PLAY (1), EXTRA (2) over OPTIONS (3); fn_1_47D8 runs its cursor (cell at +0x90). It is
-// wrapped here: Down on a lower card moves to an EXIT card half a row below, centred; Up goes back.
-// While EXIT has the cursor the game's stays on the lower card it came from, shown plain (its lit
-// texture gets the plain raster, as the game greys a locked card), A opens the PC quit dialog
-// ("¿Quieres salir del juego?", aurora pc_menu_quit.inc) and B keeps the game's Back (title screen).
-// Each card is a texture pair (plain, lit): advertiseD bss +0x90 the textures, +0xE0 their own
-// rasters, data +0x1074 their names. gxcore draws EXIT from a lower card's sprite (kMainCard) with
-// our art: the OPTIONS card with its word replaced by letters cut from the game's own card words
-// (HD menu words on: the same letters from their 4x layers, over the 4x card).
+// Native: the menu's own movie (MAIN.ANM) gets a fifth card and its own cursor segment, and the
+// game draws and animates it like the other four.
+// - hle.cpp Expand2 → MainMenuAfterExpand: when the decompressed stream is MAIN.ANM (chunk 0x1B1
+//   with the "opt" labels), two textures are added to the current dictionary (ADV_MAINMENU.TXD,
+//   current at that point): main_200 / main_201, the OPTIONS card with its word replaced by EXIT
+//   letters cut from the game's own card words (plain / lit). Then maestro_exit.cpp adds the card
+//   (o35 plain, o36 lit) and the segment exit 841 / exited 850 / exiteded 890 / exitent 891 /
+//   exitented 905, cloned from OPTIONS' opt..optented, moved half a row under the lower row.
+// - The model's label table (advertiseD data+0xDF4: {3, 61 labels, data+0xC0C}) is repointed to a
+//   66-entry copy in g_guest_scratch with the five new labels (61..65), resolved by the game's
+//   loader right after (FindStringLabel → frame).
+// - fn_1_47D8 (mode 5, cursor; cell at +0x90) is wrapped: Down on a lower card puts the cursor
+//   slot (4) on keys {61, 62, 63} (exit loop) while +0x90 keeps the card it came from (tables of 4
+//   are indexed with it); Up goes back; A plays exitent → exitented (mode 1, as the game's own
+//   decide) and then opens the PC quit dialog; B is the game's Back (title screen).
+// - HD menu words on: gxcore's texture hook (button_icons.cpp) gets the 4x art for these texels.
 #include <algorithm>
-#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include <xxhash.h>
@@ -28,18 +35,9 @@
 extern "C" void aurora_quitdlg_request_open();  // aurora pc_menu_quit.inc
 
 namespace gxruntime::gxcore {
-extern std::uint32_t g_hud_frame;
-struct MainExit {  // gxcore.hpp
-  std::uint32_t frame = 0;
-  std::uint32_t tex[4][2] = {};
-  int cursor = 0;
-  bool selected = false;
-  bool art = false;
-};
-extern MainExit g_main_exit;
-void set_opt_texture_exact(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
-void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
-}  // namespace gxruntime::gxcore
+std::vector<std::uint8_t> decode_texture(std::uint32_t fmt, std::uint32_t w, std::uint32_t h, const std::uint8_t* data,
+                                         std::size_t size);
+}
 
 namespace sh::disc {
 std::vector<uint8_t> ReadAll(const std::filesystem::path& p);
@@ -52,7 +50,6 @@ bool TxdTexels(const std::vector<uint8_t>& t, const char* name, Tex& out, std::v
 }  // namespace sh::disc
 
 namespace {
-namespace gxc = gxruntime::gxcore;
 using sh::disc::Tex;
 
 constexpr uint32_t kPad = 0x80303EC8u;       // the game's pad reader
@@ -62,6 +59,16 @@ constexpr uint32_t kUp = 8, kDown = 4;
 constexpr uint32_t kCardW = 266, kCardH = 116;
 constexpr int kBandY0 = 44, kBandY1 = 69;  // rows of the card's word (its bar)
 constexpr uint32_t kScale = 4;             // HD menu words
+// The card's place: half a row under the lower row, between its two cards (from OPTIONS at
+// (432.8, -312.9) and 2P at (134.8, -312.9) in the movie's units).
+constexpr float kDx = -149.0f, kDy = -75.05f;
+constexpr uint32_t kOrigLabels = 61, kLabels = 66;
+constexpr uint32_t kExit = 61, kExited = 62, kExiteded = 63, kExitent = 64, kExitented = 65;
+const char* const kNewLabels[5] = {"exit", "exited", "exiteded", "exitent", "exitented"};
+// g_guest_scratch layout
+constexpr uint32_t kScKeys = 0x000;   // 66 x {char*, f32}
+constexpr uint32_t kScLabels = 0x220; // 5 x 16 B label strings
+constexpr uint32_t kScNames = 0x280;  // 3 x 16 B texture names
 
 bool Verbose() {  // SH_MAINMENU_LOG: test log
     static const bool on = std::getenv("SH_MAINMENU_LOG") != nullptr;
@@ -72,7 +79,7 @@ struct Frame {  // guest calls with our own small stack frame
     PPCContext& ctx;
     uint32_t sp;
     explicit Frame(PPCContext& c) : ctx(c), sp(c.r[1]) {
-        ctx.r[1] = sp - 0x20u;
+        ctx.r[1] = sp - 0x40u;
         sh::Write32(ctx.r[1], sp);
     }
     ~Frame() { ctx.r[1] = sp; }
@@ -92,66 +99,6 @@ void Sound(PPCContext& ctx, uint8_t* base, uint32_t se) {
 }
 bool IsRam(uint32_t ea) { return ea >= 0x80000000u && ea < sh::kGuestRamEnd - 0x40u; }
 
-// ---- The cards' textures ----
-
-struct Cards {
-    uint32_t tex[4][2] = {};     // RwTexture by cell: plain, lit
-    uint32_t raster[4][2] = {};  // their own rasters
-    uint32_t texel[4][2] = {};   // the rasters' texel addresses
-};
-Cards g_cards;
-bool g_cards_ok = false;
-
-bool FindCards(Cards& out) {
-    static const char* const kNames[4][2] = {
-        {"main_016", "main_019"}, {"main_013", "main_064"}, {"main_010", "main_068"}, {"main_007", "main_092"}};
-    const uint32_t data = g_rel_sec[1][6], bss = g_rel_sec[1][7];
-    if (data == 0 || bss == 0)
-        return false;
-    int found = 0;
-    for (uint32_t i = 0; i < 20; ++i) {
-        const uint32_t name = sh::Read32(data + 0x1074u + i * 4u);
-        if (!IsRam(name))
-            continue;
-        char s[12];
-        for (int k = 0; k < 11; ++k)
-            s[k] = char(sh::g_base[name + k]);
-        s[11] = 0;
-        for (int c = 0; c < 4; ++c)
-            for (int k = 0; k < 2; ++k)
-                if (std::strcmp(s, kNames[c][k]) == 0) {
-                    out.tex[c][k] = sh::Read32(bss + 0x90u + i * 4u);
-                    out.raster[c][k] = sh::Read32(bss + 0xE0u + i * 4u);
-                    out.texel[c][k] = IsRam(out.raster[c][k]) ? sh::Read32(out.raster[c][k] + 0x4Cu) : 0u;
-                    found += IsRam(out.tex[c][k]) && out.texel[c][k] != 0u;
-                }
-    }
-    return found == 8;
-}
-
-// ---- EXIT cursor ----
-
-bool g_sel = false;  // EXIT has the cursor
-uint32_t g_cell = 3;  // the lower card the game's cursor stays on meanwhile
-
-void SetRaster(PPCContext& ctx, uint8_t* base, uint32_t tex, uint32_t raster) {
-    ctx.r[3] = tex, ctx.r[4] = raster;
-    sub_801A45A0(ctx, base);  // RwTextureSetRaster
-}
-// The lower card under EXIT shows its plain texels while EXIT has the cursor.
-void Select(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t cell) {
-    g_sel = true;
-    g_cell = cell;
-    if (sh::Read32(obj + 0x38Cu + cell * 4u) != 0)  // not a locked (greyed) card
-        SetRaster(ctx, base, g_cards.tex[cell][1], g_cards.raster[cell][0]);
-}
-void Unselect(PPCContext& ctx, uint8_t* base) {
-    if (!g_sel)
-        return;
-    g_sel = false;
-    if (g_cards_ok && sh::Read32(g_cards.tex[g_cell][1]) == g_cards.raster[g_cell][0])
-        SetRaster(ctx, base, g_cards.tex[g_cell][1], g_cards.raster[g_cell][1]);
-}
 
 // ---- EXIT art ----
 
@@ -239,11 +186,6 @@ void OverBlock(std::vector<uint8_t>& dst, uint32_t dw, int dx, int dy, const std
         }
 }
 
-struct Built {
-    std::vector<uint8_t> rgba[2];  // plain, lit
-    uint32_t w = 0, h = 0;
-    bool hd = false;
-};
 
 // One version (plain or lit) of the EXIT card for `spec`; hd: also its 4x version (false if the HD
 // words lack one of its parts).
@@ -323,7 +265,15 @@ bool Compose(const std::vector<uint8_t>& txd, const Spec& spec, bool lit, bool h
     return true;
 }
 
-bool BuildArt(int lang, bool hd, Built& out) {
+struct Art {
+    int key = -1;                  // language * 2 + HD asked
+    std::vector<uint8_t> low[2];   // plain, lit: 266 x 116
+    std::vector<uint8_t> high[2];  // their 4x versions (empty: none)
+};
+std::mutex g_art_mu;
+std::shared_ptr<const Art> g_art;
+
+bool BuildArt(int lang, bool hd, Art& out) {
     for (int pass = 0; pass < 2; ++pass) {
         const Spec& spec = kSpecs[pass == 0 ? std::clamp(lang, 0, 4) : 0];  // then English
         std::vector<uint8_t> txd;
@@ -333,99 +283,261 @@ bool BuildArt(int lang, bool hd, Built& out) {
         std::vector<uint8_t> low[2], high[2];
         if (!Compose(txd, spec, false, hd, low[0], high[0]) || !Compose(txd, spec, true, hd, low[1], high[1]))
             continue;
-        out.hd = !high[0].empty() && !high[1].empty();
-        for (int i = 0; i < 2; ++i)
-            out.rgba[i] = std::move(out.hd ? high[i] : low[i]);
-        out.w = out.hd ? kCardW * kScale : kCardW;
-        out.h = out.hd ? kCardH * kScale : kCardH;
-        sh::Log("menu principal: tarjeta SALIR (%s, %s)", spec.dir, out.hd ? "HD" : "original");
+        const bool has_hd = !high[0].empty() && !high[1].empty();
+        for (int i = 0; i < 2; ++i) {
+            out.low[i] = std::move(low[i]);
+            if (has_hd)
+                out.high[i] = std::move(high[i]);
+        }
+        sh::Log("menu principal: tarjeta SALIR (%s, %s)", spec.dir, has_hd ? "HD" : "original");
         return true;
     }
     sh::Log("menu principal: sin tarjeta SALIR (faltan texturas del disco)");
     return false;
 }
 
-// Built off the game thread (disc archives, HD layers); uploaded by the game thread.
-std::atomic<int> g_art_state{0};  // 0 idle, 1 building, 2 built
-Built g_built;
-bool g_built_ok = false;
-int g_art_key = -1;      // language * 2 + HD of the art in the slots (or being built)
-bool g_art_up = false;   // slots 8 / 9 hold it
-
-void ArtFrame() {
-    const int lang = sh::g_game_language >= 0 ? sh::g_game_language : sh::g_settings.language;
+std::shared_ptr<const Art> GetArt() {
+    const int lang = std::clamp(sh::g_game_language >= 0 ? sh::g_game_language : sh::g_settings.language, 0, 4);
     const bool hd = sh::MenuWordsReady();
-    const int key = std::clamp(lang, 0, 4) * 2 + (hd ? 1 : 0);
-    if (g_art_state.load(std::memory_order_acquire) == 2) {
-        if (g_built_ok) {
-            if (g_built.hd) {
-                for (unsigned i = 0; i < 2; ++i)
-                    gxc::set_opt_texture_mipped(8 + i, g_built.w, g_built.h, g_built.rgba[i].data());
-            } else {
-                for (unsigned i = 0; i < 2; ++i)
-                    gxc::set_opt_texture_exact(8 + i, g_built.w, g_built.h, g_built.rgba[i].data());
-            }
-            g_art_up = true;
-        }
-        g_built = Built{};
-        g_art_state.store(0, std::memory_order_release);
+    const int key = lang * 2 + (hd ? 1 : 0);
+    {
+        std::lock_guard<std::mutex> lock(g_art_mu);
+        if (g_art && g_art->key == key)
+            return g_art;
     }
-    if (key != g_art_key && g_art_state.load(std::memory_order_acquire) == 0) {
-        g_art_key = key;
-        g_art_state.store(1, std::memory_order_release);
-        std::thread([lang, hd] {
-            g_built_ok = BuildArt(lang, hd, g_built);
-            g_art_state.store(2, std::memory_order_release);
-        }).detach();
-    }
+    auto art = std::make_shared<Art>();
+    art->key = key;
+    if (!BuildArt(lang, hd, *art))
+        return nullptr;
+    std::lock_guard<std::mutex> lock(g_art_mu);
+    g_art = art;
+    return art;
 }
 
-void Publish(uint32_t obj) {
-    gxc::MainExit& m = gxc::g_main_exit;
-    for (int c = 0; c < 4; ++c)
-        for (int k = 0; k < 2; ++k)
-            m.tex[c][k] = g_cards.texel[c][k];
-    m.cursor = g_sel ? int(g_cell) : int(sh::Read32(obj + 0x90u));
-    m.selected = g_sel;
-    m.art = g_art_up;
-    m.frame = gxc::g_hud_frame != 0 ? gxc::g_hud_frame : 1;
+// GX RGBA8: 4x4 tiles of 64 bytes, the 16 AR pairs then the 16 GB pairs.
+std::vector<uint8_t> EncodeRgba8(const uint8_t* rgba, uint32_t w, uint32_t h) {
+    const uint32_t W = (w + 3) & ~3u, H = (h + 3) & ~3u;
+    std::vector<uint8_t> out(size_t(W) * H * 4, 0);
+    size_t o = 0;
+    for (uint32_t ty = 0; ty < H; ty += 4)
+        for (uint32_t tx = 0; tx < W; tx += 4, o += 64)
+            for (uint32_t i = 0; i < 16; ++i) {
+                const uint32_t x = tx + i % 4, y = ty + i / 4;
+                if (x >= w || y >= h)
+                    continue;
+                const uint8_t* p = &rgba[(size_t(y) * w + x) * 4];
+                out[o + i * 2] = p[3];
+                out[o + i * 2 + 1] = p[0];
+                out[o + 32 + i * 2] = p[1];
+                out[o + 32 + i * 2 + 1] = p[2];
+            }
+    return out;
+}
+
+void PutString(uint32_t ea, const char* s) {
+    const size_t n = std::strlen(s) + 1;
+    std::memcpy(sh::GuestPtr(ea, uint32_t(n)), s, n);
+}
+
+uint32_t FindTex(PPCContext& ctx, uint8_t* base, uint32_t dict, const char* name) {
+    const uint32_t ea = sh::g_guest_scratch + kScNames;
+    PutString(ea, name);
+    ctx.r[3] = dict, ctx.r[4] = ea;
+    sub_801A4BBC(ctx, base);  // RwTexDictionaryFindNamedTexture
+    return ctx.r[3];
+}
+
+// A 32-bit texture raster (as the game makes its own at run time: RwRasterCreate(w, h, 32,
+// rwRASTERTYPETEXTURE), raw write lock), named and added to `dict`. False: nothing added.
+bool AddTexture(PPCContext& ctx, uint8_t* base, uint32_t dict, uint32_t model, const char* name,
+                const std::vector<uint8_t>& rgba) {
+    ctx.r[3] = kCardW, ctx.r[4] = kCardH, ctx.r[5] = 32, ctx.r[6] = 4;
+    sub_801A19D4(ctx, base);  // RwRasterCreate
+    const uint32_t raster = ctx.r[3];
+    if (!IsRam(raster))
+        return false;
+    ctx.r[3] = raster, ctx.r[4] = 0, ctx.r[5] = 9;
+    sub_801A1AC8(ctx, base);  // RwRasterLock(write | raw)
+    const uint32_t pixels = ctx.r[3];
+    const uint32_t stride = sh::Read32(raster + 0x18u), height = sh::Read32(raster + 0x10u);
+    const std::vector<uint8_t> tex = EncodeRgba8(rgba.data(), kCardW, kCardH);
+    const bool fits = IsRam(pixels) && size_t(stride) * height >= tex.size();
+    if (Verbose()) {
+        const uint8_t* r = sh::GuestPtr(raster, 0x60);
+        char hex[0x60 * 2 + 1];
+        for (int i = 0; i < 0x60; ++i)
+            std::snprintf(hex + i * 2, 3, "%02X", r[i]);
+        sh::Log("menu principal: %s ráster %08X píxeles %08X paso %u alto %u (%zu B) %s", name, raster, pixels, stride,
+                height, tex.size(), hex);
+    }
+    if (fits)
+        std::memcpy(sh::GuestPtr(pixels, uint32_t(tex.size())), tex.data(), tex.size());
+    ctx.r[3] = raster;
+    sub_801A16A0(ctx, base);  // RwRasterUnlock
+    if (!fits) {
+        sh::Log("menu principal: ráster de %s inesperado (paso %u, alto %u)", name, stride, height);
+        return false;
+    }
+    ctx.r[3] = raster;
+    sub_801A4874(ctx, base);  // RwTextureCreate
+    const uint32_t texture = ctx.r[3];
+    if (!IsRam(texture))
+        return false;
+    sh::Write32(texture + 0x50u, sh::Read32(model + 0x50u));  // the card's filtering / addressing
+    const uint32_t ea = sh::g_guest_scratch + kScNames;
+    PutString(ea, name);
+    ctx.r[3] = texture, ctx.r[4] = ea;
+    sub_801A49E4(ctx, base);  // RwTextureSetName
+    ctx.r[3] = dict, ctx.r[4] = texture;
+    sub_801A4B3C(ctx, base);  // RwTexDictionaryAddTexture
+    return true;
+}
+
+uint32_t Registry() {  // MAIN's model record in advertiseD (0: not that menu)
+    const uint32_t data = g_rel_sec[1][6];
+    if (data == 0)
+        return 0;
+    const uint32_t reg = data + 0xDF4u;
+    return sh::Read32(reg) == 3u ? reg : 0u;
+}
+
+bool Ready(uint32_t obj) {  // this menu's movie has the EXIT card
+    const uint32_t reg = sh::Read32(obj + 0x38u);
+    return sh::g_settings.main_menu_exit && sh::g_guest_scratch != 0 && IsRam(reg) &&
+           sh::Read32(reg + 4u) == kLabels && sh::Read32(reg + 8u) == sh::g_guest_scratch + kScKeys;
+}
+
+// ---- cursor ----
+
+bool g_sel = false;           // EXIT has the cursor
+uint32_t g_cell = 3;          // the lower card +0x90 keeps meanwhile
+bool g_quit_pending = false;  // decide animation playing: ask when it ends
+
+void SlotExit(PPCContext& ctx, uint8_t* base, uint32_t obj) {
+    sh::Write32(obj + 0x350u + 4u * 0xCu, kExit);
+    sh::Write32(obj + 0x354u + 4u * 0xCu, kExited);
+    sh::Write32(obj + 0x358u + 4u * 0xCu, kExiteded);
+    ctx.r[3] = obj, ctx.r[4] = 4;
+    sub_90004114(ctx, base);  // fn_1_4028: head to the segment's start
+}
+void SlotCell(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t cell) {
+    ctx.r[3] = obj, ctx.r[4] = 4, ctx.r[5] = cell;
+    sub_90004144(ctx, base);  // fn_1_4058: the card's segment
+    ctx.r[3] = obj, ctx.r[4] = 4;
+    sub_90004114(ctx, base);
 }
 }  // namespace
 
-// fn_1_4D50: ADV_MAINMENU per-frame OnExec (every mode): the cards' textures for gxcore, the art.
+namespace sh {
+// hle.cpp, after each Expand2: MAIN.ANM gets the EXIT card. Returns the (new) size.
+uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size) {
+    if (!g_settings.main_menu_exit || g_guest_scratch == 0 || size < 0x100u || size > 0x200000u)
+        return size;
+    const uint8_t* p = GuestPtr(dst, size);
+    if (p == nullptr || p[0] != 0xB1 || p[1] != 0x01 || p[2] != 0 || p[3] != 0)
+        return size;
+    const uint32_t reg = Registry();
+    const uint32_t data = g_rel_sec[1][6];
+    const uint32_t cap = reg != 0 ? Read32(reg + 0x24u) : 0u;
+    static constexpr char kTag[] = "optented";  // OPTIONS' last label: only MAIN.ANM has it
+    if (reg == 0 || Read32(reg + 4u) != kOrigLabels || Read32(reg + 8u) != data + 0xC0Cu || cap < size ||
+        std::search(p, p + size, kTag, kTag + sizeof kTag) == p + size)
+        return size;
+    {  // label 17 must be "opt": it is this menu's table
+        const uint32_t s = Read32(data + 0xC0Cu + 17u * 8u);
+        if (!IsRam(s) || std::strcmp(reinterpret_cast<const char*>(GuestPtr(s, 4)), "opt") != 0)
+            return size;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::shared_ptr<const Art> art = GetArt();
+    if (!art)
+        return size;
+    Frame frame(ctx);
+    ctx.r[3] = 0;
+    sub_801A4C98(ctx, base);  // RwTexDictionaryGetCurrent
+    const uint32_t dict = ctx.r[3];
+    const uint32_t model = IsRam(dict) ? FindTex(ctx, base, dict, "main_007") : 0u;
+    if (!IsRam(model)) {
+        Log("menu principal: sin diccionario del menú al cargar MAIN.ANM");
+        return size;
+    }
+    if (!IsRam(FindTex(ctx, base, dict, "main_200")) &&
+        (!AddTexture(ctx, base, dict, model, "main_200", art->low[0]) ||
+         !AddTexture(ctx, base, dict, model, "main_201", art->low[1])))
+        return size;
+    std::string err;
+    const size_t n = MaestroAddExitCard(GuestPtr(dst, cap), size, cap, {kDx, kDy, "main_200", "main_201"}, &err);
+    if (n == 0) {
+        Log("menu principal: MAIN.ANM sin tarjeta SALIR (%s)", err.c_str());
+        return size;
+    }
+    // The label table: the game's 61, then ours.
+    const uint32_t keys = g_guest_scratch + kScKeys;
+    std::memcpy(GuestPtr(keys, kOrigLabels * 8u), GuestPtr(data + 0xC0Cu, kOrigLabels * 8u), kOrigLabels * 8u);
+    for (uint32_t i = 0; i < 5; ++i) {
+        const uint32_t s = g_guest_scratch + kScLabels + i * 16u;
+        PutString(s, kNewLabels[i]);
+        Write32(keys + (kOrigLabels + i) * 8u, s);
+        Write32(keys + (kOrigLabels + i) * 8u + 4u, 0);
+    }
+    Write32(reg + 8u, keys);
+    Write32(reg + 4u, kLabels);
+    g_sel = false;
+    g_quit_pending = false;
+    Log("menu principal: tarjeta SALIR nativa en MAIN.ANM (%u → %zu B, %.1f ms)", size, n,
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    return uint32_t(n);
+}
+
+// button_icons.cpp texture hook: the 4x EXIT art for its texels (HD menu words on).
+bool MainExitReplace(uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out, uint32_t& out_w,
+                     uint32_t& out_h) {
+    if (w != kCardW || h != kCardH || !MenuWordsActive())
+        return false;
+    std::shared_ptr<const Art> art;
+    {
+        std::lock_guard<std::mutex> lock(g_art_mu);
+        art = g_art;
+    }
+    if (!art || art->high[0].empty())
+        return false;
+    for (int k = 0; k < 2; ++k)
+        if (art->low[k].size() == size_t(w) * h * 4 && std::memcmp(rgba, art->low[k].data(), art->low[k].size()) == 0) {
+            out = art->high[k];
+            out_w = kCardW * kScale;
+            out_h = kCardH * kScale;
+            return true;
+        }
+    return false;
+}
+}  // namespace sh
+
+// fn_1_4D50: ADV_MAINMENU per-frame OnExec (every mode).
 PPC_EXTERN_FUNC(sub_90004E3C_orig);
 void wrap_fn_1_4D50(PPCContext& ctx, uint8_t* base) {
     const uint32_t lr = ctx.lr;
     const uint32_t obj = ctx.r[3];
     static uint32_t s_obj = 0;
-    if (obj != s_obj) {  // a new menu: nothing of the last one's cursor (its textures are gone)
+    if (obj != s_obj) {  // a new menu
         s_obj = obj;
         g_sel = false;
+        g_quit_pending = false;
     }
-    if (!sh::g_settings.main_menu_exit) {
-        if (g_sel) {
-            Frame f(ctx);
-            Unselect(ctx, base);
-        }
-        g_cards_ok = false;
-    } else {
-        g_cards_ok = FindCards(g_cards);
-        if (g_sel && (!g_cards_ok || sh::Read32(obj + 0x28u) != 5u)) {
-            Frame f(ctx);
-            Unselect(ctx, base);
-        }
-        if (g_cards_ok) {
-            static bool s_logged = false;
-            if (!s_logged && Verbose()) {
-                s_logged = true;
-                for (int c = 0; c < 4; ++c)
-                    sh::Log("menu principal: celda %d texturas %08X/%08X texeles %08X/%08X", c, g_cards.tex[c][0],
-                            g_cards.tex[c][1], g_cards.texel[c][0], g_cards.texel[c][1]);
-            }
-            ArtFrame();
-            Publish(obj);
-        }
+    const uint32_t mode = sh::Read32(obj + 0x28u);
+    static int s_trace = 0;  // TMPDBG
+    if (Verbose() && g_quit_pending)
+        s_trace = 40;
+    if (s_trace > 0) {
+        --s_trace;
+        float head;
+        const uint32_t hb = sh::Read32(obj + 0x34u);
+        std::memcpy(&head, &hb, 4);
+        sh::Log("TMPDBG modo %u pide %u cabezal %.1f ranura %u/%u/%u celda %u sel %d", mode, sh::Read32(obj + 0x2Cu), head,
+                sh::Read32(obj + 0x380u), sh::Read32(obj + 0x384u), sh::Read32(obj + 0x388u), sh::Read32(obj + 0x90u),
+                int(g_sel));
     }
+    if (g_sel && mode != 5u && mode != 1u)
+        g_sel = false;
     ctx.r[3] = obj;
     ctx.lr = lr;
     sub_90004E3C_orig(ctx, base);
@@ -437,14 +549,24 @@ PPC_EXTERN_FUNC(sub_900048C4_orig);
 void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     const uint32_t lr = ctx.lr;
     const uint32_t obj = ctx.r[3];
-    if (sh::g_settings.main_menu_exit && g_cards_ok && gxc::g_main_exit.art) {
+    if (Ready(obj)) {
         Frame frame(ctx);
+        if (g_quit_pending) {  // the decide animation has ended
+            g_quit_pending = false;
+            if (g_sel)  // the game's SetMode(5) put the slot back on +0x90's card
+                SlotExit(ctx, base, obj);
+            aurora_quitdlg_request_open();
+            if (Verbose())
+                sh::Log("menu principal: SALIR pulsado, se pregunta");
+        }
         const uint32_t cell = sh::Read32(obj + 0x90u);
         bool handled = false;
         if (!g_sel) {
             if ((cell == 1 || cell == 3) && Dir(ctx, base, kDown)) {
                 Sound(ctx, base, kSeCursor);
-                Select(ctx, base, obj, cell);
+                g_sel = true;
+                g_cell = cell;
+                SlotExit(ctx, base, obj);
                 if (Verbose())
                     sh::Log("menu principal: SALIR seleccionado (desde la celda %u)", cell);
                 handled = true;
@@ -453,35 +575,40 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
             handled = true;
             if (Dir(ctx, base, kUp)) {
                 Sound(ctx, base, kSeCursor);
-                Unselect(ctx, base);
+                g_sel = false;
+                SlotCell(ctx, base, obj, g_cell);
                 if (Verbose())
                     sh::Log("menu principal: vuelta a la celda %u", g_cell);
             } else {
                 ctx.r[3] = obj, ctx.r[4] = 4;
-                sub_900043C4(ctx, base);  // fn_1_42D8: the cursor's highlight animation keeps looping
+                sub_900043C4(ctx, base);  // fn_1_42D8: the highlight loop
                 ctx.r[3] = kPad, ctx.r[4] = 0xFFFFFFFFu;
                 sub_800A9398(ctx, base);
                 const uint32_t button = ctx.r[3];  // 1 back, 2 decide, 3 help
                 if (button == 1) {
                     // The game's Back on this menu: to the title screen.
                     Sound(ctx, base, kSeBack);
-                    Unselect(ctx, base);
+                    g_sel = false;
+                    SlotCell(ctx, base, obj, g_cell);
                     sh::Write32(obj + 0x48u, 0);
                     sh::Write32(obj + 0x2Cu, 2);
                 } else if (button == 2) {
+                    // As the game's decide: play exitent → exitented (mode 1), then back to mode 5.
                     Sound(ctx, base, kSeDecide);
-                    aurora_quitdlg_request_open();
-                    if (Verbose())
-                        sh::Log("menu principal: SALIR pulsado, se pregunta");
+                    sh::Write32(obj + 0x64u, kExitent);
+                    sh::Write32(obj + 0x68u, kExitented);
+                    sh::Write32(obj + 0x60u, 5);
+                    sh::Write32(obj + 0x2Cu, 1);
+                    g_quit_pending = true;
                 }
             }
         }
         if (handled) {
-            gxc::g_main_exit.selected = g_sel;
-            gxc::g_main_exit.cursor = g_sel ? int(g_cell) : int(cell);
             ctx.lr = lr;
             return;
         }
+    } else {
+        g_sel = false;
     }
     ctx.r[3] = obj;
     sub_900048C4_orig(ctx, base);

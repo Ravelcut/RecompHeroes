@@ -35,7 +35,6 @@ std::uint32_t g_opt_alive_frame = 0;
 bool g_opt_pc_selected = false;
 unsigned g_opt_title_slot = 1;
 PauseOpt g_pause_opt;
-MainExit g_main_exit;
 namespace {
 // PE pixel format (BP 0x43 bits 0-2): only RGBA6_Z24 (1) keeps alpha in the EFB (Dolphin
 // EFBHasAlphaChannel). Never written = GXInit's RGB8_Z24.
