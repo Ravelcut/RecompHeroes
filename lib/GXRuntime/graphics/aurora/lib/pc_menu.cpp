@@ -198,20 +198,21 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   }
   {
     unsigned* a = m.anisotropy;
-    static const int kVals[] = {1, 2, 4, 8, 16};
+    static const int kVals[] = {0, 1, 2, 4, 8, 16};  // 0 off, 1 the game's own (4x on stage floors)
     gfx.opts.push_back({T("Filtrado anisotrópico"),
-                        T("Nitidez del suelo y las paredes vistos en ángulo, a lo lejos. Original: la de la consola "
-                        "(4x en el suelo de los niveles). 8x y 16x afinan más y dan mipmaps a las texturas que no los "
-                        "traen. Necesita el filtrado de texturas suave."),
+                        T("Nitidez del suelo y las paredes vistos en ángulo, a lo lejos. No: sin filtrado anisotrópico. "
+                        "Original (4x): el de la consola, solo en el suelo de los niveles. De 2x a 16x se aplica a todo "
+                        "el escenario y da mipmaps a las texturas que no los traen. Necesita el filtrado de texturas "
+                        "suave."),
                         Kind::Choice,
                         [a] {
                           int i = 0;
-                          while (i < 4 && kVals[i] < static_cast<int>(*a))
+                          while (i < 5 && kVals[i] < static_cast<int>(*a))
                             ++i;
                           return i;
                         },
-                        [a](int v) { *a = static_cast<unsigned>(kVals[std::clamp(v, 0, 4)]); },
-                        {T("Original"), "2x", "4x", "8x", "16x"}, 0, 0, 1});
+                        [a](int v) { *a = static_cast<unsigned>(kVals[std::clamp(v, 0, 5)]); },
+                        {T("No"), T("Original (4x)"), "2x", "4x", "8x", "16x"}, 0, 0, 1});
   }
   {
     auto [g, s] = toggle(m.model_shine);
@@ -307,15 +308,11 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                        {T("Jugador 1"), T("Jugador 2")}, 0, 0, 1});
   }
   if (m.deadzone_left != nullptr && m.deadzone_right != nullptr) {
-    // Original (-1: aurora's own, 24 % per axis), then a radial dead zone of 0..50 % in steps of 5.
-    static const char* const kPct[] = {"0 %",  "5 %",  "10 %", "15 %", "20 %", "25 %",
-                                       "30 %", "35 %", "40 %", "45 %", "50 %"};
+    // A slider: its left end is Original (-1: aurora's own, 24 % per axis), then a radial dead zone
+    // of 0..50 % in steps of 1.
     auto deadzone = [&](int* p, const char* label, const char* desc) {
-      std::vector<const char*> names = {T("Original (24 %)")};
-      names.insert(names.end(), std::begin(kPct), std::end(kPct));
-      pads.opts.push_back({label, desc, Kind::Choice,
-                           [p] { return *p < 0 ? 0 : std::clamp((*p + 2) / 5, 0, 10) + 1; },
-                           [p](int v) { *p = v <= 0 ? -1 : (std::clamp(v, 1, 11) - 1) * 5; }, names, 0, 0, 1});
+      pads.opts.push_back({label, desc, Kind::Slider, [p] { return std::clamp(*p, -1, 50); },
+                           [p](int v) { *p = std::clamp(v, -1, 50); }, {T("Original")}, -1, 50, 1});
     };
     deadzone(m.deadzone_left, T("Zona muerta stick izquierdo"),
              T("Cuánto hay que inclinar el stick izquierdo para que el personaje responda. Súbela si se mueve "
@@ -489,8 +486,8 @@ std::string value_text(const Opt& o) {
   const int v = o.get();
   if (o.kind == Kind::Button || o.kind == Kind::Bind)
     return "";
-  if (o.kind == Kind::Slider)
-    return std::to_string(v) + " %";
+  if (o.kind == Kind::Slider)  // names[0], if any: the name of its lowest value
+    return !o.names.empty() && v <= o.lo ? std::string(o.names[0]) : std::to_string(v) + " %";
   if (v >= 0 && v < static_cast<int>(o.names.size()))
     return o.names[v];
   return "?";
@@ -1925,8 +1922,10 @@ void draw(const AuroraRecompMenu* mp) {
         const float f = static_cast<float>(opt.get() - opt.lo) / static_cast<float>(std::max(1, opt.hi - opt.lo));
         // The mockup's slider (shadow, thin rest of the line, thick filled part, handle), shortened
         // to leave room for the value in % at its right end.
-        constexpr float kPctW = 120.f;  // room for "100 %"
-        const float x0 = L.sliderX0 + slide, x1 = L.sliderX1 - kPctW + slide, xv = x0 + (x1 - x0) * f;
+        float pct_w = 120.f;  // room for "100 %" (or the name of its lowest value)
+        if (!opt.names.empty())
+          pct_w = std::max(pct_w, text_w(opt.names[0], kValue * 0.9f) / s + 24.f);
+        const float x0 = L.sliderX0 + slide, x1 = L.sliderX1 - pct_w + slide, xv = x0 + (x1 - x0) * f;
         const ImU32 white = rgba(255, 255, 255, a), shadow = rgba(0, 0, 10, 0.6f * a);
         const float so = 3.f * s;
         dl->AddRectFilled(P(x0, cy - 7.f) + ImVec2(so, so), P(xv, cy + 7.f) + ImVec2(so, so), shadow, 3.f * s);

@@ -140,8 +140,8 @@ const char kDefaultIni[] =
     "hud_filter = bilinear\n"
     "; texture_filter: smooth (bilineal/trilineal, recomendado a alta resolucion) u original\n"
     "texture_filter = smooth\n"
-    "; anisotropy: filtrado anisotropico 1-16 (con texture_filter = smooth). 1 = el de la consola (4x en el\n"
-    ";             suelo de los niveles); mas de 1 tambien da mipmaps a las texturas 3D que no los traen\n"
+    "; anisotropy: filtrado anisotropico 0-16 (con texture_filter = smooth). 0 = ninguno, 1 = el de la consola\n"
+    ";             (4x en el suelo de los niveles); mas de 1 tambien da mipmaps a las texturas 3D que no los traen\n"
     "anisotropy = 8\n"
     "; show_fps: contador de FPS arriba a la izquierda\n"
     "show_fps = true\n"
@@ -366,7 +366,7 @@ void SettingsLoad(const std::filesystem::path& path) {
     if (auto it = kv.find("texture_filter"); it != kv.end())
         s.texture_smooth = it->second != "original";
     if (auto it = kv.find("anisotropy"); it != kv.end())
-        s.anisotropy = (unsigned)std::clamp(std::atoi(it->second.c_str()), 1, 16);
+        s.anisotropy = (unsigned)std::clamp(std::atoi(it->second.c_str()), 0, 16);
     if (auto it = kv.find("hud_smooth"); it != kv.end())  // legacy key
         s.hud_filter = ParseBool(it->second) ? 1 : 0;
     if (auto it = kv.find("hud_filter"); it != kv.end())

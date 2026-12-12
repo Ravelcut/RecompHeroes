@@ -1235,7 +1235,8 @@ uint32_t mip_levels_of(uint32_t mode0, uint32_t mode1) {
 // Anisotropic filtering extras (smooth filter, anisotropy > 1, 3D draws): a single-level texture gets a
 // mip chain of its own at its first decode, so distant and grazing surfaces filter instead of shimmering
 // (half the stage textures of Rail Canyon, Frog Forest, Lost Jungle and the special stages have none),
-// and the sampler uses mips and AF under any GX min filter. Off (anisotropy 1): the game's own filtering.
+// and the sampler uses mips and AF under any GX min filter. Original (anisotropy 1): the game's own
+// filtering (its 4x on the stage floors); No (0): no AF at all, not even the game's.
 // SH_AF_OLD=1 (A/B tests): the filtering before these extras and before the game's own 4x.
 const bool g_afOld = std::getenv("SH_AF_OLD") != nullptr;
 bool af_world(const gxc::DrawPlan& plan) {
@@ -1984,7 +1985,9 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       // TX_SETMODE0 max_aniso (bits 19-20: 1x/2x/4x). The game asks 4x for its mipmapped stage
       // textures (fn_8004A81C); the GameCube applied it, so it is the floor in both filter modes.
       const uint16_t gx_aniso =
-          mipped && has_mips && !g_afOld ? uint16_t(1u << std::min((mode0 >> 19) & 3u, 2u)) : uint16_t(1);
+          mipped && has_mips && !g_afOld && gxc::g_texture_anisotropy != 0u
+              ? uint16_t(1u << std::min((mode0 >> 19) & 3u, 2u))
+              : uint16_t(1);
       if (linear) {
         // Smooth: bilinear/trilinear (+ anisotropic) regardless of the game's
         // point-sampling, which turns blocky when rendered above 640x480. With the AF extras the
