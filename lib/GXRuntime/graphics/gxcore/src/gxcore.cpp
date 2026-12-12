@@ -2026,6 +2026,13 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           if (draw.texture.format == 9u && draw.texture.width == draw.texture.height &&
               (draw.texture.width == 512u || draw.texture.width == 256u))
             text_line = true;
+          // Titles across the middle of the screen (boss names, issue #24): one texture per letter,
+          // each zooming in around its place, the line growing letter by letter. The row history
+          // misses them (the line reaches the middle third late, an animating letter never has the
+          // same extents twice) and their side letters and effects were anchored to the window
+          // edges, then jumped. HUD anchored to the sides stays in the top and bottom bands.
+          if (std::fabs(ndcy_min + ndcy_max) < 0.5f && ndcy_max - ndcy_min < 0.8f && ndc_max - ndc_min < 0.8f)
+            text_line = true;
         }
         // Results screen (MISSION CLEAR): big translucent panels on both halves of the 4:3 area.
         // Anchoring its side elements to the window edges would pull each panel apart from its
