@@ -127,14 +127,19 @@ wgpu::BlendFactor to_blend_factor_dst(gxc::DstBlendFactor factor) {
 // Texture bind group layout for a used-texmap set (63/Mfin multi-texmap): texmap
 // t occupies binding 2t (texture) + 2t+1 (sampler), matching the WGSL. Cached per
 // mask; used_mask=1 (texmap 0 only) reproduces the pre-Mfin single-texmap layout.
-wgpu::BindGroupLayout texture_bind_group_layout(uint32_t used_mask = 1u) {
-  // Called from the render thread (bind groups) and the pipeline thread (layouts).
+const wgpu::BindGroupLayout& texture_bind_group_layout(uint32_t used_mask = 1u) {
+  // Called from the render thread (bind groups, every textured draw) and the pipeline thread
+  // (layouts). Layouts are created once per mask and never released: after the first call a mask is
+  // read without lock or refcount (the ready flag publishes the slot).
+  static std::array<wgpu::BindGroupLayout, 256> s_layouts;
+  static std::array<std::atomic<bool>, 256> s_ready{};
+  used_mask &= 0xFFu;  // 8 texmaps
+  if (s_ready[used_mask].load(std::memory_order_acquire))
+    return s_layouts[used_mask];
   static std::mutex s_mutex;
   std::lock_guard lock{s_mutex};
-  static absl::flat_hash_map<uint32_t, wgpu::BindGroupLayout> cache;
-  auto it = cache.find(used_mask);
-  if (it != cache.end())
-    return it->second;
+  if (s_ready[used_mask].load(std::memory_order_relaxed))
+    return s_layouts[used_mask];
   std::vector<wgpu::BindGroupLayoutEntry> entries;
   for (uint32_t t = 0; t < 8u; ++t) {
     if ((used_mask & (1u << t)) == 0u)
@@ -162,9 +167,9 @@ wgpu::BindGroupLayout texture_bind_group_layout(uint32_t used_mask = 1u) {
       .entryCount = entries.size(),
       .entries = entries.data(),
   };
-  auto layout = g_device.CreateBindGroupLayout(&descriptor);
-  cache.emplace(used_mask, layout);
-  return layout;
+  s_layouts[used_mask] = g_device.CreateBindGroupLayout(&descriptor);
+  s_ready[used_mask].store(true, std::memory_order_release);
+  return s_layouts[used_mask];
 }
 
 // Guest-identity texture cache (S13 A3). Keyed by the texture's guest identity
@@ -784,6 +789,7 @@ struct EncState {
   const void* ibuf = nullptr;
   uint64_t group[4] = {};   // 0 = unknown; bind group id (texture) or uniform tag
   uint32_t goff[4] = {};
+  uint32_t bgGen[4] = {};   // bind group cache generation when a texture group was looked up
 };
 thread_local EncState t_enc;
 // SH_ENCODE_DEDUP=2 (verification): on and off on alternate frames (the images must not differ).
@@ -829,7 +835,7 @@ static void set_vs_group(const wgpu::RenderPassEncoder& pass, const DrawData& da
 }
 
 static void set_texture_group(const wgpu::RenderPassEncoder& pass, uint32_t slot, BindGroupRef id,
-                              const wgpu::BindGroup& bg) {
+                              const wgpu::BindGroup& bg, uint32_t gen) {
   const uint64_t key = static_cast<uint64_t>(id) & ~kUniformTag;
   if (g_encDedup && key != 0 && t_enc.group[slot] == key)
     return;
@@ -838,6 +844,14 @@ static void set_texture_group(const wgpu::RenderPassEncoder& pass, uint32_t slot
   pass.SetBindGroup(slot, bg);
   t_enc.group[slot] = key;
   t_enc.goff[slot] = 0;
+  t_enc.bgGen[slot] = gen;
+}
+
+// The texture group of this id is already bound in this pass, found in the cache under the current
+// generation: set_texture_group would skip it, so the cache lookup (mutex + refcount) is not needed.
+static bool texture_group_bound(uint32_t slot, BindGroupRef id) {
+  const uint64_t key = static_cast<uint64_t>(id) & ~kUniformTag;
+  return g_encDedup && key != 0 && t_enc.group[slot] == key && t_enc.bgGen[slot] == bind_group_generation();
 }
 
 static void draw_geometry(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
@@ -880,18 +894,24 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
       count_skipped_draw();
       return;
     }
+    const uint32_t uberGen = bind_group_generation();
     wgpu::BindGroup tex = find_bind_group(data.uberTextureBindGroup);
     if (!tex)
       return;
     g_uberDraws.fetch_add(1, std::memory_order_relaxed);
     set_vs_group(pass, data);
     set_uniform_group(pass, 2, data.uberUniformRange.offset);
-    set_texture_group(pass, 3, data.uberTextureBindGroup, tex);
+    set_texture_group(pass, 3, data.uberTextureBindGroup, tex, uberGen);
     draw_geometry(data, pass);
     return;
   }
+  // group 2 = texture; with TEV, group 2 = PS uniform (same dynamic-uniform bind group, its own
+  // offset) and group 3 = texture.
+  const uint32_t texSlot = data.tev ? 3u : 2u;
   wgpu::BindGroup tex;
-  if (data.textureBindGroup != 0) {
+  uint32_t texGen = 0;
+  if (data.textureBindGroup != 0 && !texture_group_bound(texSlot, data.textureBindGroup)) {
+    texGen = bind_group_generation();
     tex = find_bind_group(data.textureBindGroup);
     if (!tex)
       return;
@@ -900,16 +920,10 @@ void render(const DrawData& data, const wgpu::RenderPassEncoder& pass) {
     return;
   }
   set_vs_group(pass, data);
-  if (data.tev) {
-    // group 2 = PS uniform (same dynamic-uniform bind group, its own offset);
-    // group 3 = texture.
+  if (data.tev)
     set_uniform_group(pass, 2, data.pixelUniformRange.offset);
-    if (tex) {
-      set_texture_group(pass, 3, data.textureBindGroup, tex);
-    }
-  } else if (tex) {
-    set_texture_group(pass, 2, data.textureBindGroup, tex);
-  }
+  if (tex)
+    set_texture_group(pass, texSlot, data.textureBindGroup, tex, texGen);
   draw_geometry(data, pass);
 }
 

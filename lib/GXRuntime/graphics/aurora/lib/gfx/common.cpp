@@ -2273,17 +2273,34 @@ Range push_texture_data(const uint8_t* data, u32 bytesPerRow, u32 rowsPerImage) 
 
 BindGroupRef bind_group_ref(const WGPUBindGroupDescriptor& descriptor) {
   const auto id = xxh3_hash(descriptor);
-  std::lock_guard lock{g_bindGroupCacheMutex};
-  const auto it = g_cachedBindGroups.find(id);
-  if (it == g_cachedBindGroups.end()) {
-    auto bg = wgpu::BindGroup::Acquire(wgpuDeviceCreateBindGroup(g_device.Get(), &descriptor));
-    g_cachedBindGroups.emplace(id, CachedBindGroup{
-                                       .bindGroup = std::move(bg),
-                                       .lastUsedFrame = g_frameIndex,
-                                   });
-  } else {
-    it->second.lastUsedFrame = g_frameIndex;
+  // Ids already marked used this frame (per thread): most draws bind the group of the draw before,
+  // and an entry marked this frame can't expire before the frame ends (32-frame retention);
+  // clear_caches bumps the generation.
+  struct Marked {
+    BindGroupRef id;
+    uint32_t frame;
+    uint32_t gen;
+  };
+  thread_local std::array<Marked, 64> t_marked{};
+  Marked& marked = t_marked[id & 63u];
+  const uint32_t frame = g_frameIndex;
+  const uint32_t gen = g_bindGroupGeneration.load(std::memory_order_acquire);
+  if (marked.id == id && marked.frame == frame && marked.gen == gen)
+    return id;
+  {
+    std::lock_guard lock{g_bindGroupCacheMutex};
+    const auto it = g_cachedBindGroups.find(id);
+    if (it == g_cachedBindGroups.end()) {
+      auto bg = wgpu::BindGroup::Acquire(wgpuDeviceCreateBindGroup(g_device.Get(), &descriptor));
+      g_cachedBindGroups.emplace(id, CachedBindGroup{
+                                         .bindGroup = std::move(bg),
+                                         .lastUsedFrame = frame,
+                                     });
+    } else {
+      it->second.lastUsedFrame = frame;
+    }
   }
+  marked = {id, frame, gen};
   return id;
 }
 
