@@ -122,6 +122,11 @@ Grep: `grep -n "STORYMANAGE" docs/re/funcs.txt`, address→unit: find `@unit a-b
   resident in MEM1 at Rail Canyon start had prevs that are not plain absolute pointers: read it from ARAM.
 - Crash log (runtime main.cpp LogGuestStack): PPC back chain from r1, saved LR at caller frame +4.
 
+## Menus (advertiseD, RE 2026-12-12)
+- Menus are Rt2dMaestro movies (.ANM in .one + .TXD); the REL only moves the playhead between frame labels.
+  Full guide, formats, addresses and native recipes (new card/button/hexagon, ADV_WINDOW dialogs, own
+  screens): docs/re/menus/README.md. Read-only parsers: tools/re_menus/ (maestro.py).
+
 ## Runtime-side map (SonicHeroesNative)
 - Guest calls from hooks: `Call(ctx, fn, r3, r4, r5)` (saves ctx).
 - `R` lines at end of funcs.txt = one-line purpose of each runtime source.
