@@ -343,6 +343,30 @@ bool LauncherPakFile(const std::string& name, std::vector<uint8_t>& bytes) {
     return true;
 }
 
+// Generated data of any kind in cache\ (e.g. hd_font.cpp's learned letters).
+bool CacheRead(const std::string& name, std::vector<uint8_t>& bytes) {
+    if (IgnoreCustom())
+        return false;
+    std::ifstream f(CacheDir() / name, std::ios::binary);
+    if (!f)
+        return false;
+    bytes.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    return !bytes.empty();
+}
+
+void CacheWrite(const std::string& name, const std::vector<uint8_t>& bytes) {
+    if (IgnoreCustom())
+        return;
+    const auto path = CacheDir() / name, tmp = CacheDir() / (name + ".tmp");
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f || !f.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())))
+            return;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);  // whole file or none
+}
+
 // Generated file the game keeps adding to (not a player edit): rewritten each time.
 void CustomReplace(const std::string& name, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
     if (IgnoreCustom())

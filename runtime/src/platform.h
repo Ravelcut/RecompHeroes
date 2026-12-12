@@ -34,6 +34,7 @@ void IdleWake();
 // Host threads.
 void StartThread(const char* name, void (*fn)(void*), void* arg);  // detached
 void SetThreadName(const char* name);
+void LowerThreadPriority();  // calling thread below normal (background preparation work)
 void SleepMs(unsigned ms);
 void TimerResolution1ms();  // finer Sleep granularity where the OS needs asking (Windows)
 unsigned long ThreadId();

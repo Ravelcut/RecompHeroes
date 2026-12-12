@@ -44,6 +44,11 @@ extern bool g_opt_pc_selected;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
 void set_opt_texture_scaled(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba, float scale);
 void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
+std::vector<std::uint8_t> decode_texture(std::uint32_t format, std::uint32_t width, std::uint32_t height,
+                                         const std::uint8_t* data, std::size_t size);
+std::vector<std::uint8_t> decode_ci(std::uint32_t format, std::uint32_t width, std::uint32_t height,
+                                    const std::uint8_t* data, std::size_t size, std::uint32_t tlut_format,
+                                    std::uint32_t tlut_entries, const std::uint8_t* tlut_data, std::size_t tlut_size);
 }  // namespace gxruntime::gxcore
 
 namespace {
@@ -382,6 +387,59 @@ bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out) {
                                 if (X < w && Y < h)
                                     std::memcpy(&out.rgba[(size_t(Y) * w + X) * 4], pal[v], 4);
                             }
+                found = true;
+                return;
+            }
+            p = body + size;
+        }
+    };
+    walk(walk, 0, t.size(), 0);
+    return found;
+}
+
+// A C4/C8 or RGB5A3 texture's raw GameCube texels (level 0, as the game uploads them: the texture hook's
+// XXH3 key) plus its RGBA decode, the hook's own (gxcore: its colour expansion differs from
+// TxdTexture's by a step here and there), so what is built from it matches the game's texture exactly.
+bool TxdTexels(const std::vector<uint8_t>& t, const char* name, Tex& out, std::vector<uint8_t>& texels) {
+    const bool decoded = TxdTexture(t, name, out);  // CMPR is not decoded here: its texels and size only
+    bool found = false;
+    auto walk = [&](auto&& self, size_t p, size_t end, int depth) -> void {
+        while (!found && p + 12 <= end) {
+            const uint32_t type = Le32(&t[p]), size = Le32(&t[p + 4]);
+            const size_t body = p + 12;
+            if (body + size > end)
+                return;
+            if (type == 0x16u || type == 0x15u) {
+                self(self, body, body + size, depth + 1);
+            } else if (type == 1u && depth == 2 && size > 0x6C && t[body + 3] == 6u &&
+                       _strnicmp((const char*)&t[body + 0x18], name, 32) == 0) {
+                const uint8_t* s = &t[body];
+                const uint32_t w = Be16(s + 0x5C), h = Be16(s + 0x5E), fmt = s[0x62];
+                const uint32_t colors = fmt == 8u ? 16u : fmt == 9u ? 256u : 0u;
+                const size_t q = 0x68 + size_t(colors) * 2;
+                const bool direct = fmt == 5u || fmt == 4u;
+                const bool half = fmt == 8u || fmt == 14u;  // C4, CMPR (title screen): 4 bits a texel, 8x8 tiles
+                const uint32_t tw = direct ? 4u : 8u, th = half ? 8u : 4u;
+                const uint32_t W = (w + tw - 1) / tw * tw, H = (h + th - 1) / th * th;
+                const size_t l0 = half ? size_t(W) * H / 2 : direct ? size_t(W) * H * 2 : size_t(W) * H;
+                if (q + 4 + l0 > size)
+                    return;
+                if (!decoded && fmt != 14u)
+                    return;
+                if (!decoded) {
+                    out.w = w;
+                    out.h = h;
+                    out.rgba.clear();
+                }
+                texels.assign(s + q + 4, s + q + 4 + l0);
+                if (decoded) {
+                    std::vector<uint8_t> rgba =
+                        colors != 0 ? gxruntime::gxcore::decode_ci(fmt, w, h, texels.data(), texels.size(), 2u /* RGB5A3 */,
+                                                                   colors, s + 0x68, size_t(colors) * 2)
+                                    : gxruntime::gxcore::decode_texture(fmt, w, h, texels.data(), texels.size());
+                    if (rgba.size() == size_t(w) * h * 4)
+                        out.rgba = std::move(rgba);
+                }
                 found = true;
                 return;
             }

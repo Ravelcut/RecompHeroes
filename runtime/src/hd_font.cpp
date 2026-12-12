@@ -16,9 +16,6 @@
 #else
 #include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_surface.h>
-#include <sys/resource.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -47,7 +44,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "platform.h"
 #include "runtime.h"
+
+#include <xxhash.h>
 
 namespace gxruntime::gxcore {  // gxcore.hpp (not on the runtime's include path)
 using HdFontAtlasFn = bool (*)(const std::uint8_t* lo, std::uint32_t width, std::uint32_t height,
@@ -130,8 +130,12 @@ std::unique_ptr<FontFamily> g_nunito;
 #endif
 float g_capH = 1.f, g_base = 0.f;  // Nunito 'H' at em 100: cap height, baseline
 std::mutex g_mutex;
-std::unordered_map<uint64_t, int> g_class;                    // cell mask hash -> letter (or -1)
 std::unordered_map<uint64_t, std::vector<uint8_t>> g_drawn;   // (letter, ink span) -> 96x96 alpha
+// Letters recognised in the game's text atlases: cell shape (24x24 mask bits) -> letter (or -1) and
+// ink span. Kept in cache\hd_font_letters.bin, so the next session recognises and draws them ahead
+// (Preload) and the first texts on screen do not wait for it.
+std::unordered_map<std::string, std::array<int, 3>> g_known;
+size_t g_known_saved = 0;  // g_known.size() last written
 
 // Ink mask (alpha > threshold) -> bounding box and a kFw x kFh feature (area average).
 bool Feature(const uint8_t* m, int w, int h, float* f, int& x0, int& y0, int& x1, int& y1) {
@@ -564,11 +568,6 @@ int Classify(const uint8_t* mask, int& x0, int& x1) {
     int y0, y1;
     if (!Feature(mask, kCell, kCell, f, x0, y0, x1, y1))
         return -1;
-    uint64_t h = 1469598103934665603ull;
-    for (int i = 0; i < kCell * kCell; ++i)
-        h = (h ^ mask[i]) * 1099511628211ull;
-    if (auto it = g_class.find(h); it != g_class.end())
-        return it->second;
     // A solid block (cursor / box) is not a letter.
     int ink = 0;
     for (int y = y0; y <= y1; ++y)
@@ -615,7 +614,6 @@ int Classify(const uint8_t* mask, int& x0, int& x1) {
                      code < 0 ? " (original)" : "", y0, y1, x0, x1);
         std::fflush(s_log);
     }
-    g_class.emplace(h, code);
     return code;
 }
 
@@ -1064,7 +1062,7 @@ const uint64_t* HdFontCells(uint32_t* count) {
 
 bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
     g_cellSigFresh = false;
-    if (!g_settings.hd_font)
+    if (!HdFontOn())
         return false;
     std::call_once(g_once, Init);
     if (!g_ready)
@@ -1144,17 +1142,15 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
                 if (any && !colour && bw == kCell && bh == kCell && cy < 21) {
                     // The same letters come back in every text: their recognition is kept by shape
                     // (it was most of the 2-3 ms each new atlas spent here).
-                    static std::unordered_map<std::string, std::array<int, 3>> s_known;
                     std::string key(kCell * kCell / 8, '\0');
                     for (int i = 0; i < kCell * kCell; ++i)
                         key[size_t(i) >> 3] = char(uint8_t(key[size_t(i) >> 3]) | (mask[i] << (i & 7)));
-                    if (auto k = s_known.find(key); k != s_known.end()) {
+                    if (auto k = g_known.find(key); k != g_known.end()) {
                         code = k->second[0], x0 = k->second[1], x1 = k->second[2];
                     } else {
                         code = Classify(mask, x0, x1);
-                        if (s_known.size() > 4096)
-                            s_known.clear();
-                        s_known.emplace(std::move(key), std::array<int, 3>{code, x0, x1});
+                        if (g_known.size() < 4096)
+                            g_known.emplace(std::move(key), std::array<int, 3>{code, x0, x1});
                     }
                 }
                 s_letters += code >= 0;
@@ -1316,14 +1312,97 @@ bool HdFontAtlas(const uint8_t* lo, uint32_t w, uint32_t h, uint8_t* hd4x) {
     return ok;
 }
 
+// cache\hd_font_letters.bin: "SHFL", u32 version, u64 signature of what recognising and drawing
+// depend on (reference letters, Nunito metrics), u32 count, then per letter the 72-byte cell shape,
+// i32 letter, i16 ink x0, i16 ink x1. Another signature (new references, other font): ignored.
+constexpr uint32_t kKnownVersion = 1;
+constexpr size_t kKnownKey = kCell * kCell / 8, kKnownRec = kKnownKey + 8;
+
+uint64_t KnownSig() {
+    uint64_t h = 0x5348464Cull ^ kKnownVersion;
+    const auto mix = [&h](const void* p, size_t n) { h = XXH3_64bits_withSeed(p, n, h); };
+    for (const Ref& r : g_refs) {
+        const int32_t v[6] = {int32_t(r.ch), r.top, r.bottom, r.width, r.desc ? 1 : 0, r.cue.acc ? 1 : 0};
+        mix(v, sizeof v);
+        mix(r.f, sizeof r.f);
+        mix(&r.cue.openR, sizeof r.cue.openR);
+        mix(&r.cue.kind, sizeof r.cue.kind);
+        mix(r.cue.a, sizeof r.cue.a);
+    }
+    const float m[2] = {g_capH, g_base};
+    mix(m, sizeof m);
+    return h;
+}
+
+uint32_t Rd32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
+
+void LoadKnown() {
+    std::vector<uint8_t> f;
+    if (!CacheRead("hd_font_letters.bin", f) || f.size() < 20 || std::memcmp(f.data(), "SHFL", 4) != 0 ||
+        Rd32(&f[4]) != kKnownVersion)
+        return;
+    uint64_t sig = 0;
+    std::memcpy(&sig, &f[8], 8);
+    const size_t n = Rd32(&f[16]);
+    if (sig != KnownSig() || f.size() < 20 + n * kKnownRec) {
+        Log("hd font: hd_font_letters.bin de otra versión, se ignora");
+        return;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    size_t drawn = 0;
+    for (size_t i = 0; i < n;) {
+        std::lock_guard lock(g_mutex);  // a few letters at a time: a text atlas waits less
+        for (size_t k = 0; k < 4 && i < n; ++k, ++i) {
+            const uint8_t* r = &f[20 + i * kKnownRec];
+            int16_t x0 = 0, x1 = 0;
+            std::memcpy(&x0, r + kKnownKey + 4, 2);
+            std::memcpy(&x1, r + kKnownKey + 6, 2);
+            const int code = int32_t(Rd32(r + kKnownKey));
+            if (!g_known.emplace(std::string(reinterpret_cast<const char*>(r), kKnownKey), std::array<int, 3>{code, x0, x1})
+                     .second)
+                continue;
+            if (code >= 0)
+                Draw(code, x0, x1), ++drawn;
+        }
+    }
+    {
+        std::lock_guard lock(g_mutex);
+        g_known_saved = g_known.size();
+    }
+    Log("hd font: %zu letras aprendidas en otras partidas, %zu dibujadas (%.0f ms)", n, drawn,
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
+// Writes the letters learned so far when there are new ones (own thread: no file work on the game's).
+void SaveKnown() {
+    std::vector<uint8_t> f;
+    {
+        std::lock_guard lock(g_mutex);
+        if (g_known.size() == g_known_saved)  // (letters are only learned once Init is done)
+            return;
+        g_known_saved = g_known.size();
+        f.resize(20 + g_known.size() * kKnownRec);
+        std::memcpy(f.data(), "SHFL", 4);
+        const uint32_t ver = kKnownVersion, n = uint32_t(g_known.size());
+        const uint64_t sig = KnownSig();
+        std::memcpy(&f[4], &ver, 4), std::memcpy(&f[8], &sig, 8), std::memcpy(&f[16], &n, 4);
+        size_t o = 20;
+        for (const auto& [key, v] : g_known) {
+            std::memcpy(&f[o], key.data(), kKnownKey);
+            const int32_t code = v[0];
+            const int16_t x0 = int16_t(v[1]), x1 = int16_t(v[2]);
+            std::memcpy(&f[o + kKnownKey], &code, 4), std::memcpy(&f[o + kKnownKey + 4], &x0, 2),
+                std::memcpy(&f[o + kKnownKey + 6], &x1, 2);
+            o += kKnownRec;
+        }
+    }
+    std::thread([f = std::move(f)] { CacheWrite("hd_font_letters.bin", f); }).detach();
+}
+
 // Reference letters and the subtitle sheets built off the render thread when the game starts, so
 // the first text that appears does not wait for them (about 0.6 s).
 void Preload() {
-#ifdef _WIN32
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-#else
-    setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), 5);  // per thread on Linux
-#endif
+    plat::LowerThreadPriority();
     std::call_once(g_once, Init);
     if (!g_ready)
         return;
@@ -1338,6 +1417,7 @@ void Preload() {
         if (g_sheets[i].hd.empty())
             BuildSheet(g_sheets[i]);
     }
+    LoadKnown();
     Log("hd font: precargada");
 }
 
@@ -1349,6 +1429,8 @@ void HdFontPreload() {
         return;
     std::thread(Preload).detach();
 }
+
+void HdFontSaveLetters() { SaveKnown(); }
 
 void HdFontInit() {
     gxruntime::gxcore::g_hd_font_atlas = HdFontAtlas;

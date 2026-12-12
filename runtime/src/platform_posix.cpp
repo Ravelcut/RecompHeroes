@@ -5,6 +5,7 @@
 
 #include <iconv.h>
 #include <pthread.h>
+#include <sys/resource.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <ucontext.h>
@@ -128,6 +129,7 @@ void SetThreadName(const char* name) {
     buf[sizeof buf - 1] = 0;
     pthread_setname_np(pthread_self(), buf);
 }
+void LowerThreadPriority() { setpriority(PRIO_PROCESS, id_t(gettid()), 5); }  // per thread on Linux
 void SleepMs(unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 void TimerResolution1ms() {}
 unsigned long ThreadId() { return (unsigned long)gettid(); }

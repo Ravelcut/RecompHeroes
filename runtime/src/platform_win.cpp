@@ -101,6 +101,7 @@ void SetThreadName(const char* name) {
     if (n > 0)
         SetThreadDescription(GetCurrentThread(), w);
 }
+void LowerThreadPriority() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
 void SleepMs(unsigned ms) { Sleep(ms); }
 void TimerResolution1ms() {
     timeBeginPeriod(1);

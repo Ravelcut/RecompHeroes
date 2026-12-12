@@ -106,7 +106,6 @@ namespace sh {
 void PcMenuInit();   // pc_previews.cpp
 void HdTextInit();   // hd_text.cpp
 void HdFontInit();   // hd_font.cpp
-void HdFontPreload();  // hd_font.cpp
 void PcMenuFrame();
 
 Settings g_settings;
@@ -618,12 +617,7 @@ void SettingsApplyRenderer() {
     ButtonIconsUpdate();
     gxruntime::gxcore::g_texture_smooth = g_settings.texture_smooth;
     gxruntime::gxcore::g_movie_pillarbox = g_settings.pillarbox_2d;
-    static int applied_hd_font = -1;
-    if (applied_hd_font != -1 && applied_hd_font != (int)g_settings.hd_font)
-        ++gxruntime::gxcore::g_texture_replace_generation;  // text atlases decoded again
-    applied_hd_font = (int)g_settings.hd_font;
-    if (g_settings.hd_font)
-        HdFontPreload();  // reference letters off the render thread
+    // "Fuente HD": switched (with its cache flush and preparation) by MenuWordsFrame, game thread.
     gxruntime::gxcore::g_ui_filter = g_settings.hud_filter;
     gxruntime::gxcore::g_subtitle_bg = g_settings.subtitle_bg;
     gxruntime::gxcore::g_subtitle_scale = float(std::clamp(g_settings.subtitle_size, 50, 100)) / 100.f;
