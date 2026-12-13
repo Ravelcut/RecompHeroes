@@ -142,81 +142,86 @@ void OverBlock(std::vector<uint8_t>& dst, uint32_t dw, int dx, int dy, const std
 }
 
 
-// One version (plain or lit) of the EXIT card for `spec`; hd: also its 4x version (false if the HD
-// words lack one of its parts).
-bool Compose(const std::vector<uint8_t>& txd, const Spec& spec, bool lit, bool hd, std::vector<uint8_t>& low,
-             std::vector<uint8_t>& high) {
-    Card basec;
-    if (!LoadCard(txd, lit ? "main_092" : "main_007", basec) || basec.runs.size() < 2)
+// Both versions (0 plain, 1 lit) of the EXIT card for `spec`, with the same letter layout (taken from
+// the plain cards: the lit ones must not move). hd: also their 4x versions (empty if the HD words lack a part).
+bool Compose(const std::vector<uint8_t>& txd, const Spec& spec, bool hd, std::vector<uint8_t> (&low)[2],
+             std::vector<uint8_t> (&high)[2]) {
+    Card base[2];
+    if (!LoadCard(txd, "main_007", base[0]) || !LoadCard(txd, "main_092", base[1]) || base[0].runs.size() < 2)
         return false;
-    struct Use {
-        const Card* card;
-        int s, e;
-    };
-    std::vector<Card> cards;  // the source cards, loaded once each
-    std::vector<std::string> names;
-    cards.reserve(spec.letters.size());
+    std::vector<std::string> names;  // plain source cards, loaded once each
+    std::vector<Card> cards[2];
     std::vector<std::pair<size_t, int>> refs;  // card index, letter index
     for (const Letter& l : spec.letters) {
-        const std::string name = lit ? Lit(l.tex) : l.tex;
-        size_t i = std::find(names.begin(), names.end(), name) - names.begin();
+        size_t i = std::find(names.begin(), names.end(), l.tex) - names.begin();
         if (i == names.size()) {
-            Card c;
-            if (!LoadCard(txd, name.c_str(), c) || c.runs.size() != std::strlen(l.word)) {
-                sh::Log("menu principal: letras de %s no reconocidas", name.c_str());
+            Card c[2];
+            const char* lit = Lit(l.tex);
+            if (!lit || !LoadCard(txd, l.tex, c[0]) || c[0].runs.size() != std::strlen(l.word) || !LoadCard(txd, lit, c[1])) {
+                sh::Log("menu principal: letras de %s no reconocidas", l.tex);
                 return false;
             }
-            names.push_back(name);
-            cards.push_back(std::move(c));
+            names.push_back(l.tex);
+            for (int v = 0; v < 2; ++v)
+                cards[v].push_back(std::move(c[v]));
         }
         refs.push_back({i, l.index});
     }
+    struct Use {
+        size_t card;
+        int s, e, at;  // source ink columns, destination column
+    };
     std::vector<Use> word;
-    int total = 0;
-    for (const auto& [ci, li] : refs) {
-        const auto [s, e] = cards[ci].runs[size_t(li)];
-        word.push_back({&cards[ci], s, e});
-        total += e - s + 1;
-    }
     constexpr int kGap = 2;  // blank columns between two letters (as on the disc's cards)
-    total += kGap * int(word.size() - 1);
-    // The OPTIONS card with its word erased: each row from a block of 12 columns left of the word
-    // (the bar's dithering kept).
-    const int bx0 = basec.runs.front().first - 2, bx1 = basec.runs.back().second + 2;
-    const int ref0 = bx0 - 12;
-    low = basec.tex.rgba;
-    for (int y = kBandY0; y <= kBandY1; ++y)
-        for (int x = bx0; x <= bx1; ++x)
-            std::memcpy(&low[(size_t(y) * kCardW + x) * 4], &basec.tex.rgba[(size_t(y) * kCardW + ref0 + (x - ref0) % 12) * 4],
-                        4);
-    // The letters, each with a column of its bar on both sides, centred on the erased word.
-    const float centre = 0.5f * float(basec.runs.front().first + basec.runs.back().second + 1);
-    std::vector<int> at;
-    int x = int(centre - 0.5f * float(total) + 0.5f);
-    for (const Use& u : word) {
-        at.push_back(x);
-        for (int y = kBandY0; y <= kBandY1; ++y)
-            std::memcpy(&low[(size_t(y) * kCardW + x - 1) * 4], &u.card->tex.rgba[(size_t(y) * kCardW + u.s - 1) * 4],
-                        size_t(u.e - u.s + 3) * 4);
+    int total = -kGap;
+    for (const auto& [ci, li] : refs) {
+        const auto [s, e] = cards[0][ci].runs[size_t(li)];
+        word.push_back({ci, s, e, 0});
+        total += e - s + 1 + kGap;
+    }
+    const auto& br = base[0].runs;
+    const int bx0 = br.front().first - 2, bx1 = br.back().second + 2, ref0 = bx0 - 12;
+    int x = int(0.5f * float(br.front().first + br.back().second + 1 - total) + 0.5f);  // centred on the old word
+    for (Use& u : word) {
+        u.at = x;
         x += u.e - u.s + 1 + kGap;
     }
-    high.clear();
-    if (!hd)
-        return true;
-    // HD: the 4x card with its word's box cleaned, and the same letters from their 4x layers.
-    if (!sh::MenuWordsParts(basec.hash, kCardW, kCardH, basec.tex.rgba.data(), &high, nullptr))
-        return true;
-    for (size_t i = 0; i < word.size(); ++i) {
-        std::vector<uint8_t> layer;
-        const Card& c = *word[i].card;
-        if (!sh::MenuWordsParts(c.hash, kCardW, kCardH, c.tex.rgba.data(), nullptr, &layer)) {
-            high.clear();
-            return true;
-        }
+    for (int v = 0; v < 2; ++v) {
+        // OPTIONS with its word erased (each row from a 12-column block left of it, keeping the bar's
+        // dithering), then the letters, each with a column of its bar on both sides.
+        const auto& src = base[v].tex.rgba;
+        low[v] = src;
+        for (int y = kBandY0; y <= kBandY1; ++y)
+            for (int bx = bx0; bx <= bx1; ++bx)
+                std::memcpy(&low[v][(size_t(y) * kCardW + bx) * 4], &src[(size_t(y) * kCardW + ref0 + (bx - ref0) % 12) * 4], 4);
+        for (const Use& u : word)
+            for (int y = kBandY0; y <= kBandY1; ++y)
+                std::memcpy(&low[v][(size_t(y) * kCardW + u.at - 1) * 4],
+                            &cards[v][u.card].tex.rgba[(size_t(y) * kCardW + u.s - 1) * 4], size_t(u.e - u.s + 3) * 4);
+        // HD: the 4x card with its word's box cleaned, and the same letters from their 4x layers.
+        high[v].clear();
+        if (!hd || !sh::MenuWordsParts(base[v].hash, kCardW, kCardH, src.data(), &high[v], nullptr))
+            continue;
         const int k = int(kScale);
-        OverBlock(high, kCardW * kScale, (at[i] - 1) * k, kBandY0 * k, layer, kCardW * kScale, (word[i].s - 1) * k,
-                  kBandY0 * k, (word[i].e - word[i].s + 3) * k, (kBandY1 - kBandY0 + 1) * k);
+        for (const Use& u : word) {
+            std::vector<uint8_t> layer;
+            const Card& c = cards[v][u.card];
+            if (!sh::MenuWordsParts(c.hash, kCardW, kCardH, c.tex.rgba.data(), nullptr, &layer)) {
+                high[v].clear();
+                break;
+            }
+            OverBlock(high[v], kCardW * kScale, (u.at - 1) * k, kBandY0 * k, layer, kCardW * kScale, (u.s - 1) * k,
+                      kBandY0 * k, (u.e - u.s + 3) * k, (kBandY1 - kBandY0 + 1) * k);
+        }
     }
+    if (Verbose())
+        for (int v = 0; v < 2; ++v)
+            for (size_t i = 0; i < names.size(); ++i) {
+                std::string r;
+                for (auto [s, e] : cards[v][i].runs)
+                    r += std::to_string(s) + "-" + std::to_string(e) + " ";
+                sh::Log("menu principal: %s %s runs %s", v ? "lit" : "plain", names[i].c_str(), r.c_str());
+            }
     return true;
 }
 
@@ -236,7 +241,7 @@ bool BuildArt(int lang, bool hd, Art& out) {
                                "ADV_MAINMENU.TXD", txd))
             continue;
         std::vector<uint8_t> low[2], high[2];
-        if (!Compose(txd, spec, false, hd, low[0], high[0]) || !Compose(txd, spec, true, hd, low[1], high[1]))
+        if (!Compose(txd, spec, hd, low, high))
             continue;
         const bool has_hd = !high[0].empty() && !high[1].empty();
         for (int i = 0; i < 2; ++i) {
@@ -291,6 +296,11 @@ bool g_quit_pending = false;  // decide segment playing; ask when it ends
 
 void SelectExit(PPCContext& ctx, uint8_t* base, uint32_t obj) {
     SetSlotKeys(ctx, base, obj, kSlot, kExit, kExited, kExiteded);
+}
+// TAdvBg's step (fn_1_11704): the game's cursor calls it on every move.
+void StepBackground(PPCContext& ctx, uint8_t* base) {
+    GuestFrame f(ctx);
+    sub_900117F0(ctx, base);
 }
 void Deselect(PPCContext& ctx, uint8_t* base, uint32_t obj) {
     g_sel = false;
@@ -408,11 +418,13 @@ static bool ExitCursor(PPCContext& ctx, uint8_t* base, uint32_t obj) {
         g_sel = true;
         g_cell = cell;
         SelectExit(ctx, base, obj);
+        StepBackground(ctx, base);
         return true;
     }
     if (PadDir(ctx, base, kUp)) {
         PlaySe(ctx, base, kSeCursor);
         Deselect(ctx, base, obj);
+        StepBackground(ctx, base);
         return true;
     }
     TickSlot(ctx, base, obj, kSlot);
