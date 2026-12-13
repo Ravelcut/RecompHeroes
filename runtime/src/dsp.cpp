@@ -211,17 +211,24 @@ void AddTail(int32_t l, int32_t r, int from = 0) {
 
 void ProcessVoice(const Voice& v) {
     g_ax_pbs++;
-    if (v.R16(pb::kState) != 1)
+    // Like the AX ucode: the frame is five 1 ms sub-blocks of 32 samples; each one applies its
+    // updates first and then plays only if the voice is running. Updates can start a stopped
+    // voice or stop and restart one inside the same frame.
+    uint32_t upd = v.R32(pb::kUpdData);
+    const bool any_upd = [&] {
+        for (uint32_t ms = 0; ms < 5; ms++)
+            if (v.R16(pb::kUpdNum + ms * 2) != 0)
+                return true;
+        return false;
+    }();
+    if (v.R16(pb::kState) != 1 && !any_upd)
         return;
-    g_ax_voices++;
-    g_ax_formats |= 1u << (v.R16(pb::kFormat) & 31);
     static const bool vlog = std::getenv("SH_AX_VLOG") != nullptr;
     if (vlog && g_ax_frames % 100 == 0)
         Log("AXV %08X fmt=%02X type=%u ctrl=%04X vol=%04X/%04X ve=%04X cur=%08X end=%08X loop=%08X lf=%u ratio=%08X",
             v.base, v.R16(pb::kFormat), v.R16(pb::kType), v.R16(pb::kMixerCtrl), v.R16(pb::kVolL), v.R16(pb::kVolR),
             v.R16(pb::kVeVol), v.R32(pb::kCurAddr), v.R32(pb::kEndAddr), v.R32(pb::kLoopAddr), v.R16(pb::kLoopFlag),
             v.R32(pb::kRatio));
-    uint32_t upd = v.R32(pb::kUpdData);
     Decoder d{v};
     auto load = [&] {
         d.format = v.R16(pb::kFormat);
@@ -233,124 +240,139 @@ void ProcessVoice(const Voice& v) {
         d.ps = v.R16(pb::kPredScale);
         d.yn1 = (int16_t)v.R16(pb::kYn1);
         d.yn2 = (int16_t)v.R16(pb::kYn2);
+        d.running = true;
         for (int i = 0; i < 16; i++)
             d.coef[i] = (int16_t)v.R16(pb::kCoefs + i * 2);
     };
-    auto store = [&] {
-        v.W32(pb::kCurAddr, d.cur);
-        v.W16(pb::kPredScale, d.ps);
-        v.W16(pb::kYn1, (uint16_t)d.yn1);
-        v.W16(pb::kYn2, (uint16_t)d.yn2);
-    };
-    ApplyUpdates(v, 0, &upd);
-    load();
+    static constexpr uint32_t kAuxVol[4] = {pb::kAuxAL, pb::kAuxAR, pb::kAuxBL, pb::kAuxBR};
+    static constexpr uint16_t kAuxBit[4] = {0x10, 0x20, 0x200, 0x400};
     VoiceTail& tail = g_tails[v.base];
-    if (tail.frame + 1u == g_depop_frame && d.cur != tail.cur_end)
-        AddTail(tail.l, tail.r);  // restarted on new data while it still sounded
+    const bool was_on = tail.frame + 1u == g_depop_frame;
+    // Voice state held in locals while it plays (written back to the PB before each update).
+    int32_t cat_vol = 256, ve = 0, ve_delta = 0, vol_l = 0, vol_r = 0, delta_l = 0, delta_r = 0;
+    int32_t aux_vol[4] = {}, aux_delta[4] = {};
+    uint32_t ratio = 0, frac = 0;
+    uint16_t ctrl = 0;
+    int16_t hist[4] = {};
     int32_t out_l = 0, out_r = 0;
-    // Volume category. The game streams ADX (music, character voices) through looping
-    // PCM16 ring buffers in ARAM: music is stereo, one voice per hard-panned channel; voices
-    // are mono and centred. Everything else (ADPCM banks, one-shot PCM16) is a sound effect.
-    int32_t cat_vol;  // 8.8 fixed point
-    {
-        const uint16_t mix = v.R16(pb::kMixerCtrl) & 3u;
-        const bool ring = d.format == 0x0A && d.looping && d.loop < 0x20000u &&
-                          ((d.end + 1u - d.loop) & 0xFFFu) == 0u;
+    bool playing = false, played = false;
+    auto read_params = [&] {
+        ve = v.R16(pb::kVeVol);
+        ve_delta = (int16_t)v.R16(pb::kVeDelta);
+        ratio = v.R32(pb::kRatio);
+        ctrl = v.R16(pb::kMixerCtrl);
+        vol_l = v.R16(pb::kVolL);
+        vol_r = v.R16(pb::kVolR);
+        delta_l = (int16_t)v.R16(pb::kDeltaL);
+        delta_r = (int16_t)v.R16(pb::kDeltaR);
+        for (int k = 0; k < 4; k++) {
+            aux_vol[k] = v.R16(kAuxVol[k]);
+            aux_delta[k] = (int16_t)v.R16(kAuxVol[k] + 2);
+        }
+        // Volume category. The game streams ADX (music, character voices) through looping
+        // PCM16 ring buffers in ARAM: music is stereo, one voice per hard-panned channel; voices
+        // are mono and centred. Everything else (ADPCM banks, one-shot PCM16) is a sound effect.
+        const uint16_t mix = ctrl & 3u;
+        const bool ring = d.format == 0x0A && d.looping && d.loop < 0x20000u && ((d.end + 1u - d.loop) & 0xFFFu) == 0u;
         const int pct = !ring ? g_settings.sfx_volume
                         : (mix == 1u || mix == 2u) ? g_settings.music_volume
                                                    : g_settings.voice_volume;
         cat_vol = pct * 256 / 100;
-    }
-    const uint32_t ratio = v.R32(pb::kRatio);
-    uint32_t frac = v.R16(pb::kFrac);
-    int16_t hist[4];
-    for (int i = 0; i < 4; i++)
-        hist[i] = (int16_t)v.R16(pb::kLast + i * 2);
-    int32_t ve = v.R16(pb::kVeVol);
-    const int32_t ve_delta = (int16_t)v.R16(pb::kVeDelta);
-    uint16_t ctrl = v.R16(pb::kMixerCtrl);
-    int32_t vol_l = v.R16(pb::kVolL), vol_r = v.R16(pb::kVolR);
-    // Aux sends: A L/R (ctrl 0x10/0x20, ramp 0x40), B L/R (0x200/0x400, ramp 0x800).
-    static constexpr uint32_t kAuxVol[4] = {pb::kAuxAL, pb::kAuxAR, pb::kAuxBL, pb::kAuxBR};
-    static constexpr uint16_t kAuxBit[4] = {0x10, 0x20, 0x200, 0x400};
-    int32_t aux_vol[4];
-    for (int k = 0; k < 4; k++)
-        aux_vol[k] = v.R16(kAuxVol[k]);
-    // Volume ramps: the PB deltas only change with ApplyUpdates (block edges), read them there.
-    int32_t delta_l, delta_r, aux_delta[4];
-    auto load_deltas = [&] {
-        delta_l = (int16_t)v.R16(pb::kDeltaL);
-        delta_r = (int16_t)v.R16(pb::kDeltaR);
-        for (int k = 0; k < 4; k++)
-            aux_delta[k] = (int16_t)v.R16(kAuxVol[k] + 2);
     };
-    load_deltas();
-    for (int i = 0; i < kAxFrame; i++) {
-        if (i && (i % 32) == 0) {  // per-millisecond parameter updates
-            store();
-            v.W16(pb::kVolL, (uint16_t)vol_l);
-            v.W16(pb::kVolR, (uint16_t)vol_r);
-            for (int k = 0; k < 4; k++)
-                v.W16(kAuxVol[k], (uint16_t)aux_vol[k]);
-            ApplyUpdates(v, (uint32_t)i / 32, &upd);
-            if (v.R16(pb::kState) != 1) {
-                AddTail(out_l, out_r, i);  // stopped mid-frame: fade from here
+    auto write_back = [&] {
+        v.W32(pb::kCurAddr, d.cur);
+        v.W16(pb::kPredScale, d.ps);
+        v.W16(pb::kYn1, (uint16_t)d.yn1);
+        v.W16(pb::kYn2, (uint16_t)d.yn2);
+        v.W16(pb::kFrac, (uint16_t)frac);
+        for (int i = 0; i < 4; i++)
+            v.W16(pb::kLast + i * 2, d.running ? (uint16_t)hist[i] : 0);
+        v.W16(pb::kVeVol, (uint16_t)ve);
+        v.W16(pb::kVolL, (uint16_t)vol_l);
+        v.W16(pb::kVolR, (uint16_t)vol_r);
+        for (int k = 0; k < 4; k++)
+            v.W16(kAuxVol[k], (uint16_t)aux_vol[k]);
+    };
+    for (int ms = 0; ms < 5; ms++) {
+        if (playing)
+            write_back();
+        ApplyUpdates(v, (uint32_t)ms, &upd);
+        const int i0 = ms * 32;
+        if (v.R16(pb::kState) != 1) {
+            if (playing) {  // stopped here: fade what it was playing
+                AddTail(out_l, out_r, i0);
+                out_l = out_r = 0;
+                playing = false;
+            }
+            continue;
+        }
+        if (!playing) {
+            // (Re)started at this sub-block. History only for the voice that keeps playing the
+            // same data from the last frame: a reused PB still held the previous sound's tail
+            // (its last samples came out as the new sound's first, a 1-3 sample spike).
+            load();
+            const bool continues = ms == 0 && was_on && d.cur == tail.cur_end;
+            if (ms == 0 && was_on && !continues)
+                AddTail(tail.l, tail.r);  // restarted on new data while it still sounded
+            frac = v.R16(pb::kFrac);
+            for (int i = 0; i < 4; i++)
+                hist[i] = continues ? (int16_t)v.R16(pb::kLast + i * 2) : 0;
+            g_ax_formats |= 1u << (d.format & 31);
+            playing = played = true;
+        } else {
+            load();  // the update may have moved addresses or the ADPCM state
+        }
+        read_params();
+        for (int i = i0; i < i0 + 32; i++) {
+            frac += ratio;
+            while (frac >= 0x10000u) {
+                frac -= 0x10000u;
+                hist[0] = hist[1];
+                hist[1] = hist[2];
+                hist[2] = hist[3];
+                d.Next(&hist[3]);
+            }
+            int32_t s = hist[2] + (((int32_t)hist[3] - hist[2]) * (int32_t)(frac >> 1) >> 15);
+            s = s * ve >> 15;
+            s = s * cat_vol >> 8;
+            ve = std::clamp(ve + ve_delta, 0, 0x7FFF);
+            out_l = ctrl & 0x1 ? s * vol_l >> 15 : 0;
+            out_r = ctrl & 0x2 ? s * vol_r >> 15 : 0;
+            g_mix_l[i] += out_l;
+            g_mix_r[i] += out_r;
+            if (ctrl & 0x8) {
+                vol_l = std::clamp(vol_l + delta_l, 0, 0x7FFF);
+                vol_r = std::clamp(vol_r + delta_r, 0, 0x7FFF);
+            }
+            for (int k = 0; k < 4; k++) {
+                if (!(ctrl & kAuxBit[k]))
+                    continue;
+                g_aux[k >> 1][k & 1][i] += s * aux_vol[k] >> 15;
+                if (ctrl & (k < 2 ? 0x40 : 0x800))
+                    aux_vol[k] = std::clamp(aux_vol[k] + aux_delta[k], 0, 0x7FFF);
+            }
+            if (!d.running) {
+                AddTail(out_l, out_r, i + 1);  // ended on its own: its last sample need not be at rest
                 out_l = out_r = 0;
                 break;
             }
-            load();
-            ctrl = v.R16(pb::kMixerCtrl);
-            vol_l = v.R16(pb::kVolL);
-            vol_r = v.R16(pb::kVolR);
-            for (int k = 0; k < 4; k++)
-                aux_vol[k] = v.R16(kAuxVol[k]);
-            load_deltas();
         }
-        frac += ratio;
-        while (frac >= 0x10000u) {
-            frac -= 0x10000u;
-            hist[0] = hist[1];
-            hist[1] = hist[2];
-            hist[2] = hist[3];
-            d.Next(&hist[3]);
+        if (!d.running) {  // a later update in this frame may start it again
+            write_back();
+            v.W16(pb::kState, 0);
+            playing = false;
         }
-        int32_t s = hist[2] + (((int32_t)hist[3] - hist[2]) * (int32_t)(frac >> 1) >> 15);
-        s = s * ve >> 15;
-        s = s * cat_vol >> 8;
-        ve = std::clamp(ve + ve_delta, 0, 0x7FFF);
-        out_l = ctrl & 0x1 ? s * vol_l >> 15 : 0;
-        out_r = ctrl & 0x2 ? s * vol_r >> 15 : 0;
-        g_mix_l[i] += out_l;
-        g_mix_r[i] += out_r;
-        if (ctrl & 0x8) {
-            vol_l = std::clamp(vol_l + delta_l, 0, 0x7FFF);
-            vol_r = std::clamp(vol_r + delta_r, 0, 0x7FFF);
-        }
-        for (int k = 0; k < 4; k++) {
-            if (!(ctrl & kAuxBit[k]))
-                continue;
-            g_aux[k >> 1][k & 1][i] += s * aux_vol[k] >> 15;
-            if (ctrl & (k < 2 ? 0x40 : 0x800))
-                aux_vol[k] = std::clamp(aux_vol[k] + aux_delta[k], 0, 0x7FFF);
-        }
-        if (!d.running)
-            break;
     }
-    store();
-    v.W16(pb::kFrac, (uint16_t)frac);
-    for (int i = 0; i < 4; i++)
-        v.W16(pb::kLast + i * 2, (uint16_t)hist[i]);
-    v.W16(pb::kVeVol, (uint16_t)ve);
-    v.W16(pb::kVolL, (uint16_t)vol_l);
-    v.W16(pb::kVolR, (uint16_t)vol_r);
-    for (int k = 0; k < 4; k++)
-        v.W16(kAuxVol[k], (uint16_t)aux_vol[k]);
-    if (!d.running)
-        v.W16(pb::kState, 0);
-    tail.frame = g_depop_frame;
-    tail.cur_end = d.cur;
-    tail.l = d.running ? out_l : 0;  // a sample that ended on its own is already at rest
-    tail.r = d.running ? out_r : 0;
+    if (playing)
+        write_back();
+    if (played)
+        g_ax_voices++;
+    if (played || !was_on) {
+        tail.frame = playing ? g_depop_frame : 0u;  // stopped or ended: its fade is already queued
+        tail.cur_end = d.cur;
+        tail.l = out_l;
+        tail.r = out_r;
+    }
 }
 
 void ProcessPbList(uint32_t addr) {
