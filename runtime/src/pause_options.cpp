@@ -553,15 +553,26 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
         sub_80019BFC_orig(ctx, base);
         return;
     }
-    if (fresh) {
-        // New pause: the word for the current language (gxcore does not draw slot 2 now, the
-        // previous pause ended frames ago), the cursor taken from the game's.
-        if (g_word_slot_lang != lang) {
-            gxc::set_opt_texture(2, kW, kH, g_word[lang].data());
-            g_word_slot_lang = lang;
+    if (fresh || aurora_pcmenu_is_open()) {
+        // New pause, or the PC menu over it (the language may change there): the word for the
+        // stage's language (gxcore does not draw slot 2 now: the previous pause ended frames ago /
+        // the stage's 2D is hidden under the PC menu).
+        // HD fonts in a language with HD words: its HD word (menu_words/<lang>/pause_opciones.png),
+        // like the game's HD pause words; the disc-size word if that language has none.
+        const bool hd = sh::MenuWordsActive();
+        if (g_word_slot_lang != lang + (hd ? 8 : 0)) {
+            std::vector<uint8_t> rgba;
+            uint32_t w = 0, h = 0;
+            if (hd && sh::MenuWordsPauseWord(rgba, w, h) && w == kW * 4u && h == kH * 4u)
+                gxc::set_opt_texture(2, w, h, rgba.data());
+            else
+                gxc::set_opt_texture(2, kW, kH, g_word[lang].data());
+            g_word_slot_lang = lang + (hd ? 8 : 0);
         }
-        g_cur = Cursor{};
-        g_cur.self = self;
+        if (fresh) {
+            g_cur = Cursor{};
+            g_cur.self = self;
+        }
     }
     const uint32_t game = sh::Read32(self + 0x24Cu);
     if (game != g_cur.written)

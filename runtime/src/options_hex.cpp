@@ -549,8 +549,7 @@ bool GameTitle(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h, bool normal
 }
 
 #ifdef _WIN32
-void MakeTitle(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
-    const wchar_t* text = L"PC Settings";
+void MakeTitle(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h, const wchar_t* text = L"PC Settings") {
     h = 64;  // 2x the game's 32-pixel titles
     FontFamily fam(L"Arial Black");
     const FontFamily* f = fam.IsAvailable() ? &fam : FontFamily::GenericSansSerif();
@@ -576,7 +575,7 @@ void MakeTitle(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
 }
 
 #else
-void MakeTitle(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
+void MakeTitle(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h, const wchar_t* = nullptr) {
     w = 8, h = 64;  // no system fonts here: transparent (the title cut from the disc is the normal path)
     rgba.assign(size_t(w) * h * 4, 0);
 }
@@ -590,6 +589,17 @@ namespace {
 std::vector<uint8_t> g_title, g_title_hd;
 uint32_t g_title_w = 0, g_title_h = 0, g_title_hw = 0, g_title_hh = 0;
 int g_title_is_hd = -1;  // what slot 1 holds: -1 nothing yet
+// Other languages: the PC menu's own title (pc_menu_text.inc), drawn in the title style. The
+// English one above is cut from the disc's title letters (and its HD one is the pak's).
+#ifdef _WIN32
+constexpr bool kOwnTitles = true;
+#else
+constexpr bool kOwnTitles = false;  // no system font: the English title
+#endif
+const wchar_t* const kTitleText[5] = {L"PC Settings", L"PC-Einstellungen", L"Options PC", L"Opciones PC", L"Opzioni PC"};
+std::vector<uint8_t> g_lang_title[5];
+uint32_t g_lang_title_w[5] = {}, g_lang_title_h[5] = {};
+int g_title_lang = -1;  // language slot 1 holds
 }  // namespace
 
 void OptionsHexInit() {
@@ -663,11 +673,20 @@ void OptionsHexInit() {
 void OptionsHexTitleFrame() {
     if (g_title.empty())
         return;
+    const int lang = kOwnTitles ? std::clamp(g_game_language >= 0 ? g_game_language : g_settings.language, 0, 4) : 0;
     const int hd = !g_title_hd.empty() && (g_settings.hd_font || ModsTexturePacksLoaded() > 0);
-    if (hd == g_title_is_hd)
+    if (hd == g_title_is_hd && lang == g_title_lang)
         return;
     if (g_title_is_hd >= 0 && gxc::g_opt_alive_frame != 0u && gxc::g_hud_frame - gxc::g_opt_alive_frame <= 3u)
         return;
+    g_title_lang = lang;
+    if (lang != 0) {
+        if (g_lang_title[lang].empty())
+            MakeTitle(g_lang_title[lang], g_lang_title_w[lang], g_lang_title_h[lang], kTitleText[lang]);
+        gxc::set_opt_texture(1, g_lang_title_w[lang], g_lang_title_h[lang], g_lang_title[lang].data());
+        g_title_is_hd = hd;
+        return;
+    }
     if (hd)
         gxc::set_opt_texture_scaled(1, g_title_hw, g_title_hh, g_title_hd.data(), float(g_title_hw) / float(g_title_w));
     else
@@ -806,7 +825,34 @@ struct ScreenReload {
     int step = 0;
     uint32_t id = 0, mode = 0, wait = 0;
     uint32_t v[6] = {};  // what the screen had (per id)
+    bool music = false;
 };
+
+// BGM on (sound manager *(r13-0x773C) +0x29; sub_800CC280 clears it): logged around a reload.
+bool BgmOn() {
+    const uint32_t snd = Read32(0x8042B624u);
+    return IsGuestRam(snd, 0x30u) && ppc_ld8(g_base, snd + 0x29u) != 0;
+}
+
+// The menus' texts (Text<lang>.utx) and Omochao hints in the new language now. The game's Options
+// set host flag 0x10 instead (sub_800A9224), but that path also stops the music at the next
+// screen (sub_800CC280, with the sound banks) and the screen's Load starts it from the top: only
+// its text part is done here (sub_800CE010 / OnLangChange, sub_80110C18 / sub_80110C38), between
+// hints, and host+0x5C is told (the game files' dtor compares it with the byte).
+bool ReloadMenuTexts(PPCContext& ctx, uint8_t* base, uint32_t ms) {
+    const uint32_t task = Read32(0x8042C610u);
+    if (IsGuestRam(task, 0x84u) && (Read32(task + 0x2Cu) != 0u || Read32(task + 0x58u) != 0xFFFFFFFFu))
+        return false;  // a hint is on: later
+    CallRel(ctx, base, sub_800CE010, 0u, 0u);
+    CallRel(ctx, base, sub_800CE0CC, 0u, 0u);
+    if (IsGuestRam(task, 0x84u)) {
+        CallRel(ctx, base, sub_80110C18, 0u, 0u);
+        CallRel(ctx, base, sub_80110C38, 0u, 0u);
+    }
+    Write32(kHost + 0x5Cu, uint32_t(int32_t(int8_t(ppc_ld8(g_base, ms + 0x13u)))));
+    Log("idioma: textos y pistas del menú recargados");
+    return true;
+}
 
 uint32_t ActiveScreen() {
     const uint32_t box = Read32(kHost + 0x28u);
@@ -816,8 +862,8 @@ uint32_t ActiveScreen() {
 // Whether screen `id` in `mode` can be reloaded now; keeps what it needs to come back to.
 bool Reloadable(uint32_t id, uint32_t mode, uint32_t obj, uint32_t v[6]) {
     switch (id) {
-    case 1:  // title: PRESS START, not pressed
-        return mode == 6u && Read32(obj + 0x80u) == 0u;
+    // Not the title (1) nor the Audio room (9): their own Release / dtor stop the music and their
+    // Load / ctor start it again from the top.
     case 4:  // main menu 5, 1P 6, EXTRA 8: the item
         if (mode != 5u && mode != 6u && mode != 8u)
             return false;
@@ -831,9 +877,6 @@ bool Reloadable(uint32_t id, uint32_t mode, uint32_t obj, uint32_t v[6]) {
         return (mode == 5u || mode == 6u) && v[0] < 22u && v[1] < 4u;
     case 7:  // Options: the hexagons (the game's own reload goes back to Audio too)
         return mode == 6u;
-    case 9:  // Audio room: page list 5, track list 7/8 (back on the page); not a track playing
-        v[0] = Read32(obj + 0x198u);
-        return mode == 5u || mode == 7u || mode == 8u;
     case 10:  // CG theatre list
         v[0] = Read32(obj + 0x80u);
         return mode == 6u && v[0] < 6u;
@@ -847,14 +890,23 @@ bool Reloadable(uint32_t id, uint32_t mode, uint32_t obj, uint32_t v[6]) {
     }
 }
 
+// The screen on show waits for the player (what Reloadable takes, and the title / Audio room ones).
+bool ScreenIdle() {
+    const uint32_t obj = ActiveScreen();
+    if (Read32(kHost + 4u) != 4u || !IsGuestRam(obj, 0x400u))
+        return false;
+    const uint32_t id = Read32(kHost + 0xCu), mode = Read32(obj + 0x28u);
+    if (Read32(obj + 0x2Cu) != mode)
+        return false;
+    uint32_t v[6];
+    return Reloadable(id, mode, obj, v) || (id == 1u && mode == 6u && Read32(obj + 0x80u) == 0u) ||
+           (id == 9u && (mode == 5u || mode == 7u || mode == 8u));
+}
+
 // The new object: the cursor back. Returns true when done.
 bool Restore(PPCContext& ctx, uint8_t* base, ScreenReload& r, uint32_t obj) {
     const uint32_t m = Read32(obj + 0x28u), want = Read32(obj + 0x2Cu);
     switch (r.id) {
-    case 1:  // straight to PRESS START, no intro again
-        if (m == 0u)
-            Write32(obj + 0x2Cu, 6u);
-        return true;
     case 4:  // before its first SetMode places the cursor
         if (m == 1u)
             Write32(obj + (r.mode == 5u ? 0x90u : r.mode == 6u ? 0x80u : 0x88u), r.v[0]);
@@ -877,9 +929,6 @@ bool Restore(PPCContext& ctx, uint8_t* base, ScreenReload& r, uint32_t obj) {
             if (IsGuestRam(keys + (r.v[0] + 1u) * 8u, 8u))
                 Write32(obj + 0x34u, Read32(keys + (r.v[0] + 1u) * 8u + 4u));
         }
-        return true;
-    case 9:  // SetMode(5) takes the page
-        Write32(obj + 0x198u, r.v[0]);
         return true;
     case 10:
         if (m == 0u || m == 5u) {
@@ -937,6 +986,7 @@ void StepScreenReload(PPCContext& ctx, uint8_t* base, ScreenReload& r, bool want
         Write32(obj + 0x48u, 0u);
         Write32(obj + 0x44u, id);
         Write32(obj + 0x2Cu, 2u);  // leave: the host loads the screen again
+        r.music = BgmOn();
         Log("idioma: pantalla %u recargada (modo %u)", id, mode);
         return;
     }
@@ -947,8 +997,24 @@ void StepScreenReload(PPCContext& ctx, uint8_t* base, ScreenReload& r, bool want
     // The new one: the old one asked for mode 2 (and is in it by now); the ctor starts in 0 or 1.
     if (state != 4u || !IsGuestRam(obj, 0x400u) || Read32(obj + 0x2Cu) == 2u || Read32(obj + 0x28u) == 2u)
         return;
-    if (Restore(ctx, base, r, obj))
+    if (Restore(ctx, base, r, obj)) {
         r.phase = 0;
+        Log("idioma: pantalla %u de nuevo, música %s -> %s", r.id, r.music ? "sonando" : "parada",
+            BgmOn() ? "sonando" : "parada");
+    }
+}
+}  // namespace
+
+namespace {
+bool g_lang_stage_seen = false;
+// The PC menu's backdrop taken again once what is under it settled and its HD words are in, so
+// closing the menu shows what it already showed.
+void RetakeBackdrop(uint32_t& at, bool busy) {
+    if (at == 0 || busy || gxc::g_hud_frame - at < 40u || (MenuWordsActive() && !MenuWordsReady()))
+        return;
+    at = 0;
+    if (aurora_pcmenu_is_open())
+        aurora_pcmenu_retake_backdrop();
 }
 }  // namespace
 
@@ -966,8 +1032,8 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
         session = std::clamp(g_settings.language, 0, 4);
     const uint32_t p = Read32(0x8042C180u);
     const uint32_t mode = IsGuestRam(p, 0x40u) ? Read32(p + 0x38u) : 0u;
-    // In a stage its HUD / pause art (game_disp<lang>.one) stays the one it loaded: so do the HD
-    // words and the pause's Options word that go with it, until the stage is left.
+    // In a stage: the language its HUD / pause art shows (stage_language.cpp), which the HD words
+    // and the pause's Options word follow.
     if (mode != 2u || g_game_language < 0)
         g_game_language = session;
     if (!IsGuestRam(p, 0x40u))
@@ -1008,14 +1074,24 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
         }
         Log("idioma: cambiado en el menú PC (%d)", session);
     }
+    if (mode == 2u) {  // a stage: its HUD art swapped and its hints reloaded once ready
+        const int shown = StageLanguageFrame(ctx, base, session, true, changed);
+        if (shown != g_game_language) {
+            g_game_language = shown;
+            retake_at = gxc::g_hud_frame;  // the PC menu's backdrop again once the HD words are in
+        }
+    } else if (g_lang_stage_seen) {
+        StageLanguageFrame(ctx, base, session, false, false);
+    }
+    g_lang_stage_seen = mode == 2u;
     if (!menus && reload.phase == 0) {  // a screen being loaded or a stage: what comes next is in the new language
         screen = false;
+        if (mode == 2u)
+            RetakeBackdrop(retake_at, false);
         return;
     }
-    if (texts && menus) {  // as the game's Options (sub_800A9224): texts, hints and font at the next screen
-        Write32(kHost + 0x58u, Read32(kHost + 0x58u) | 0x10u);
-        texts = false;
-    }
+    if (texts && menus && ScreenIdle() && ReloadMenuTexts(ctx, base, p))
+        texts = false;  // on a screen waiting for the player (no window holds them)
     // With the PC menu still up (its backdrop hides the game), once the choice has rested a moment.
     const bool go = screen && gxc::g_hud_frame - changed_at >= 15u;
     const int before = reload.phase;
@@ -1024,13 +1100,6 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
         screen = false;
     if (before != 0 && reload.phase == 0)
         retake_at = gxc::g_hud_frame;
-    // Reloaded: the PC menu's backdrop taken again once the screen has settled and its HD words
-    // are in, so closing the menu shows what it already showed.
-    if (retake_at != 0 && reload.phase == 0 && !screen && gxc::g_hud_frame - retake_at >= 40u &&
-        (!MenuWordsActive() || MenuWordsReady())) {
-        retake_at = 0;
-        if (aurora_pcmenu_is_open())
-            aurora_pcmenu_retake_backdrop();
-    }
+    RetakeBackdrop(retake_at, reload.phase != 0 || screen);
 }
 }  // namespace sh

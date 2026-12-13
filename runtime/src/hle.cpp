@@ -438,6 +438,7 @@ void wrap_SetModeSwitch__10MODESWITCHF15MODESWITCH_ENUMi(PPCContext& ctx, uint8_
 PPC_EXTERN_FUNC(sub_800C731C_orig);
 void wrap_fn_800C731C(PPCContext& ctx, uint8_t* base) {
     sub_800C731C_orig(ctx, base);
+    sh::StageHudLoaded();  // the language the HUD is now in
 }
 
 // Playable character display (speed / flying / power type, config/recomp.ini [wrap]): everything

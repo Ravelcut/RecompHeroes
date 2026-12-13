@@ -419,26 +419,30 @@ and reloads texts, hints and font: sub_800CE010.. / sub_800CD138, OnLangChange, 
 and the Options screen leaves to itself (+0x44 = 7, mode 2): its adv_option.one is read again in
 the new language. Every menu screen reads its advertise/<lang>/*.one at Load, so the main menu
 changes when it is entered again.
-A PC menu change does the same: SetModeSwitch while a menu screen runs (also whenever the language
-SetModeSwitch last saw, g_lang_txd, is not ours), flag 0x10, and 15 frames after the last change,
-with the PC menu still up (its blurred backdrop hides the game; the pad is neutral under it), the
-screen on show leaves to itself and is created again; then, once settled and its HD words loaded,
-the PC menu takes its backdrop again (aurora_pcmenu_retake_backdrop; the old one stays drawn until
-the new one is ready), so closing the menu shows no jump.
+A PC menu change: SetModeSwitch while a menu screen runs (also whenever the language SetModeSwitch
+last saw, g_lang_txd, is not ours). Texts and hints are reloaded by hand on a screen waiting for the
+player (sub_800CE010 / OnLangChange, sub_80110C18 / sub_80110C38 between hints, host+0x5C told):
+host flag 0x10 is not used, since its path also stops the music (sub_800CC280) and the next Load
+starts it from the top. 15 frames after the last change, with the PC menu still up (its blurred
+backdrop hides the game; the pad is neutral under it), the screen on show leaves to itself and is
+created again; once settled and its HD words loaded the PC menu takes its backdrop again
+(aurora_pcmenu_retake_backdrop; the old one stays drawn until the new one is ready).
 Per screen (only from the modes that wait for the player; the new object gets its place back):
-title 6 (PRESS START not pressed; straight back to 6, the title music restarts), main menu 5/6/8
-(host+0x0C set to 5 / 10 before it leaves: its dtor copies it to host+0x10, the previous screen
-its ctor reads; item written back in mode 1), Story 6/7 page < 4 (fn_1_7854 + selector before
-SetMode(6); 7 comes back on 6), Challenge 5/6 (stage, team and the stage's frame once in 5),
-Options 6 (cursor back on Audio, as the game's own reload), Audio 5/7/8 (page; the music restarts),
-CG theatre 6 (item), 2P 5 (category) and 6 with nobody/one ready (category, then A as the game does,
-then both teams and ready back in 6). Not reloaded (next screen): progressive scan, game files 3/8
-(the ctor makes a new memory card manager and checks the card again), PAL, CG player, Last Story,
-2P stage choice (it starts the game from the teams) and any transition, window or decided choice.
-Only ADV_MAINMENU's ctor reads host+0x10/+0x0C (RE 2026-12-13).
-In a stage: OnLangChange at once (texts). Its HUD / pause art (game_disp<lang>.one, loaded with the
-stage) and the hint files stay in its language until it is left, so g_game_language (HD words,
-the pause's Options word) keeps that language while MODESWITCH is in mode 2.
+main menu 5/6/8 (host+0x0C set to 5 / 10 before it leaves: its dtor copies it to host+0x10, the
+previous screen its ctor reads; item written back in mode 1), Story 6/7 page < 4 (fn_1_7854 +
+selector before SetMode(6)), Challenge 5/6 (stage, team and the stage's frame once in 5), Options 6,
+CG theatre 6 (item), 2P 5 and 6 with nobody/one ready (category, then A as the game does, then both
+teams back). Not reloaded (next screen): title and Audio room (their own code stops and restarts
+the music), progressive scan, game files 3/8 (new memory card manager, card checked again), PAL,
+CG player, Last Story, 2P stage choice, and any transition, window or decided choice. Only
+ADV_MAINMENU's ctor reads host+0x10/+0x0C (RE 2026-12-13).
+In a stage (stage_language.cpp): OnLangChange at once; every language's game_disp<team><lang>.one has
+the same textures, so the texture hook draws each one of the stage's language as the same-named one
+of the new language (map by texel hash, built off-thread) with its HD word on top; g_game_language
+(HD words, the pause's Options word, set again under the PC menu) follows once the map is in; the
+hints are reloaded between hints. Undone when the stage is left or its HUD loaded again.
+PC hexagon title: English cut from the disc's letters (HD from the pak); other languages the PC menu's
+own title (Opciones PC, PC-Einstellungen...) drawn with MakeTitle (Windows; Linux keeps English).
 ```
 
 ## main stack sampler
