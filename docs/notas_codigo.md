@@ -411,8 +411,21 @@ Game language: byte +0x13 of the DOL settings block at *(r13 - 0x6BE0), in the g
 0 jp, 1 en, 2 fr, 3 es, 4 de, 5 it, 6 ko (OnLangChange reads it; the Text*.utx table follows it).
 The game boots in English and a loaded save puts its own language there, so the launcher / ini
 language is written over it every frame. A change made in the game's own Options (the options
-screen ran in the last 30 s) is taken over instead and saved to the ini. Changes from the PC menu
-apply on the next start, like before (the game only reloads its texts when it changes it itself).
+screen ran in the last 30 s) is taken over instead and saved to the ini.
+What the game's Options do on choosing a text language (sub_9000BAD4 → sub_9000A948): SetModeSwitch
+(ms, 0x13, lang) (byte + fn_8011273C: the language's texture dictionary kept in the DOL, table
+0x80288B28), host 0x80303EC8 +0x58 |= 0x10 (sub_800A9224: at the next screen switch the host frees
+and reloads texts, hints and font: sub_800CE010.. / sub_800CD138, OnLangChange, sub_80110C38, font)
+and the Options screen leaves to itself (+0x44 = 7, mode 2): its adv_option.one is read again in
+the new language. Every menu screen reads its advertise/<lang>/*.one at Load, so the main menu
+changes when it is entered again.
+A PC menu change does the same: SetModeSwitch while a menu screen runs (also whenever the language
+SetModeSwitch last saw, g_lang_txd, is not ours), flag 0x10, and once the PC menu is closed the
+screen on show leaves to itself (title, ADV_MAINMENU in main / 1P / EXTRA, Options in the hexagon
+choice). ADV_MAINMENU comes back where it was: host+0x0C set to 5 / 10 before it leaves (its dtor
+copies it to host+0x10, the previous screen its ctor reads: 1P / EXTRA; main keeps its own 4), and
+the item written back while the new one is still in mode 1 (before its first SetMode).
+Other screens show the new language from the next one. In a stage: OnLangChange at once.
 ```
 
 ## main stack sampler

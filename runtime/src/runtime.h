@@ -235,6 +235,7 @@ void OptionsHexInit();        // options_hex.cpp: PC hexagon
 void OptionsHexTitleFrame();
 void SyncGameLanguage(PPCContext& ctx, uint8_t* base);  // game language = the ini one, every frame
 extern int g_game_language;   // 0 en, 1 de, 2 fr, 3 es, 4 it; -1 not yet
+extern int g_lang_txd;        // last language given to SetModeSwitch (game order; its DOL texture dictionary)
 void PauseOptionsInit();      // pause_options.cpp
 // After each Expand2 (hle.cpp): MAIN.ANM gets the EXIT card (main_menu_exit.cpp). Returns the new size.
 uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size);

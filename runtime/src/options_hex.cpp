@@ -30,6 +30,7 @@
 #include "runtime.h"
 
 extern "C" void aurora_pcmenu_request_open();
+extern "C" bool aurora_pcmenu_is_open();
 extern "C" uint32_t aurora_pcmenu_take_sounds();
 namespace gxruntime::gxcore {
 extern std::uint32_t g_hud_frame;
@@ -761,52 +762,143 @@ void hle_fn_1_BF80(PPCContext& ctx, uint8_t* base) {
 
 namespace sh {
 // Game language (settings block +0x13, game order 0 jp 1 en 2 fr 3 es 4 de 5 it 6 ko): ini language
-// forced every frame; a change in the game's own Options is taken and saved.
+// forced every frame; a change in the game's own Options is taken and saved. A change in the PC
+// menu goes the way of the game's Options: SetModeSwitch, texts reloaded at the next screen and
+// the menu screen on show reloaded once the PC menu closes.
 // Notas: docs/notas_codigo.md#options_hex-game-language
 int g_game_language = -1;
+int g_lang_txd = -1;
 
+namespace {
+constexpr uint32_t kHost = 0x80303EC8u;  // EasySelect: the menu screens' host
+
+// Settings block +0x13 through MODESWITCH::SetModeSwitch, as the game's Options: it also loads
+// the language's texture dictionary kept in the DOL (fn_8011273C).
+void SetLanguageByte(PPCContext& ctx, uint8_t* base, uint32_t ms, uint8_t lang) {
+    const PPCContext saved = ctx;  // called from a hook: the guest's registers stay as they were
+    ctx.r[1] = saved.r[1] - 0x40u;
+    Write32(ctx.r[1], saved.r[1]);
+    ctx.r[3] = ms, ctx.r[4] = 0x13u, ctx.r[5] = lang;
+    ::sub_8001F4E8(ctx, base);
+    ctx = saved;
+}
+
+// The menu screen on show reloaded (its .one is per language), as the game's Options do after
+// choosing a language: the screen leaves to itself. ADV_MAINMENU comes back where it was (main,
+// 1P or EXTRA, same item) through the previous-screen id its ctor reads.
+struct ScreenReload {
+    int phase = 0;  // 0 none, 1 reloading
+    uint32_t id = 0, mode = 0, item = 0, wait = 0;
+};
+
+uint32_t ActiveScreen() {
+    const uint32_t box = Read32(kHost + 0x28u);
+    return IsGuestRam(box, 0x18u) ? Read32(box + 0x14u) : 0u;
+}
+
+void StepScreenReload(ScreenReload& r, bool want) {
+    const uint32_t state = Read32(kHost + 4u);
+    if (r.phase == 0) {
+        const uint32_t obj = ActiveScreen();
+        if (!want || state != 4u || !IsGuestRam(obj, 0x400u))
+            return;
+        const uint32_t id = Read32(kHost + 0xCu), mode = Read32(obj + 0x28u);
+        if (Read32(obj + 0x2Cu) != mode)
+            return;
+        if (id == 4u) {  // modes 5 main, 6 1P, 8 EXTRA; the others are on their way somewhere
+            if (mode != 5u && mode != 6u && mode != 8u)
+                return;
+            r.item = Read32(obj + (mode == 5u ? 0x90u : mode == 6u ? 0x80u : 0x88u));
+        } else if (!((id == 1u && mode > 4u) || (id == 7u && mode == 6u))) {
+            return;  // other screens: the next one comes in the new language
+        }
+        r.id = id, r.mode = mode, r.phase = 1, r.wait = 0;
+        // Its dtor makes host+0x0C the previous id (host+0x10), which ADV_MAINMENU's ctor reads:
+        // 5 → 1P, 10 → EXTRA, its own 4 → main.
+        if (id == 4u && mode != 5u)
+            Write32(kHost + 0xCu, mode == 6u ? 5u : 10u);
+        Write32(obj + 0x48u, 0u);
+        Write32(obj + 0x44u, id);
+        Write32(obj + 0x2Cu, 2u);  // leave: the host loads the screen again
+        Log("idioma: pantalla %u recargada (modo %u)", id, mode);
+        return;
+    }
+    // The new one (its ctor starts it in mode 1, the old one is in mode 2 by now): the cursor
+    // back before its first SetMode places it.
+    const uint32_t obj = ActiveScreen();
+    if (state == 4u && IsGuestRam(obj, 0x400u) && Read32(obj + 0x28u) == 1u) {
+        if (r.id == 4u)
+            Write32(obj + (r.mode == 5u ? 0x90u : r.mode == 6u ? 0x80u : 0x88u), r.item);
+        r.phase = 0;
+    } else if (++r.wait > 600u) {
+        r.phase = 0;  // left another way: nothing to do
+    }
+}
+}  // namespace
 
 void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
     static const uint8_t kToGame[5] = {1, 4, 2, 3, 5};  // ours: 0 en, 1 de, 2 fr, 3 es, 4 it
     static int session = -1;
     static int seen = -1;
-    // A change in the PC menu's Idioma: the game takes it at once, as from its own Options.
-    static bool reload = false;
+    static bool texts = false, screen = false;  // a PC menu change still to show in the menus
+    static ScreenReload reload;
+    bool changed = false;
     if (session >= 0 && session != std::clamp(g_settings.language, 0, 4))
-        reload = true;
-    if (session < 0 || reload)
+        changed = true;
+    if (session < 0 || changed)
         session = std::clamp(g_settings.language, 0, 4);
     const uint32_t p = Read32(0x8042C180u);
-    if (p < 0x80000000u || p >= 0x81800000u - 0x20u)
+    if (!IsGuestRam(p, 0x40u))
         return;
+    const uint32_t mode = Read32(p + 0x38u);
+    const bool menus = (mode == 0u || mode == 1u || mode == 4u) && g_rel_sec[1][2] != 0u &&
+                       Read32(kHost + 4u) == 4u;
     const uint8_t cur = ppc_ld8(g_base, p + 0x13u);
     const uint8_t want = kToGame[session];
-    if (cur == want) {
-        seen = cur;
-        return;
+    if (cur != want) {
+        const bool options = gxc::g_opt_alive_frame != 0 && gxc::g_hud_frame - gxc::g_opt_alive_frame < 60u * 30u;
+        if (options && seen >= 0 && cur != seen) {
+            for (int i = 0; i < 5; ++i)
+                if (kToGame[i] == cur) {
+                    session = i;
+                    g_game_language = i;
+                    g_settings.language = i;
+                    SettingsSave();
+                    seen = cur;
+                    Log("idioma: cambiado en Opciones del juego (%d), guardado en el ini", i);
+                    return;
+                }
+        }
+        ppc_st8(g_base, p + 0x13u, want);
     }
-    const bool options = gxc::g_opt_alive_frame != 0 && gxc::g_hud_frame - gxc::g_opt_alive_frame < 60u * 30u;
-    if (options && seen >= 0 && cur != seen) {
-        for (int i = 0; i < 5; ++i)
-            if (kToGame[i] == cur) {
-                session = i;
-                g_settings.language = i;
-                SettingsSave();
-                seen = cur;
-                Log("idioma: cambiado en Opciones del juego (%d), guardado en el ini", i);
-                return;
-            }
-    }
-    ppc_st8(g_base, p + 0x13u, want);
     seen = want;
-    if (reload) {
-        reload = false;
-        const PPCContext saved = ctx;  // called from a hook: the guest's registers stay as they were
-        ctx.r[1] = saved.r[1] - 0x40u;
-        Write32(ctx.r[1], saved.r[1]);
-        ::sub_800CE0CC(ctx, base);  // OnLangChange: the game reloads its texts for the language byte
-        ctx = saved;
-        Log("idioma: cambiado en el menú PC (%d), textos del juego recargados", session);
+    if (menus && g_lang_txd != want)
+        SetLanguageByte(ctx, base, p, want);
+    if (changed) {
+        texts = screen = true;
+        if (!menus) {  // in a stage: its texts now (the menus reload theirs with the screen)
+            const PPCContext saved = ctx;
+            ctx.r[1] = saved.r[1] - 0x40u;
+            Write32(ctx.r[1], saved.r[1]);
+            ::sub_800CE0CC(ctx, base);  // OnLangChange: the game reloads its texts for the language byte
+            ctx = saved;
+            texts = false;
+        }
+        Log("idioma: cambiado en el menú PC (%d)", session);
     }
+    if (!menus) {  // a screen being loaded or a stage: what comes next is already in the new language
+        screen = false;
+        if (reload.phase == 0)
+            return;
+    }
+    if (texts && menus) {  // as the game's Options (sub_800A9224): texts, hints and font at the next screen
+        Write32(kHost + 0x58u, Read32(kHost + 0x58u) | 0x10u);
+        texts = false;
+    }
+    const bool go = screen && !aurora_pcmenu_is_open();
+    const int before = reload.phase;
+    StepScreenReload(reload, go);
+    if (before == 0 && reload.phase != 0)
+        screen = false;
 }
 }  // namespace sh
