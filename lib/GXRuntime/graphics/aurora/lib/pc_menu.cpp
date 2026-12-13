@@ -1259,6 +1259,15 @@ void skip_hold_frame(const AuroraRecompMenu& m, ImDrawList* dl, ImVec2 ds) {
     dl->PathArcTo(c, R, a0, a0 + shown * 6.2831853f, std::max(8, static_cast<int>(48 * shown)));
     dl->PathStroke(rgba(90, 190, 255, a), ImDrawFlags_None, th);
   }
+  // "Skip" to the left of the ring, in the game's language (own table: "Saltar" in T() is the jump).
+  static const char* const kSkip[5] = {"Skip", "\xC3\x9C" "berspringen", "Passer", "Saltar", "Salta"};
+  const int lang = m.language != nullptr ? std::clamp(*m.language, 0, 4) : 0;
+  if (g_imfont != nullptr) {
+    const float fs = 34.f * s;
+    const ImVec2 ts = g_imfont->CalcTextSizeA(fs, FLT_MAX, 0.f, kSkip[lang]);
+    text_outlined(dl, g_imfont, fs, ImVec2(c.x - R - 14.f * s - ts.x, c.y - ts.y * 0.5f), rgba(255, 255, 255, a),
+                  rgba(0, 0, 10, 0.85f * a), 2.5f * s, kSkip[lang]);
+  }
   const float iw = btn_img(dl, style, 3, c, ih, a, true);  // a wide key cap (Esc) shrinks to fit the ring
   if (iw <= 0.f || btn_img(dl, style, 3, c, iw > 1.5f * R ? ih * 1.5f * R / iw : ih, a) <= 0.f)
     face_icon(dl, c, 18.f * s, style, false, rgba(255, 255, 255, a), 2.5f * s);
