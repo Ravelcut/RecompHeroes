@@ -382,10 +382,36 @@ void ProcessPbList(uint32_t addr) {
     }
 }
 
+// Limiter: with every volume at 100 % many simultaneous sounds (formation spam, team select)
+// overflow 16 bits and the hard clip crackles. The frame's gain ramps smoothly down to fit the
+// peak and recovers over ~100 ms; below the threshold nothing changes (gain stays 1).
+void LimitFrame() {
+    static float s_gain = 1.f;
+    int32_t peak = 0;
+    for (int i = 0; i < kAxFrame; i++)
+        peak = std::max({peak, std::abs(g_mix_l[i]), std::abs(g_mix_r[i])});
+    constexpr float kCeil = 31000.f;
+    const float want = peak > kCeil ? kCeil / (float)peak : 1.f;
+    const float next = want < s_gain ? want : s_gain + (std::min(want, 1.f) - s_gain) * 0.05f;
+    if (s_gain >= 0.9999f && next >= 0.9999f) {
+        s_gain = 1.f;
+        return;
+    }
+    for (int i = 0; i < kAxFrame; i++) {
+        // attack: reach the new gain within the first 32 samples (the peak may be early)
+        const float t = want < s_gain ? std::min(1.f, (float)(i + 1) / 32.f) : (float)(i + 1) / kAxFrame;
+        const float g = s_gain + (next - s_gain) * t;
+        g_mix_l[i] = (int32_t)((float)g_mix_l[i] * g);
+        g_mix_r[i] = (int32_t)((float)g_mix_r[i] * g);
+    }
+    s_gain = next;
+}
+
 void OutputFrame(uint32_t lr_addr) {
     uint8_t* out = GuestPtr(lr_addr, kAxFrame * 4);
     if (!out)
         return;
+    LimitFrame();
     for (int i = 0; i < kAxFrame; i++) {
         const uint16_t l = (uint16_t)Clamp16(g_mix_l[i]), r = (uint16_t)Clamp16(g_mix_r[i]);
         out[i * 4 + 0] = (uint8_t)(r >> 8);

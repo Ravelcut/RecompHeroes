@@ -154,9 +154,11 @@ uint16_t AutoInputButtons(int port = 0) {
     if (steps.empty())
         return 0;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    // SH_AUTOINPUT_MS: press length (default 150 ms; shorter for fast repeated presses).
+    static const double press = std::getenv("SH_AUTOINPUT_MS") ? std::atof(std::getenv("SH_AUTOINPUT_MS")) / 1000.0 : 0.15;
     uint16_t b = 0;
     for (const Step& s : steps)
-        if (now >= s.t && now < s.t + 0.15)
+        if (now >= s.t && now < s.t + press)
             b |= s.buttons;
     return b;
 }
