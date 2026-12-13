@@ -3113,15 +3113,16 @@ void opt_emit(DrawPlan& plan, void (*observer)(const DrawPlan&, void*), void* us
       // accents) keep a texel more below their words than the 34-tall ones: lift that texel.
       opt_move(plan, 0.f, plan.opt_h / 36.f);
     }
-    if (g_opt_pc_selected && plan.opt_w > 0.f && g_opt_tex[1].h != 0u) {
-      const OptTex& t = g_opt_tex[1];
+    if (const unsigned ts = g_opt_title_slot < kOptSlots && g_opt_tex[g_opt_title_slot].h != 0u ? g_opt_title_slot : 1u;
+        g_opt_pc_selected && plan.opt_w > 0.f && g_opt_tex[ts].h != 0u) {
+      const OptTex& t = g_opt_tex[ts];
       // Same texel scale as the game's title (our title is built from the game's own title
       // art): scale from the left edge and the top edge.
       const float ow = plan.tex_width != 0u ? float(plan.tex_width) : float(t.w);
       const float oh = plan.tex_height != 0u ? float(plan.tex_height) : float(t.h);
       const float a = float(t.w) / t.scale / ow, L = plan.opt_left;
       const float b = float(t.h) / t.scale / oh, T = plan.opt_cy + 0.5f * plan.opt_h;
-      if (opt_set_custom(plan, 1u)) {
+      if (opt_set_custom(plan, ts)) {
         plan.constants.projection[0][0] *= a;
         plan.constants.projection[0][2] = plan.constants.projection[0][2] * a - (1.f - a) * L;
         plan.constants.projection[1][1] *= b;

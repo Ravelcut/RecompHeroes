@@ -37,6 +37,7 @@ namespace gxruntime::gxcore {
 extern std::uint32_t g_hud_frame;
 extern std::uint32_t g_opt_alive_frame;
 extern bool g_opt_pc_selected;
+extern unsigned g_opt_title_slot;
 void set_opt_texture(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
 void set_opt_texture_scaled(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba, float scale);
 void set_opt_texture_mipped(unsigned slot, std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
@@ -588,7 +589,7 @@ namespace {
 // The PC SETTINGS title, plain and HD (kept: the slot is set again when "Fuente HD" changes).
 std::vector<uint8_t> g_title, g_title_hd;
 uint32_t g_title_w = 0, g_title_h = 0, g_title_hw = 0, g_title_hh = 0;
-int g_title_is_hd = -1;  // what slot 1 holds: -1 nothing yet
+int g_title_is_hd = -1;  // slots filled: -1 not yet (or again), 0 plain only, 1 plain + HD (slot 9)
 // Other languages: the same HD word the PC menu shows as its title (the game's title font cut from
 // the disc, menu_title_font.cpp), so both say the same in the same letters. The English one above is
 // cut from the disc's title letters (and its HD one is the pak's).
@@ -664,8 +665,11 @@ void OptionsHexInit() {
     OptionsHexTitleFrame();
 }
 
-// Per frame: the title follows "Fuente HD" (and the texture packs). The slot is swapped only while
-// the Options screen is not drawn (gxcore reads its texels then), like the pause word.
+// Per frame: the title follows "Fuente HD" (and the texture packs). Both versions stay loaded, the
+// plain one in slot 1 and the HD one in slot 9, and gxcore is told which to draw: switching "Fuente
+// HD" with the Options screen up needs no new texels (gxcore reads them while it draws). The slots
+// are refilled only for another language, while the Options screen is not drawn (a language
+// change reloads it).
 void OptionsHexTitleFrame() {
     if (g_title.empty())
         return;
@@ -674,24 +678,28 @@ void OptionsHexTitleFrame() {
         !MenuTitleWordCached(lang, "title", kTitleText[lang], g_lang_title[lang], g_lang_title_w[lang],
                              g_lang_title_h[lang]))
         lang = 0;  // no title font on this disc: the English title
-    const int hd = !g_title_hd.empty() && (g_settings.hd_font || ModsTexturePacksLoaded() > 0);
-    if (hd == g_title_is_hd && lang == g_title_lang)
-        return;
-    if (g_title_is_hd >= 0 && gxc::g_opt_alive_frame != 0u && gxc::g_hud_frame - gxc::g_opt_alive_frame <= 3u)
-        return;
-    g_title_lang = lang;
-    if (lang != 0) {
-        // drawn at the plain title's height, whatever the HD word's resolution
-        gxc::set_opt_texture_scaled(1, g_lang_title_w[lang], g_lang_title_h[lang], g_lang_title[lang].data(),
-                                    float(g_lang_title_h[lang]) / float(g_title_h));
-        g_title_is_hd = hd;
-        return;
+    const bool visible = gxc::g_opt_alive_frame != 0u && gxc::g_hud_frame - gxc::g_opt_alive_frame <= 3u;
+    if ((lang != g_title_lang || g_title_is_hd < 0) && !(g_title_is_hd >= 0 && visible)) {
+        g_title_lang = lang;
+        if (lang != 0) {
+            // drawn at the plain title's height, whatever the word's resolution
+            gxc::set_opt_texture_scaled(1, g_lang_title_w[lang], g_lang_title_h[lang], g_lang_title[lang].data(),
+                                        float(g_lang_title_h[lang]) / float(g_title_h));
+            g_title_is_hd = LangTitleHd(lang);
+            if (g_title_is_hd)
+                gxc::set_opt_texture_scaled(9, g_lang_title_hw[lang], g_lang_title_hh[lang],
+                                            g_lang_title_hd[lang].data(),
+                                            float(g_lang_title_hh[lang]) / float(g_title_h));
+        } else {
+            gxc::set_opt_texture(1, g_title_w, g_title_h, g_title.data());
+            g_title_is_hd = !g_title_hd.empty();
+            if (g_title_is_hd)
+                gxc::set_opt_texture_scaled(9, g_title_hw, g_title_hh, g_title_hd.data(),
+                                            float(g_title_hw) / float(g_title_w));
+        }
     }
-    if (hd)
-        gxc::set_opt_texture_scaled(1, g_title_hw, g_title_hh, g_title_hd.data(), float(g_title_hw) / float(g_title_w));
-    else
-        gxc::set_opt_texture(1, g_title_w, g_title_h, g_title.data());
-    g_title_is_hd = hd;
+    const bool hd_on = g_settings.hd_font || ModsTexturePacksLoaded() > 0;
+    gxc::g_opt_title_slot = hd_on && g_title_is_hd > 0 ? 9u : 1u;
 }
 }  // namespace sh
 
