@@ -37,6 +37,15 @@ void PlayMenuSubBgm(PPCContext& ctx, uint8_t* base) {
     if (g_rel_sec[1][6] == 0u)
         return;
     const uint32_t bg = g_rel_sec[1][7] != 0u ? sh::Read32(g_rel_sec[1][7] + 0x7D0u) : 0u;
+    // Already playing (a screen loaded again, e.g. Options after a language change): starting it
+    // again runs a second stream over the same voice and the music plays double speed.
+    const uint32_t mgr = sh::Read32(ctx.r[13] + 0xFFFF88C4u);
+    if (sh::IsGuestRam(mgr, 0x60u) && ppc_ld8(base, mgr + 0x29u) != 0u &&
+        std::strncmp(reinterpret_cast<const char*>(base + mgr + 0x50u), "SNG_SYS4.ADX", 16) == 0) {
+        if (bg != 0u)
+            sh::Write32(bg + 0x50u, 5u);
+        return;
+    }
     const uint32_t r3_saved = ctx.r[3];
     {
         CallFrame f(ctx);

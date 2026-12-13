@@ -917,6 +917,15 @@ bool Restore(PPCContext& ctx, uint8_t* base, ScreenReload& r, uint32_t obj) {
             CallRel(ctx, base, sub_90011ACC, obj + 0x80u, r.v[0]);
         }
         return true;
+    case 7:  // the PC hexagon was selected (the PC menu opened from it): the game's cursor waits
+             // on Rumble, as when it is picked, not on Audio where the reload puts it
+        if (!g_pc)
+            return true;
+        if (m != 6u)
+            return false;
+        Write32(obj + 0x2CCu + 0x84u, 1u);
+        Write32(obj + 0x94u, 1u);
+        return true;
     case 6:  // once on the stage list (5): stage, team and the frame of that stage
         if (m != 5u || want != 5u)
             return false;
