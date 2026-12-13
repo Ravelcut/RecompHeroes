@@ -847,21 +847,63 @@ bool BgmOn() {
 // screen (sub_800CC280, with the sound banks) and the screen's Load starts it from the top: only
 // its text part is done here (sub_800CE010 / OnLangChange, sub_80110C18 / sub_80110C38), between
 // hints, and host+0x5C is told (the game files' dtor compares it with the byte).
+constexpr uint32_t kMessage = 0x8042C478u, kUtxUsers = 0x8042C768u, kUtxPtr = 0x8042C76Cu, kUtxTable = 0x8042C770u;
+struct OldTexts {
+    uint32_t screen, message, utx, utx_table;
+};
+std::vector<OldTexts> g_old_texts;
+uint32_t ActiveScreen();
+
+// Frees the texts a language change replaced once the screen alive then is gone (the game's own
+// free functions, with the old ones put back in the globals for the call).
+void FreeOldTexts(PPCContext& ctx, uint8_t* base) {
+    for (size_t i = 0; i < g_old_texts.size();) {
+        const OldTexts o = g_old_texts[i];
+        if (ActiveScreen() == o.screen) {
+            ++i;
+            continue;
+        }
+        if (o.message != 0u) {
+            const uint32_t cur = Read32(kMessage);
+            Write32(kMessage, o.message);
+            CallRel(ctx, base, sub_800CE010, 0u, 0u);
+            Write32(kMessage, cur);
+        }
+        if (o.utx != 0u) {
+            const uint32_t users = Read32(kUtxUsers), ptr = Read32(kUtxPtr), table = Read32(kUtxTable);
+            Write32(kUtxUsers, 1u);
+            Write32(kUtxPtr, o.utx);
+            Write32(kUtxTable, o.utx_table);
+            CallRel(ctx, base, sub_8012ECE0, 0u, 0u);
+            Write32(kUtxUsers, users);
+            Write32(kUtxPtr, ptr);
+            Write32(kUtxTable, table);
+        }
+        g_old_texts.erase(g_old_texts.begin() + std::ptrdiff_t(i));
+        Log("idioma: textos antiguos liberados");
+    }
+}
+
 bool ReloadMenuTexts(PPCContext& ctx, uint8_t* base, uint32_t ms) {
     const uint32_t task = Read32(0x8042C610u);
     if (IsGuestRam(task, 0x84u) && (Read32(task + 0x2Cu) != 0u || Read32(task + 0x58u) != 0xFFFFFFFFu))
         return false;  // a hint is on: later
-    CallRel(ctx, base, sub_800CE010, 0u, 0u);
+    // The old MESSAGE (r13-0x68E8) and Text<lang>.utx (r13-0x65F4, its string table r13-0x65F0,
+    // users r13-0x65F8) stay alive until the screen that may hold them is gone (FreeOldTexts): the
+    // host frees them only between screens, and freeing them under a live screen corrupted the heap
+    // (crash in the next screen's malloc). The new ones are loaded beside them.
+    OldTexts old{ActiveScreen(), Read32(kMessage), Read32(kUtxPtr), Read32(kUtxTable)};
+    Write32(kMessage, 0u);
     CallRel(ctx, base, sub_800CE0CC, 0u, 0u);
-    // Text<lang>.utx (window / memory card texts, fn_8012ECA8): freed (sub_8012ECE0) and loaded
-    // (sub_8012ED38) as the host does, its user count (*(r13-0x65F8)) kept as it was.
-    constexpr uint32_t kUtxUsers = 0x8042C768u;
-    if (const uint32_t users = Read32(kUtxUsers); users != 0u) {
-        Write32(kUtxUsers, 1u);
-        CallRel(ctx, base, sub_8012ECE0, 0u, 0u);
+    if (const uint32_t users = Read32(kUtxUsers); users != 0u && old.utx != 0u) {
+        Write32(kUtxUsers, 0u);
         CallRel(ctx, base, sub_8012ED38, 0u, 0u);
         Write32(kUtxUsers, users);
+    } else {
+        old.utx = 0u;
     }
+    if (old.message != 0u || old.utx != 0u)
+        g_old_texts.push_back(old);
     if (IsGuestRam(task, 0x84u)) {
         CallRel(ctx, base, sub_80110C18, 0u, 0u);
         CallRel(ctx, base, sub_80110C38, 0u, 0u);
@@ -1104,6 +1146,8 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
         StageLanguageFrame(ctx, base, session, false, false);
     }
     g_lang_stage_seen = mode == 2u;
+    if (!g_old_texts.empty() && reload.phase == 0)
+        FreeOldTexts(ctx, base);
     if (!menus && reload.phase == 0) {  // a screen being loaded or a stage: what comes next is in the new language
         screen = false;
         if (mode == 2u)
