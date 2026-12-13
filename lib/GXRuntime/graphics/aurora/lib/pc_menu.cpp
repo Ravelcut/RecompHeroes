@@ -385,7 +385,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     std::vector<Opt> fixes, better, comfort;
     add(fixes, m.nitpick_team_select, T("Arreglar párpados y alas de Rouge"),
         T("En el hardware original, Rouge presenta transparencias en los párpados y las alas durante unos fotogramas al cambiar a Team Dark en la selección de equipo del modo Desafío. Esto lo corrige."));
-    add(fixes, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
+    add(better, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
         T("A partir de cierta distancia, el juego original cambia los anillos por un modelo de pocos polígonos por rendimiento, que a resolución alta se ve plano y con aristas. Activado: todos los anillos usan el modelo completo, estén cerca o lejos. Desactivado: como el juego original."));
     add(fixes, m.nitpick_team_blast_homing, T("Homing Attack en ciertas cápsulas"),
         T("En el juego original, el Homing Attack no fija algunas cápsulas concretas."));
