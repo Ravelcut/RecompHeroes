@@ -539,7 +539,7 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
         ctx.r[3] = self;  // PlaySe() used r3..r6
     }
     const uint32_t player = sh::Read32(self + 0x24u);
-    const int lang = std::clamp(sh::g_settings.language, 0, 4);
+    const int lang = std::clamp(sh::g_game_language >= 0 ? sh::g_game_language : sh::g_settings.language, 0, 4);  // the stage's own
     uint32_t head = 0, quit = 0;
     const bool fresh = g_cur.last_frame == 0 || gxc::g_hud_frame - g_cur.last_frame > 5u || g_cur.self != self;
     if ((player != 1u && player != 2u) || !g_have_head || !g_word_ok[lang] || !FindTextures(head, quit)) {

@@ -811,6 +811,8 @@ Cap g_cap = Cap::Idle;
 int g_capFrames = 0;
 double g_capT = 0.0;  // readback asked / backdrop ready
 unsigned g_capGen = 0;
+bool g_capRedo = false;
+std::atomic<bool> g_capRetake{false};  // taken again with the menu up (the game's language changed under it): the old one stays until then
 ImTextureID g_capTex = 0;
 uint32_t g_capW = 0, g_capH = 0;
 struct CapOut {
@@ -884,6 +886,12 @@ void blur_480(const std::vector<uint8_t>& src, uint32_t w, uint32_t h, CapOut& o
 }
 
 void capture_frame(double now) {
+  if (g_capRetake.exchange(false) && g_open && !g_closing && g_cap == Cap::Done) {
+    g_cap = Cap::Arm;
+    g_capFrames = 0;
+    g_capRedo = true;
+    ++g_capGen;
+  }
   switch (g_cap) {
   case Cap::Arm:
     // A few frames after opening: the runtime has stopped drawing the game's 2D by then (pause box).
@@ -910,8 +918,10 @@ void capture_frame(double now) {
       }).detach();
     } else {
       aurora_pump_framebuffer_readback();
-      if (now - g_capT > 2.0)
-        g_cap = Cap::Failed;  // no readback (unsupported surface format): the stock backdrop
+      if (now - g_capT > 2.0) {
+        g_cap = g_capRedo ? Cap::Done : Cap::Failed;  // no readback (unsupported surface format): the stock backdrop
+        g_capRedo = false;
+      }
     }
     break;
   }
@@ -928,7 +938,8 @@ void capture_frame(double now) {
       g_capW = g_capOut.w, g_capH = g_capOut.h;
     }
     g_cap = Cap::Done;
-    g_capT = now;
+    g_capT = g_capRedo ? now - 1.0 : now;  // a new take shows at once, without the fade in
+    g_capRedo = false;
     break;
   }
   default:
@@ -1260,6 +1271,7 @@ void open_menu(const AuroraRecompMenu* m) {
   g_scrollTarget = 0.f;
   g_cap = Cap::Arm;
   g_capFrames = 0;
+  g_capRedo = false;
   ++g_capGen;
   g_pad = (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad) != 0;
 }
@@ -1637,7 +1649,7 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   // ---- 1. Backdrop: the blurred game frame (or the stock picture) ----
-  if (g_cap == Cap::Done && g_capTex != 0) {
+  if ((g_cap == Cap::Done || g_capRedo) && g_capTex != 0) {
     const float capA = clamp01(static_cast<float>(now - g_capT) / 0.15f);
     dl->AddImage(g_capTex, L.pic0, L.pic1, ImVec2(0, 0), ImVec2(1, 1), rgba(255, 255, 255, bgA * capA));
   } else if (g_cap == Cap::Failed || tOpen > 1.f) {
@@ -2104,6 +2116,9 @@ bool aurora_coop_take_assign(int32_t* p1, int32_t* p2) {
 }
 bool aurora_coop_menu_open() { return aurora::pcmenu::g_coopMenu.load(); }
 bool aurora_pcmenu_is_open() { return aurora::pcmenu::g_open; }
+// The blurred game frame behind the menu taken again (runtime: the menu screen under it was
+// reloaded in another language). Any thread.
+void aurora_pcmenu_retake_backdrop() { aurora::pcmenu::g_capRetake = true; }
 uint32_t aurora_pcmenu_take_sounds() { return aurora::pcmenu::g_sounds.exchange(0); }
 // Short status line shown at the bottom left ("" hides it). Any thread.
 void aurora_pcmenu_set_status(const char* text) {

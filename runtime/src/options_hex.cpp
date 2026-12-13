@@ -31,6 +31,7 @@
 
 extern "C" void aurora_pcmenu_request_open();
 extern "C" bool aurora_pcmenu_is_open();
+extern "C" void aurora_pcmenu_retake_backdrop();
 extern "C" uint32_t aurora_pcmenu_take_sounds();
 namespace gxruntime::gxcore {
 extern std::uint32_t g_hud_frame;
@@ -783,12 +784,28 @@ void SetLanguageByte(PPCContext& ctx, uint8_t* base, uint32_t ms, uint8_t lang) 
     ctx = saved;
 }
 
+// A REL function called from the frame hook (the guest's registers stay as they were).
+void CallRel(PPCContext& ctx, uint8_t* base, void (*fn)(PPCContext&, uint8_t*), uint32_t r3, uint32_t r4) {
+    const PPCContext saved = ctx;
+    ctx.r[1] = saved.r[1] - 0x40u;
+    Write32(ctx.r[1], saved.r[1]);
+    ctx.r[3] = r3, ctx.r[4] = r4;
+    fn(ctx, base);
+    ctx = saved;
+}
+
 // The menu screen on show reloaded (its .one is per language), as the game's Options do after
-// choosing a language: the screen leaves to itself. ADV_MAINMENU comes back where it was (main,
-// 1P or EXTRA, same item) through the previous-screen id its ctor reads.
+// choosing a language: the screen leaves to itself (+0x48 0, +0x44 its id, mode 2) and the host
+// loads it again. Only from the modes that wait for the player (the pad is neutral under the PC
+// menu); the cursor / page / submenu is put back on the new object. Not: progressive scan (2),
+// game files (3/8: the memory card is checked again), PAL (12), CG player (13), and any
+// transition, window or a choice already made (those show the new language from the next screen).
+// Notas: docs/notas_codigo.md#options_hex-game-language
 struct ScreenReload {
     int phase = 0;  // 0 none, 1 reloading
-    uint32_t id = 0, mode = 0, item = 0, wait = 0;
+    int step = 0;
+    uint32_t id = 0, mode = 0, wait = 0;
+    uint32_t v[6] = {};  // what the screen had (per id)
 };
 
 uint32_t ActiveScreen() {
@@ -796,25 +813,125 @@ uint32_t ActiveScreen() {
     return IsGuestRam(box, 0x18u) ? Read32(box + 0x14u) : 0u;
 }
 
-void StepScreenReload(ScreenReload& r, bool want) {
+// Whether screen `id` in `mode` can be reloaded now; keeps what it needs to come back to.
+bool Reloadable(uint32_t id, uint32_t mode, uint32_t obj, uint32_t v[6]) {
+    switch (id) {
+    case 1:  // title: PRESS START, not pressed
+        return mode == 6u && Read32(obj + 0x80u) == 0u;
+    case 4:  // main menu 5, 1P 6, EXTRA 8: the item
+        if (mode != 5u && mode != 6u && mode != 8u)
+            return false;
+        v[0] = Read32(obj + (mode == 5u ? 0x90u : mode == 6u ? 0x80u : 0x88u));
+        return true;
+    case 5:  // Story: team page 6 (or a stage of it, 7); Last Story (page 4) is left
+        v[0] = Read32(obj + 0x10Cu);
+        return (mode == 6u || mode == 7u) && v[0] < 4u;
+    case 6:  // Challenge: stage and team (5) or mission (6)
+        v[0] = Read32(obj + 0x224u), v[1] = Read32(obj + 0x228u);
+        return (mode == 5u || mode == 6u) && v[0] < 22u && v[1] < 4u;
+    case 7:  // Options: the hexagons (the game's own reload goes back to Audio too)
+        return mode == 6u;
+    case 9:  // Audio room: page list 5, track list 7/8 (back on the page); not a track playing
+        v[0] = Read32(obj + 0x198u);
+        return mode == 5u || mode == 7u || mode == 8u;
+    case 10:  // CG theatre list
+        v[0] = Read32(obj + 0x80u);
+        return mode == 6u && v[0] < 6u;
+    case 11:  // 2P: category 5, teams 6 while not both ready; not the stage choice (8)
+        v[0] = Read32(obj + 0x228u);
+        v[1] = Read32(obj + 0x234u), v[2] = Read32(obj + 0x238u);
+        v[3] = Read32(obj + 0x394u), v[4] = Read32(obj + 0x398u);
+        return mode == 5u || (mode == 6u && Read32(obj + 0x35Cu) == 0u && v[1] < 4u && v[2] < 4u);
+    default:
+        return false;
+    }
+}
+
+// The new object: the cursor back. Returns true when done.
+bool Restore(PPCContext& ctx, uint8_t* base, ScreenReload& r, uint32_t obj) {
+    const uint32_t m = Read32(obj + 0x28u), want = Read32(obj + 0x2Cu);
+    switch (r.id) {
+    case 1:  // straight to PRESS START, no intro again
+        if (m == 0u)
+            Write32(obj + 0x2Cu, 6u);
+        return true;
+    case 4:  // before its first SetMode places the cursor
+        if (m == 1u)
+            Write32(obj + (r.mode == 5u ? 0x90u : r.mode == 6u ? 0x80u : 0x88u), r.v[0]);
+        return true;
+    case 5:  // before SetMode(6): the page (fn_1_7854) and its selector
+        if (m == 0u || m == 5u || m == 1u) {
+            CallRel(ctx, base, sub_90007940, obj, r.v[0]);
+            CallRel(ctx, base, sub_90011ACC, obj + 0x80u, r.v[0]);
+        }
+        return true;
+    case 6:  // once on the stage list (5): stage, team and the frame of that stage
+        if (m != 5u || want != 5u)
+            return false;
+        CallRel(ctx, base, sub_90011ACC, obj + 0x80u, r.v[0]);
+        CallRel(ctx, base, sub_90009CC0, obj, r.v[0]);
+        CallRel(ctx, base, sub_90011ACC, obj + 0x10Cu, r.v[1]);
+        CallRel(ctx, base, sub_90009CE4, obj, r.v[1]);
+        if (const uint32_t anim = Read32(obj + 0x38u); IsGuestRam(anim, 0x10u)) {
+            const uint32_t keys = Read32(anim + 8u);
+            if (IsGuestRam(keys + (r.v[0] + 1u) * 8u, 8u))
+                Write32(obj + 0x34u, Read32(keys + (r.v[0] + 1u) * 8u + 4u));
+        }
+        return true;
+    case 9:  // SetMode(5) takes the page
+        Write32(obj + 0x198u, r.v[0]);
+        return true;
+    case 10:
+        if (m == 0u || m == 5u) {
+            Write32(obj + 0x80u, r.v[0]);
+            CallRel(ctx, base, sub_90011ACC, obj + 0x84u, r.v[0]);
+        }
+        return true;
+    case 11:
+        if (r.step == 0) {  // before its first SetMode(5): the category
+            Write32(obj + 0x228u, r.v[0]);
+            r.step = 1;
+            return r.mode == 5u;
+        }
+        if (r.step == 1) {  // on the categories: into the teams, as A does
+            if (m != 5u || want != 5u)
+                return false;
+            const uint32_t seg = g_rel_sec[1][5] + 0x15F4u + r.v[0] * 8u;
+            Write32(obj + 0x64u, Read32(seg)), Write32(obj + 0x68u, Read32(seg + 4u));
+            Write32(obj + 0x60u, 7u);
+            Write32(obj + 0x2Cu, 1u);
+            r.step = 2;
+            return false;
+        }
+        if (m != 6u)  // on the teams: both players' teams (and ready) back
+            return false;
+        for (uint32_t j = 0; j < 2u; ++j) {
+            Write32(obj + 0x234u + j * 4u, r.v[1 + j]);
+            CallRel(ctx, base, sub_90011ACC, obj + 0x23Cu + j * 0x8Cu, r.v[1 + j]);
+            CallRel(ctx, base, sub_9000F478, obj, j);
+            if (r.v[3 + j] == 1u) {
+                Write32(obj + 0x394u + j * 4u, 1u);
+                CallRel(ctx, base, sub_9000F204, obj, j);
+            }
+        }
+        return true;
+    default:
+        return true;
+    }
+}
+
+void StepScreenReload(PPCContext& ctx, uint8_t* base, ScreenReload& r, bool want) {
     const uint32_t state = Read32(kHost + 4u);
+    const uint32_t obj = ActiveScreen();
     if (r.phase == 0) {
-        const uint32_t obj = ActiveScreen();
         if (!want || state != 4u || !IsGuestRam(obj, 0x400u))
             return;
         const uint32_t id = Read32(kHost + 0xCu), mode = Read32(obj + 0x28u);
-        if (Read32(obj + 0x2Cu) != mode)
+        if (Read32(obj + 0x2Cu) != mode || !Reloadable(id, mode, obj, r.v))
             return;
-        if (id == 4u) {  // modes 5 main, 6 1P, 8 EXTRA; the others are on their way somewhere
-            if (mode != 5u && mode != 6u && mode != 8u)
-                return;
-            r.item = Read32(obj + (mode == 5u ? 0x90u : mode == 6u ? 0x80u : 0x88u));
-        } else if (!((id == 1u && mode > 4u) || (id == 7u && mode == 6u))) {
-            return;  // other screens: the next one comes in the new language
-        }
-        r.id = id, r.mode = mode, r.phase = 1, r.wait = 0;
-        // Its dtor makes host+0x0C the previous id (host+0x10), which ADV_MAINMENU's ctor reads:
-        // 5 → 1P, 10 → EXTRA, its own 4 → main.
+        r.id = id, r.mode = mode, r.phase = 1, r.step = 0, r.wait = 0;
+        // Its dtor makes host+0x0C the previous id (host+0x10), which only ADV_MAINMENU's ctor
+        // reads: 5 → 1P, 10 → EXTRA, its own 4 → main.
         if (id == 4u && mode != 5u)
             Write32(kHost + 0xCu, mode == 6u ? 5u : 10u);
         Write32(obj + 0x48u, 0u);
@@ -823,16 +940,15 @@ void StepScreenReload(ScreenReload& r, bool want) {
         Log("idioma: pantalla %u recargada (modo %u)", id, mode);
         return;
     }
-    // The new one (its ctor starts it in mode 1, the old one is in mode 2 by now): the cursor
-    // back before its first SetMode places it.
-    const uint32_t obj = ActiveScreen();
-    if (state == 4u && IsGuestRam(obj, 0x400u) && Read32(obj + 0x28u) == 1u) {
-        if (r.id == 4u)
-            Write32(obj + (r.mode == 5u ? 0x90u : r.mode == 6u ? 0x80u : 0x88u), r.item);
-        r.phase = 0;
-    } else if (++r.wait > 600u) {
-        r.phase = 0;  // left another way: nothing to do
+    if (++r.wait > 900u) {
+        r.phase = 0;  // left another way: nothing more to do
+        return;
     }
+    // The new one: the old one asked for mode 2 (and is in it by now); the ctor starts in 0 or 1.
+    if (state != 4u || !IsGuestRam(obj, 0x400u) || Read32(obj + 0x2Cu) == 2u || Read32(obj + 0x28u) == 2u)
+        return;
+    if (Restore(ctx, base, r, obj))
+        r.phase = 0;
 }
 }  // namespace
 
@@ -841,6 +957,7 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
     static int session = -1;
     static int seen = -1;
     static bool texts = false, screen = false;  // a PC menu change still to show in the menus
+    static uint32_t changed_at = 0, retake_at = 0;
     static ScreenReload reload;
     bool changed = false;
     if (session >= 0 && session != std::clamp(g_settings.language, 0, 4))
@@ -848,9 +965,13 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
     if (session < 0 || changed)
         session = std::clamp(g_settings.language, 0, 4);
     const uint32_t p = Read32(0x8042C180u);
+    const uint32_t mode = IsGuestRam(p, 0x40u) ? Read32(p + 0x38u) : 0u;
+    // In a stage its HUD / pause art (game_disp<lang>.one) stays the one it loaded: so do the HD
+    // words and the pause's Options word that go with it, until the stage is left.
+    if (mode != 2u || g_game_language < 0)
+        g_game_language = session;
     if (!IsGuestRam(p, 0x40u))
         return;
-    const uint32_t mode = Read32(p + 0x38u);
     const bool menus = (mode == 0u || mode == 1u || mode == 4u) && g_rel_sec[1][2] != 0u &&
                        Read32(kHost + 4u) == 4u;
     const uint8_t cur = ppc_ld8(g_base, p + 0x13u);
@@ -876,6 +997,7 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
         SetLanguageByte(ctx, base, p, want);
     if (changed) {
         texts = screen = true;
+        changed_at = gxc::g_hud_frame;
         if (!menus) {  // in a stage: its texts now (the menus reload theirs with the screen)
             const PPCContext saved = ctx;
             ctx.r[1] = saved.r[1] - 0x40u;
@@ -886,19 +1008,29 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
         }
         Log("idioma: cambiado en el menú PC (%d)", session);
     }
-    if (!menus) {  // a screen being loaded or a stage: what comes next is already in the new language
+    if (!menus && reload.phase == 0) {  // a screen being loaded or a stage: what comes next is in the new language
         screen = false;
-        if (reload.phase == 0)
-            return;
+        return;
     }
     if (texts && menus) {  // as the game's Options (sub_800A9224): texts, hints and font at the next screen
         Write32(kHost + 0x58u, Read32(kHost + 0x58u) | 0x10u);
         texts = false;
     }
-    const bool go = screen && !aurora_pcmenu_is_open();
+    // With the PC menu still up (its backdrop hides the game), once the choice has rested a moment.
+    const bool go = screen && gxc::g_hud_frame - changed_at >= 15u;
     const int before = reload.phase;
-    StepScreenReload(reload, go);
+    StepScreenReload(ctx, base, reload, go);
     if (before == 0 && reload.phase != 0)
         screen = false;
+    if (before != 0 && reload.phase == 0)
+        retake_at = gxc::g_hud_frame;
+    // Reloaded: the PC menu's backdrop taken again once the screen has settled and its HD words
+    // are in, so closing the menu shows what it already showed.
+    if (retake_at != 0 && reload.phase == 0 && !screen && gxc::g_hud_frame - retake_at >= 40u &&
+        (!MenuWordsActive() || MenuWordsReady())) {
+        retake_at = 0;
+        if (aurora_pcmenu_is_open())
+            aurora_pcmenu_retake_backdrop();
+    }
 }
 }  // namespace sh
