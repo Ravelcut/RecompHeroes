@@ -589,14 +589,10 @@ namespace {
 std::vector<uint8_t> g_title, g_title_hd;
 uint32_t g_title_w = 0, g_title_h = 0, g_title_hw = 0, g_title_hh = 0;
 int g_title_is_hd = -1;  // what slot 1 holds: -1 nothing yet
-// Other languages: the PC menu's own title (pc_menu_text.inc), drawn in the title style. The
-// English one above is cut from the disc's title letters (and its HD one is the pak's).
-#ifdef _WIN32
-constexpr bool kOwnTitles = true;
-#else
-constexpr bool kOwnTitles = false;  // no system font: the English title
-#endif
-const wchar_t* const kTitleText[5] = {L"PC Settings", L"PC-Einstellungen", L"Options PC", L"Opciones PC", L"Opzioni PC"};
+// Other languages: the same HD word the PC menu shows as its title (the game's title font cut from
+// the disc, menu_title_font.cpp), so both say the same in the same letters. The English one above is
+// cut from the disc's title letters (and its HD one is the pak's).
+const char* const kTitleText[5] = {"PC Settings", "PC-Einstellungen", "Options PC", "Opciones PC", "Opzioni PC"};
 std::vector<uint8_t> g_lang_title[5];
 uint32_t g_lang_title_w[5] = {}, g_lang_title_h[5] = {};
 int g_title_lang = -1;  // language slot 1 holds
@@ -673,7 +669,11 @@ void OptionsHexInit() {
 void OptionsHexTitleFrame() {
     if (g_title.empty())
         return;
-    const int lang = kOwnTitles ? std::clamp(g_game_language >= 0 ? g_game_language : g_settings.language, 0, 4) : 0;
+    int lang = std::clamp(g_game_language >= 0 ? g_game_language : g_settings.language, 0, 4);
+    if (lang != 0 && g_lang_title[lang].empty() &&
+        !MenuTitleWordCached(lang, "title", kTitleText[lang], g_lang_title[lang], g_lang_title_w[lang],
+                             g_lang_title_h[lang]))
+        lang = 0;  // no title font on this disc: the English title
     const int hd = !g_title_hd.empty() && (g_settings.hd_font || ModsTexturePacksLoaded() > 0);
     if (hd == g_title_is_hd && lang == g_title_lang)
         return;
@@ -681,9 +681,9 @@ void OptionsHexTitleFrame() {
         return;
     g_title_lang = lang;
     if (lang != 0) {
-        if (g_lang_title[lang].empty())
-            MakeTitle(g_lang_title[lang], g_lang_title_w[lang], g_lang_title_h[lang], kTitleText[lang]);
-        gxc::set_opt_texture(1, g_lang_title_w[lang], g_lang_title_h[lang], g_lang_title[lang].data());
+        // drawn at the plain title's height, whatever the HD word's resolution
+        gxc::set_opt_texture_scaled(1, g_lang_title_w[lang], g_lang_title_h[lang], g_lang_title[lang].data(),
+                                    float(g_lang_title_h[lang]) / float(g_title_h));
         g_title_is_hd = hd;
         return;
     }
