@@ -188,7 +188,8 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         endif()
         if(MSVC)
             target_compile_options(${name} PRIVATE /arch:AVX2 /Z7)
-            target_link_options(${name} PRIVATE /STACK:16777216 /DEBUG)
+            # /DEBUG turns off /OPT:REF and ICF: back on (dead code out, identical functions merged once).
+            target_link_options(${name} PRIVATE /STACK:16777216 /DEBUG /OPT:REF /OPT:ICF)
         endif()
         if(WIN32)
             # WebGPU runtime (Dawn) and the D3D12 shader compiler ship next to the executable.
