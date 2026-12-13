@@ -141,7 +141,6 @@ void OverBlock(std::vector<uint8_t>& dst, uint32_t dw, int dx, int dy, const std
         }
 }
 
-
 // Both versions (0 plain, 1 lit) of the EXIT card for `spec`, with the same letter layout (taken from
 // the plain cards: the lit ones must not move). hd: also their 4x versions (empty if the HD words lack a part).
 bool Compose(const std::vector<uint8_t>& txd, const Spec& spec, bool hd, std::vector<uint8_t> (&low)[2],
@@ -276,23 +275,23 @@ std::shared_ptr<const Art> GetArt() {
 
 // ---- menu state ----
 
-uint32_t Data() { return g_rel_sec[1][6]; }  // advertiseD .data
-uint32_t OrigKeys() { return Data() + 0xC0Cu; }
-uint32_t Table() {  // MAIN's label table (0: not loaded)
-    const uint32_t data = Data();
+uint32_t AdvData() { return g_rel_sec[1][6]; }  // advertiseD .data
+uint32_t OrigLabelKeys() { return AdvData() + 0xC0Cu; }
+uint32_t MainLabelTable() {  // MAIN's label table (0: not loaded)
+    const uint32_t data = AdvData();
     return data != 0 && sh::Read32(data + 0xDF4u) == 3u ? data + 0xDF4u : 0u;
 }
-bool Patched(uint32_t table) {
+bool HasExitLabels(uint32_t table) {
     return sh::Read32(table + 4u) == kOrigLabels + 5u && sh::Read32(table + 8u) == sh::g_guest_scratch + kScKeys;
 }
-bool Ready(uint32_t obj) {  // this menu's movie has the EXIT card
+bool ExitCardReady(uint32_t obj) {  // this menu's movie has the EXIT card
     const uint32_t table = sh::Read32(obj + 0x38u);
-    return sh::g_settings.main_menu_exit && sh::g_guest_scratch != 0 && IsRam(table) && Patched(table);
+    return sh::g_settings.main_menu_exit && sh::g_guest_scratch != 0 && IsRam(table) && HasExitLabels(table);
 }
 
-bool g_sel = false;           // EXIT has the cursor
-uint32_t g_cell = 3;          // lower card the cursor came from (+0x90 keeps it)
-bool g_quit_pending = false;  // decide segment playing; ask when it ends
+bool g_exit_selected = false;  // EXIT has the cursor
+uint32_t g_cell = 3;           // lower card the cursor came from (+0x90 keeps it)
+bool g_quit_pending = false;   // decide segment playing; ask when it ends
 
 void SelectExit(PPCContext& ctx, uint8_t* base, uint32_t obj) {
     SetSlotKeys(ctx, base, obj, kSlot, kExit, kExited, kExiteded);
@@ -303,7 +302,7 @@ void StepBackground(PPCContext& ctx, uint8_t* base) {
     sub_900117F0(ctx, base);
 }
 void Deselect(PPCContext& ctx, uint8_t* base, uint32_t obj) {
-    g_sel = false;
+    g_exit_selected = false;
     SetSlotCell(ctx, base, obj, kSlot, g_cell);
 }
 }  // namespace
@@ -319,14 +318,14 @@ uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint3
     static constexpr char kTag[] = "optented";  // only MAIN.ANM has it
     if (std::search(p, p + size, kTag, kTag + sizeof kTag) == p + size)
         return size;
-    const uint32_t table = Table();
+    const uint32_t table = MainLabelTable();
     if (table == 0)
         return size;
-    if (Patched(table))  // menu reloaded with advertiseD still resident
-        RestoreLabels(table, OrigKeys(), kOrigLabels);
+    if (HasExitLabels(table))  // menu reloaded with advertiseD still resident
+        RestoreLabels(table, OrigLabelKeys(), kOrigLabels);
     const uint32_t cap = Read32(table + 0x24u);
-    const uint32_t opt = Read32(OrigKeys() + 17u * 8u);
-    if (Read32(table + 4u) != kOrigLabels || Read32(table + 8u) != OrigKeys() || cap < size || !IsRam(opt) ||
+    const uint32_t opt = Read32(OrigLabelKeys() + 17u * 8u);
+    if (Read32(table + 4u) != kOrigLabels || Read32(table + 8u) != OrigLabelKeys() || cap < size || !IsRam(opt) ||
         std::strcmp(reinterpret_cast<const char*>(GuestPtr(opt, 4)), "opt") != 0)
         return size;
 
@@ -353,7 +352,7 @@ uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint3
         return size;
     }
     ExtendLabels(table, g_guest_scratch + kScKeys, g_guest_scratch + kScLabels, kExitCard.new_labels.data(), 5);
-    g_sel = false;
+    g_exit_selected = false;
     g_quit_pending = false;
     Log("menu principal: tarjeta SALIR nativa en MAIN.ANM (%u → %zu B, %.1f ms)", size, n,
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -390,12 +389,12 @@ void wrap_fn_1_4D50(PPCContext& ctx, uint8_t* base) {
     static uint32_t s_obj = 0;
     if (obj != s_obj) {
         s_obj = obj;
-        g_sel = false;
+        g_exit_selected = false;
         g_quit_pending = false;
     }
     const uint32_t mode = sh::Read32(obj + 0x28u);
     if (mode != 5u && mode != 1u)
-        g_sel = false;
+        g_exit_selected = false;
     sub_90004E3C_orig(ctx, base);
     ctx.lr = lr;
 }
@@ -404,18 +403,18 @@ void wrap_fn_1_4D50(PPCContext& ctx, uint8_t* base) {
 static bool ExitCursor(PPCContext& ctx, uint8_t* base, uint32_t obj) {
     if (g_quit_pending) {  // decide segment over; SetMode(5) put the slot back on +0x90's card
         g_quit_pending = false;
-        if (g_sel)
+        if (g_exit_selected)
             SelectExit(ctx, base, obj);
         aurora_quitdlg_request_open();
         if (Verbose())
             sh::Log("menu principal: SALIR pulsado, se pregunta");
     }
-    if (!g_sel) {
+    if (!g_exit_selected) {
         const uint32_t cell = sh::Read32(obj + 0x90u);
         if ((cell != 1 && cell != 3) || !PadDir(ctx, base, kDown))
             return false;
         PlaySe(ctx, base, kSeCursor);
-        g_sel = true;
+        g_exit_selected = true;
         g_cell = cell;
         SelectExit(ctx, base, obj);
         StepBackground(ctx, base);
@@ -451,8 +450,8 @@ PPC_EXTERN_FUNC(sub_900048C4_orig);
 void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     const uint32_t lr = ctx.lr;
     const uint32_t obj = ctx.r[3];
-    if (!Ready(obj)) {
-        g_sel = false;
+    if (!ExitCardReady(obj)) {
+        g_exit_selected = false;
     } else {
         GuestFrame frame(ctx);
         if (ExitCursor(ctx, base, obj)) {
