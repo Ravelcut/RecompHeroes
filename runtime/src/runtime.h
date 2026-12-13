@@ -227,7 +227,7 @@ void CoopInit();                 // coop.cpp: before the game starts
 void CoopFrame();
 void CoopApplyPending();         // game thread, before PADRead
 int CoopIniKeyboardPlayer();
-void SkipIntroFrame();           // skip_intro.cpp
+void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
 uint16_t SkipIntroButtons();     // pad-1 buttons it presses
 void ButtonIconsUpdate();        // button_icons.cpp: apply style (and auto-detect)
 
