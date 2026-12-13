@@ -20,14 +20,17 @@ using sh::g_base;
 //   unique CCL_INFO (kind=21, form=0, push=0xFF, damage=0xE0, attr=0x00000000, center=(0,9,0),
 //   a=8.0f). Their SETDATA_PARAM[1] (this+0xEC / colli+0xBC) suppresses flag 0x40 when non-zero
 //   (HOMING : OFF), while ItemboxPlayer still clears 0x40 when enclosed in a cage/wall collider.
-// Others option nitpick_team_blast_homing (default off = the original game) enables Speed Homing Attack for both.
+// nitpick_team_blast_homing sets the flag on both (and clears HOMING : OFF); turning it off restores them.
 namespace {
 constexpr uint8_t kTeamBlastItemId = 7u;
+constexpr uint32_t kColliFlags = 0x8u;      // C_COLLI flags (u16)
+constexpr uint16_t kHomingTarget = 0x40u;   // flag: Homing Attack target
+constexpr uint32_t kColliHomingOff = 0xBCu;  // item box: SETDATA_PARAM[1] copy (HOMING : OFF when non-zero)
 
 struct TeamBlastItembox {
     uint32_t colli;
     uint32_t param_ea;
-    uint8_t orig_b1;
+    uint8_t homing_off;  // the box's own SETDATA_PARAM[1] (non-zero, else it is not tracked)
 };
 
 std::mutex g_tb_mutex;
@@ -102,7 +105,7 @@ void wrap_Init__7C_COLLIFP8CCL_INFOiUc(PPCContext& ctx, uint8_t* base) {
                 g_tb_balloon_collis.push_back(colli);
         }
         if (sh::g_settings.nitpick_team_blast_homing)
-            ppc_st16(base, colli + 0x8u, uint16_t(ppc_ld16(base, colli + 0x8u) | 0x40u));
+            ppc_st16(base, colli + kColliFlags, uint16_t(ppc_ld16(base, colli + kColliFlags) | kHomingTarget));
     }
 }
 
@@ -126,37 +129,44 @@ void wrap_fn_8003BF04(PPCContext& ctx, uint8_t* base) {
     }
     sub_8003BF04_orig(ctx, base);
     if (is_tb_box && ctx.r[3] != 0xFFFFFFFFu) {
-        uint8_t orig_b1 = 0u;
+        uint8_t homing_off = 0u;
         {
             std::lock_guard<std::mutex> lock(g_tb_mutex);
             auto it = std::find_if(g_tb_itemboxes.begin(), g_tb_itemboxes.end(),
                                    [param_ea](const TeamBlastItembox& e) { return e.param_ea == param_ea; });
             if (it != g_tb_itemboxes.end()) {
                 it->colli = colli;
-                orig_b1 = it->orig_b1;
+                homing_off = it->homing_off;
             } else {
-                orig_b1 = ppc_ld8(base, param_ea + 1u);
-                if (orig_b1 != 0u)
-                    g_tb_itemboxes.push_back({colli, param_ea, orig_b1});
+                homing_off = ppc_ld8(base, param_ea + 1u);
+                if (homing_off != 0u)
+                    g_tb_itemboxes.push_back({colli, param_ea, homing_off});
             }
         }
-        if (orig_b1 != 0u) {
+        if (homing_off != 0u) {
             if (sh::g_settings.nitpick_team_blast_homing) {
                 ppc_st8(base, param_ea + 1u, 0u);
-                ppc_st32(base, colli + 0xBCu, 0u);
+                ppc_st32(base, colli + kColliHomingOff, 0u);
             } else {
-                ppc_st8(base, param_ea + 1u, orig_b1);
-                ppc_st32(base, colli + 0xBCu, uint32_t(int32_t(int8_t(orig_b1))));
+                ppc_st8(base, param_ea + 1u, homing_off);
+                ppc_st32(base, colli + kColliHomingOff, uint32_t(int32_t(int8_t(homing_off))));
             }
         }
     }
 }
 
+namespace {
+// No stage linked: the tracked colliders are gone with it.
+void ForgetAll() {
+    std::lock_guard<std::mutex> lock(g_tb_mutex);
+    g_tb_balloon_collis.clear();
+    g_tb_itemboxes.clear();
+}
+}  // namespace
+
 void sh::ApplyTeamBlastHoming() {
     if (!sh::StageLoaded()) {
-        std::lock_guard<std::mutex> lock(g_tb_mutex);
-        g_tb_balloon_collis.clear();
-        g_tb_itemboxes.clear();
+        ForgetAll();
         return;
     }
     const bool on = sh::g_settings.nitpick_team_blast_homing;
@@ -168,8 +178,8 @@ void sh::ApplyTeamBlastHoming() {
             g_tb_balloon_collis.pop_back();
             continue;
         }
-        const uint16_t fl = ppc_ld16(g_base, colli + 0x8u);
-        ppc_st16(g_base, colli + 0x8u, uint16_t(on ? (fl | 0x40u) : (fl & ~0x40u)));
+        const uint16_t flags = ppc_ld16(g_base, colli + kColliFlags);
+        ppc_st16(g_base, colli + kColliFlags, uint16_t(on ? (flags | kHomingTarget) : (flags & ~kHomingTarget)));
         ++i;
     }
     for (size_t i = 0; i < g_tb_itemboxes.size();) {
@@ -179,12 +189,12 @@ void sh::ApplyTeamBlastHoming() {
             g_tb_itemboxes.pop_back();
             continue;
         }
-        ppc_st8(g_base, entry.param_ea + 1u, on ? 0u : entry.orig_b1);
+        ppc_st8(g_base, entry.param_ea + 1u, on ? 0u : entry.homing_off);
         if (entry.colli != 0u && IsLiveTeamBlastItembox(g_base, entry.colli, entry.param_ea)) {
-            ppc_st32(g_base, entry.colli + 0xBCu, on ? 0u : uint32_t(int32_t(int8_t(entry.orig_b1))));
+            ppc_st32(g_base, entry.colli + kColliHomingOff, on ? 0u : uint32_t(int32_t(int8_t(entry.homing_off))));
             if (!on) {
-                const uint16_t fl = ppc_ld16(g_base, entry.colli + 0x8u);
-                ppc_st16(g_base, entry.colli + 0x8u, uint16_t(fl & ~0x40u));
+                const uint16_t flags = ppc_ld16(g_base, entry.colli + kColliFlags);
+                ppc_st16(g_base, entry.colli + kColliFlags, uint16_t(flags & ~kHomingTarget));
             }
         } else {
             entry.colli = 0u;
@@ -194,9 +204,6 @@ void sh::ApplyTeamBlastHoming() {
 }
 
 void sh::TeamBlastHomingUnlinked() {
-    if (sh::StageLoaded())
-        return;
-    std::lock_guard<std::mutex> lock(g_tb_mutex);
-    g_tb_balloon_collis.clear();
-    g_tb_itemboxes.clear();
+    if (!sh::StageLoaded())
+        ForgetAll();
 }
