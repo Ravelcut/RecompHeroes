@@ -376,7 +376,7 @@ void ppc_interrupt_check(PPCContext& ctx, uint8_t*, uint32_t resume_pc) {
             const std::string pc = SymbolName(resume_pc);
             // fn_801ABE94 (frame swap) waits a 2nd retrace when (*(r13-0x6324))&1: 30 fps mode.
             const uint32_t fr_ptr = Read32(ctx.r[13] - 0x6324u);
-            const uint32_t fr_mode = (fr_ptr >= 0x80000000u && fr_ptr < 0x81800000u) ? Read32(fr_ptr) : 0xFFFFFFFFu;
+            const uint32_t fr_mode = IsGuestRam(fr_ptr) ? Read32(fr_ptr) : 0xFFFFFFFFu;
             static uint64_t last_draws = 0, last_verts = 0;
             static uint32_t last_presents = 0;
             const uint64_t td = gxruntime::gxcore::g_total_draws, tv = gxruntime::gxcore::g_total_vertices;
@@ -402,9 +402,9 @@ void ppc_interrupt_check(PPCContext& ctx, uint8_t*, uint32_t resume_pc) {
                     const uint16_t state = Read16(t + 0x2C8);
                     std::string chain;
                     uint32_t sp = Read32(t + 0x4);
-                    for (int k = 0; k < 10 && sp >= 0x80000000u && sp < 0x81800000u; k++) {
+                    for (int k = 0; k < 10 && IsGuestRam(sp); k++) {
                         const uint32_t next = Read32(sp);
-                        if (!next || next < 0x80000000u || next >= 0x81800000u)
+                        if (!next || !IsGuestRam(next))
                             break;
                         chain += " <- ";
                         chain += SymbolName(Read32(next + 4));
@@ -439,9 +439,9 @@ void ppc_interrupt_check(PPCContext& ctx, uint8_t*, uint32_t resume_pc) {
             for (int i = 0; th && i < 32; i++) {
                 std::string chain;
                 uint32_t sp = Read32(th + 0x4);
-                for (int k = 0; k < 8 && sp >= 0x80000000u && sp < 0x81800000u; k++) {
+                for (int k = 0; k < 8 && IsGuestRam(sp); k++) {
                     const uint32_t next = Read32(sp);
-                    if (!next || next < 0x80000000u || next >= 0x81800000u)
+                    if (!next || !IsGuestRam(next))
                         break;
                     chain += " <- ";
                     chain += SymbolName(Read32(next + 4));

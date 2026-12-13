@@ -35,7 +35,7 @@ void Set(uint32_t port, Rgb c) {
 
 bool StageColour(uint32_t port, Rgb* out) {
     const uint32_t team = Read32(kTeams + 4u * port);
-    if (team < 0x80000000u || team >= 0x81800000u)
+    if (!IsGuestRam(team))
         return false;
     const int slot = int8_t(GuestPtr(team + 0x3Bu)[0]);
     if (slot < 0 || slot > 2)

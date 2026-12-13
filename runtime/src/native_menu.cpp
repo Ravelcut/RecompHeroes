@@ -18,7 +18,7 @@ GuestFrame::GuestFrame(PPCContext& c) : ctx(c), sp(c.r[1]) {
 }
 GuestFrame::~GuestFrame() { ctx.r[1] = sp; }
 
-bool IsRam(uint32_t ea) { return ea >= 0x80000000u && ea < kGuestRamEnd - 0x40u; }
+bool IsRam(uint32_t ea) { return IsGuestRam(ea, 0x40u); }
 
 void PutString(uint32_t ea, const char* s) {
     const size_t n = std::strlen(s) + 1;

@@ -353,9 +353,9 @@ bool DvdRead(uint64_t offset, void* out, uint32_t length) {
             if (s_log_reads >= 3) {
                 chain = std::string(" <- ") + SymbolName(g_ctx.lr);
                 uint32_t sp = g_ctx.r[1];
-                for (int k = 0; k < 18 && sp >= 0x80000000u && sp < 0x81800000u; k++) {
+                for (int k = 0; k < 18 && IsGuestRam(sp); k++) {
                     const uint32_t next = Read32(sp);
-                    if (!next || next < 0x80000000u || next >= 0x81800000u)
+                    if (!next || !IsGuestRam(next))
                         break;
                     chain += " <- ";
                     chain += SymbolName(Read32(next + 4));

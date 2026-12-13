@@ -22,6 +22,8 @@ extern uint8_t* g_base;  // 4 GB reservation; MEM1 at g_base + 0x80000000
 bool MemoryInit();
 // Host pointer for a guest virtual (0x8/0xC) or physical address, or nullptr.
 uint8_t* GuestPtr(uint32_t address, uint32_t size = 1);
+// `ea` is a guest RAM address with at least `span` bytes after it (pointer sanity check).
+inline bool IsGuestRam(uint32_t ea, uint32_t span = 0) { return ea >= 0x80000000u && ea < kGuestRamEnd - span; }
 inline uint32_t Read32(uint32_t ea) { return ppc_ld32(g_base, ea); }
 inline uint16_t Read16(uint32_t ea) { return ppc_ld16(g_base, ea); }
 inline void Write32(uint32_t ea, uint32_t v) { ppc_st32(g_base, ea, v); }

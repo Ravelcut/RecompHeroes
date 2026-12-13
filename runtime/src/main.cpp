@@ -527,7 +527,7 @@ void StartHangWatchdog() {
 void LogGuestStack() {
     uint32_t sp = g_ctx.r[1];
     for (int i = 0; i < 16; ++i) {
-        if (sp < 0x80000000u || sp >= 0x81800000u || (sp & 3u) != 0u)
+        if (!IsGuestRam(sp) || (sp & 3u) != 0u)
             break;
         const uint32_t next = Read32(sp);
         if (next <= sp || next >= 0x81800000u)

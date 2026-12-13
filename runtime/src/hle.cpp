@@ -522,7 +522,7 @@ static void FastUndrawnFrame(PPCContext& ctx) {
     if (off || ctx.r[3] != kRetraceQueue)
         return;
     const uint32_t vi_frame = Read32(ctx.r[1]);  // VIWaitForRetrace's frame -> its caller's return address
-    if (vi_frame < 0x80000000u || vi_frame >= 0x81800000u)
+    if (!IsGuestRam(vi_frame))
         return;
     const uint32_t caller = Read32(vi_frame + 4u);
     bool fast = false;
