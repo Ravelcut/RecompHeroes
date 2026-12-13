@@ -845,6 +845,15 @@ bool ReloadMenuTexts(PPCContext& ctx, uint8_t* base, uint32_t ms) {
         return false;  // a hint is on: later
     CallRel(ctx, base, sub_800CE010, 0u, 0u);
     CallRel(ctx, base, sub_800CE0CC, 0u, 0u);
+    // Text<lang>.utx (window / memory card texts, fn_8012ECA8): freed (sub_8012ECE0) and loaded
+    // (sub_8012ED38) as the host does, its user count (*(r13-0x65F8)) kept as it was.
+    constexpr uint32_t kUtxUsers = 0x8042C768u;
+    if (const uint32_t users = Read32(kUtxUsers); users != 0u) {
+        Write32(kUtxUsers, 1u);
+        CallRel(ctx, base, sub_8012ECE0, 0u, 0u);
+        CallRel(ctx, base, sub_8012ED38, 0u, 0u);
+        Write32(kUtxUsers, users);
+    }
     if (IsGuestRam(task, 0x84u)) {
         CallRel(ctx, base, sub_80110C18, 0u, 0u);
         CallRel(ctx, base, sub_80110C38, 0u, 0u);
@@ -1073,8 +1082,7 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
             ctx.r[1] = saved.r[1] - 0x40u;
             Write32(ctx.r[1], saved.r[1]);
             ::sub_800CE0CC(ctx, base);  // OnLangChange: the game reloads its texts for the language byte
-            ctx = saved;
-            texts = false;
+            ctx = saved;  // the menus' Text<lang>.utx and the rest on their next idle screen (texts)
         }
         Log("idioma: cambiado en el menú PC (%d)", session);
     }
