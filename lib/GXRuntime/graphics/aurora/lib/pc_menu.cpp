@@ -123,7 +123,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     screen.opts.push_back({T("Pantalla completa"), T("Pantalla completa sin bordes. También con [F11] o [ALT]+[ENTER]."),
                            Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
   }
-  if (m.vsync != nullptr) {  // hidden (null): vsync forced off, the FPS limit paces the presents (issue #11)
+  if (m.vsync != nullptr) {
     auto [g, s] = toggle(m.vsync);
     screen.opts.push_back({T("Sincronización vertical"),
                            T("Desactivada (recomendado): imagen sin bloqueos ni tearing, el juego mantiene su ritmo. "
