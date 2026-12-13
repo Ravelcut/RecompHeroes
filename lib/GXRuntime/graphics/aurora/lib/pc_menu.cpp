@@ -114,7 +114,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   {
     auto [g, s] = integer(m.aspect);
     screen.opts.push_back({T("Aspecto"),
-                           T("4:3 es la imagen original, con bandas a los lados. 16:9 amplía el campo de visión: "
+                           T("4:3 es el formato original, con bandas a los lados. 16:9 amplía el campo de visión: "
                            "se ve más escenario a izquierda y derecha. Auto usa la forma de la ventana."),
                            Kind::Choice, g, s, {T("4:3 original"), T("16:9 panorámico"), T("Auto (ventana)")}, 0, 0, 1});
   }
@@ -133,15 +133,15 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   {
     auto [g, s] = toggle(m.pillarbox_2d);
     screen.opts.push_back({T("Vídeos en 4:3"),
-                           T("En 16:9, los vídeos y las imágenes de pantalla completa se muestran en 4:3 con bandas "
-                           "laterales en vez de estirarse."),
+                           T("Vídeos e imágenes de pantalla completa en formato 4:3 incluso con la pantalla en 16:9. "
+                           "No: los vídeos se estiran."),
                            Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
   }
   if (m.menus_4x3 != nullptr) {
     auto [g, s] = toggle(m.menus_4x3);
     screen.opts.push_back({T("Menús en 4:3"),
-                           T("En 16:9, los menús (fuera de los niveles) se muestran en 4:3 con bandas laterales, como "
-                           "en GameCube. No: los menús ocupan toda la pantalla."),
+                           T("Los menús (fuera de los niveles) se muestran en formato 4:3, como en GameCube. No: los "
+                           "menús ocupan toda la pantalla."),
                            Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
   }
   {
@@ -150,9 +150,9 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
       int* fr = m.frame_rate;
       static const int kRates[] = {60, 120, 144, 165, 180, 195, 240};
       screen.opts.push_back({T("Fotogramas por segundo"),
-                             T("60: como el original. Más: se dibujan imágenes intermedias entre los fotogramas del "
-                             "juego (la lógica y la física siguen a 60, nada se acelera). Añade un fotograma de retardo "
-                             "y pide más GPU. Ideal con un monitor de esa frecuencia."),
+                             T("60: como el original. >60: se dibujan imágenes intermedias entre los fotogramas del "
+                             "juego. Añade un fotograma de retardo y pide más GPU. Ideal con un monitor de alta "
+                             "frecuencia."),
                              Kind::Choice,
                              [fr] {
                                int i = 0;
@@ -174,7 +174,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     gfx.opts.push_back({T("Resolución interna"),
                            T("Resolución a la que se dibuja el juego. Nativa usa los píxeles de tu pantalla (lo más "
                            "nítido). Nativa 75% / 50%: para gráficas modestas, dibuja con menos píxeles y reescala "
-                           "con enfoque. 1x es la de la GameCube (640x480): bordes dentados. Más alta pide más GPU."),
+                           "con enfoque. 1x es la de la GameCube (640x480): dientes de sierra. Más alta pide más GPU."),
                            Kind::Choice,
                            // Order: Nativa, Nativa 75 %, Nativa 50 %, then the 640x480 multiples.
                            [f] {
@@ -193,7 +193,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   {
     auto [g, s] = toggle(m.texture_smooth);
     gfx.opts.push_back({T("Filtrado de texturas"),
-                        T("Original: como en la consola; algunas texturas no se suavizan y, a resolución alta, de cerca se ven sus píxeles como cuadraditos. Suave: las texturas se ven lisas aunque las mires de cerca."),
+                        T("Suave: filtrado bilineal y trilineal, texturas suaves incluso vistas de cerca. Original: muestreo de "
+                          "la consola, pixelado de cerca."),
                         Kind::Toggle, g, s, {T("Original"), T("Suave")}, 0, 0, 1});
   }
   {
@@ -201,7 +202,9 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     // Menu order; 1 = the game's own (4x, stage floors only). Works with either texture filtering.
     static const unsigned kVals[] = {1u, 0u, 2u, 4u, 6u, 8u, 12u, 16u};
     gfx.opts.push_back({T("Filtrado anisotrópico"),
-                        T("Hace que el suelo y las paredes se vean nítidos a lo lejos y al mirarlos de lado, en vez de borrosos. Original (4x): como en la consola, solo en el suelo de las fases. No: desactivado. 2x a 16x: en todo el escenario; cuanto más alto, más nítido (16x apenas cuesta en una gráfica actual)."),
+                        T("Cambia la nitidez del suelo y las paredes vistos a lo lejos y desde ciertos ángulos. Original (4x, "
+                          "solo suelo): el de la consola, solo en el suelo de los niveles. No: sin filtrado anisotrópico. "
+                          "De 2x a 16x se aplica a todo el escenario."),
                         Kind::Choice,
                         [a] {
                           for (int i = 0; i < 8; ++i)
@@ -232,8 +235,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     const int count = static_cast<int>(sizeof kBackends / sizeof kBackends[0]);
     gfx.opts.push_back({T("Renderizador"),
                         T("API gráfica. Auto elige la mejor (Direct3D 12 en Windows). Direct3D 11 y Vulkan son "
-                        "experimentales: pueden ir mejor en gráficas antiguas o con algunos drivers, o mostrar "
-                        "fallos. Se aplica al reiniciar el juego; si no arranca, se usa otra automáticamente."),
+                        "experimentales: pueden ir mejor en gráficas antiguas o con algunos drivers, aunque pueden "
+                        "mostrar fallos. Se aplica al reiniciar el juego; si no arranca, se usa otra automáticamente."),
                         Kind::Choice,
                         [r, count] {
                           for (int i = 0; i < count; ++i)
@@ -249,41 +252,41 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   if (m.hud_layout != nullptr) {
     auto [g, s] = integer(m.hud_layout);
     ui.opts.push_back({T("Modo HUD"),
-                       T("16:9: el marcador, los anillos y los iconos del equipo van a los bordes de la pantalla. "
-                       "16:10: a los bordes de un área 16:10, algo más cerca del centro. 4:3: HUD en el área "
-                       "central, como en la consola. Solo en los niveles con aspecto panorámico."),
+                       T("Afecta al marcador, los anillos, el icono de vidas y los iconos del equipo. 16:9: van a los "
+                       "bordes de la pantalla. 16:10: parecido a 16:9, algo más cerca del centro. 4:3: HUD en el área "
+                       "central, como en la consola."),
                        Kind::Choice, g, s, {"4:3", "16:10", "16:9"}, 0, 0, 1});
   } else {
     auto [g, s] = toggle(m.hud_wide);
     ui.opts.push_back({T("Modo HUD"),
-                       T("16:9: el marcador, los anillos y los iconos del equipo van a los bordes de la pantalla. "
-                       "4:3: HUD en el área central, como en la consola. Solo en los niveles con aspecto 16:9."),
+                       T("Afecta al marcador, los anillos, el icono de vidas y los iconos del equipo. 16:9: van a los "
+                       "bordes de la pantalla. 4:3: HUD en el área central, como en la consola."),
                        Kind::Choice, g, s, {"4:3", "16:9"}, 0, 0, 1});
   }
   if (m.hd_font != nullptr) {
     auto [g, s] = toggle(m.hd_font);
     ui.opts.push_back({T("Fuente HD"),
-                       T("Los textos del juego (menús, diálogos, pistas) se redibujan en alta resolución con la "
-                       "fuente Nunito. Desactivada: la fuente original de la consola."),
+                       T("Los textos del juego (menús, diálogos, pistas, subtítulos) se redibujan en alta resolución "
+                       "con fuentes Open Source parecidas. Desactivada: la fuente original de la consola."),
                        Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
   }
   if (m.subtitle_bg != nullptr) {
     auto [g, s] = integer(m.subtitle_bg);
     ui.opts.push_back({T("Fondo de subtítulos"),
-                       T("Pone una franja oscura detrás de los subtítulos de los niveles para leerlos mejor sobre "
-                       "fondos claros. No: como el juego original."),
+                       T("Pone una franja oscura detrás de los subtítulos para mejorar la legibilidad. No: como el "
+                       "juego original."),
                        Kind::Choice, g, s, {T("No"), T("Translúcido"), T("Negro")}, 0, 0, 1});
   }
   if (m.subtitle_size != nullptr) {
     auto [g, s] = integer(m.subtitle_size);
     ui.opts.push_back({T("Tamaño de subtítulos"),
-                       T("Hace más pequeños los subtítulos de los niveles. 100 %: tamaño original."),
+                       T("Modifica el tamaño de los subtítulos."),
                        Kind::Slider, g, s, {}, 50, 100, 5});
   }
   if (m.hud_filter != nullptr) {
     auto [g, s] = integer(m.hud_filter);
     ui.opts.push_back({T("Filtro de HUD y menús"),
-                       T("Bilineal: iconos y textos suaves. Original: píxeles tal cual, como en la consola. Scale2x: "
+                       T("Original: píxeles tal cual, como en la consola. Bilineal: iconos y textos suaves. Scale2x: "
                        "escalado de pixel art, bordes nítidos con escalones."),
                        Kind::Choice, g, s, {T("Original"), T("Bilineal"), "Scale2x"}, 0, 0, 1});
   }
@@ -293,18 +296,11 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   if (m.button_style != nullptr) {
     auto [g, s] = integer(m.button_style);
     pads.opts.push_back({T("Iconos de botones"),
-                       T("Cambia los botones que muestra el juego por los de tu mando. Automático: según el mando "
-                       "conectado."),
+                       T("Cambia el estilo de los botones entre Xbox, PlayStation o GameCube. Automático: según el "
+                       "mando conectado."),
                        Kind::Choice, g, s, {T("Automático"), "GameCube", "Xbox", "PlayStation"}, 0, 0, 1});
   }
-  if (m.keyboard_player != nullptr) {
-    int* kp = m.keyboard_player;
-    pads.opts.push_back({T("Teclado"),
-                       T("Jugador que maneja el teclado. Jugador 2: teclado y mando juegan a la vez (modo 2 "
-                       "jugadores), el mando es el jugador 1. Con dos mandos, cada uno es un jugador."),
-                       Kind::Choice, [kp] { return *kp == 2 ? 1 : 0; }, [kp](int v) { *kp = v == 1 ? 2 : 1; },
-                       {T("Jugador 1"), T("Jugador 2")}, 0, 0, 1});
-  }
+  // keyboard_player has no row: the Co-op (2P) menu assigns the controllers and the keyboard.
   if (m.deadzone_left != nullptr && m.deadzone_right != nullptr) {
     // A slider: its left end is Original (-1: aurora's own, 24 % per axis), then a radial dead zone
     // of 0..50 % in steps of 1.
@@ -315,23 +311,20 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     deadzone(m.deadzone_left, T("Zona muerta stick izquierdo"),
              T("Cuánto hay que inclinar el stick izquierdo para que el personaje responda. Súbela si se mueve "
              "solo; bájala para más precisión. Es circular y el resto del recorrido se reescala: llega igual al "
-             "máximo. Original: como hasta ahora (24 % en cada eje)."));
+             "máximo. Original: 24%."));
     deadzone(m.deadzone_right, T("Zona muerta stick derecho"),
              T("Cuánto hay que inclinar el stick derecho (stick C, la cámara) para que el juego responda. Súbela "
              "si la cámara se mueve sola o pasa sola a primera persona; bájala para más precisión. Original: "
-             "como hasta ahora (24 % en cada eje)."));
+             "24%."));
   }
   if (m.invert_camera_x != nullptr && m.invert_camera_y != nullptr) {
     auto [gx, sx] = toggle(m.invert_camera_x);
     pads.opts.push_back({T("Invertir eje X de la cámara"),
-                         T("Invierte izquierda y derecha del stick derecho (stick C) y de sus teclas: en la vista en "
-                         "primera persona del juego. [L] y [R] (girar la cámara) no cambian; se pueden "
-                         "intercambiar en esta pestaña."),
+                         T("Invierte el eje horizontal de la cámara."),
                          Kind::Toggle, gx, sx, {T("No"), T("Sí")}, 0, 0, 1});
     auto [gy, sy] = toggle(m.invert_camera_y);
     pads.opts.push_back({T("Invertir eje Y de la cámara"),
-                         T("Invierte arriba y abajo del stick derecho (stick C) y de sus teclas: en la vista en "
-                         "primera persona del juego."),
+                         T("Invierte el eje vertical de la cámara."),
                          Kind::Toggle, gy, sy, {T("No"), T("Sí")}, 0, 0, 1});
   }
   cats.push_back(std::move(ui));
@@ -354,7 +347,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   Category snd{T("Sonido"), "sec_sound", {}};
   {
     auto [g, s] = integer(m.volume);
-    snd.opts.push_back({T("Volumen general"), T("Volumen de todo el juego. Multiplica a los volúmenes de abajo."),
+    snd.opts.push_back({T("Volumen general"), T("Volumen general del juego."),
                         Kind::Slider, g, s, {}, 0, 100, 5});
   }
   if (m.music_volume != nullptr) {
@@ -372,7 +365,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     Category lang{T("Idioma"), "sec_language", {}};
     auto [g, s] = integer(m.language);
     lang.opts.push_back({T("Idioma del juego"),
-                         T("Idioma de los textos del juego y de este menú. Se aplica al reiniciar el juego. Si lo "
+                         T("Idioma de los textos del juego y de este menú. Si lo "
                          "cambias en Opciones > Idioma del propio juego, también cambia aquí."),
                          Kind::Choice, g, s, {"English", "Deutsch", "Français", "Español", "Italiano"}, 0, 0, 1});
     cats.push_back(std::move(lang));
@@ -392,7 +385,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     std::vector<Opt> fixes, better, comfort;
     add(fixes, m.nitpick_team_select, T("Arreglar párpados y alas de Rouge"),
         T("En el hardware original, Rouge presenta transparencias en los párpados y las alas durante unos fotogramas al cambiar a Team Dark en la selección de equipo del modo Desafío. Esto lo corrige."));
-    add(better, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
+    add(fixes, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
         T("A partir de cierta distancia, el juego original cambia los anillos por un modelo de pocos polígonos por rendimiento, que a resolución alta se ve plano y con aristas. Activado: todos los anillos usan el modelo completo, estén cerca o lejos. Desactivado: como el juego original."));
     add(fixes, m.nitpick_team_blast_homing, T("Homing Attack en ciertas cápsulas"),
         T("En el juego original, el Homing Attack no fija algunas cápsulas concretas."));
@@ -403,15 +396,15 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     add(better, m.menu_keep_bgm, T("Música en Opciones y Archivos de guardado"),
         T("En la versión de GameCube, la música se corta al entrar en Opciones y en Archivos de guardado. Activado: suena la música de esos menús (SNG_SYS4), como en la versión de PC del juego. Desactivado: como el juego original de GameCube."));
     add(comfort, m.skip_intro, T("Saltar logos de la intro"),
-        T("Al arrancar el juego, se saltan los logos del principio (SEGA, Sonic Team y demás) y entra directo a la pantalla de título (PULSA START), con su música. Desactivado: como el juego original, con todos los logos."));
+        T("Al arrancar el juego, se saltan los logos del principio (SEGA, Sonic Team y demás) y entra directo a la pantalla de título (PULSA START) y ajusta también la entrada de la música. Desactivado: como el juego original, con todos los logos."));
     add(comfort, m.main_menu_exit, T("Botón SALIR en el menú principal"),
-        T("Añade una tarjeta SALIR debajo de las cuatro del menú principal. Al elegirla, pregunta si quieres salir y cierra el juego. Desactivado: como el juego original, sin esa tarjeta (puedes salir desde la pantalla de título con [BACK] o cerrando la ventana)."));
+        T("Añade una tarjeta SALIR debajo de las cuatro del menú principal. Hace lo mismo que pulsar atrás en la pantalla de título."));
     add(comfort, m.menu_east_back, T("Atrás con [EAST]"),
-        T("Solo mandos de Xbox y PlayStation. En el juego original, atrás en los menús es [WEST], porque ahí cae el botón B del mando de GameCube. Activado: atrás es [EAST], como en casi todos los juegos actuales. Desactivado: como el juego original."));
+        T("Solo mandos. En el juego original, atrás en los menús es [WEST], porque ahí cae el botón B del mando de GameCube. Activado: atrás es [EAST], como en casi todos los juegos actuales. Desactivado: como el juego original."));
     add(comfort, m.pause_modern, T("Controlar la pausa con [GA] en vez de [START]"),
-        T("En la pausa del juego original se elige con [START]. Activado: [GA] elige la opción marcada, y [START] o [BACK] cierran la pausa y vuelves a jugar. Desactivado: como el juego original."));
+        T("En la pausa del juego original se elige con [START]. Activado: [GA] elige la opción marcada, y [START] o [BACK] cierran el menú. Desactivado: como el juego original."));
     add(comfort, m.hold_b_skip_cutscene, T("[BACK] para saltar cinemáticas"),
-        T("En las cinemáticas hechas con el motor del juego (las de la historia, dentro de las fases), mantener [BACK] casi un segundo salta al final de la escena. Los vídeos ya se saltan con [START] en el juego original. Desactivado: como el juego original."));
+        T("En las cinemáticas hechas con el motor del juego, mantener [BACK] salta la escena. Desactivado: como el juego original."));
     add(comfort, m.skip_ending_credits, T("[START] para saltar créditos"),
         T("En el juego original, los vídeos del final de cada historia y los créditos no se pueden saltar. Activado: [START] los salta y pasa directo a guardar la partida. Desactivado: como el juego original."));
     struct Section {
