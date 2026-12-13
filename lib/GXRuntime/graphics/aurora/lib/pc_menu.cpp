@@ -193,23 +193,24 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   {
     auto [g, s] = toggle(m.texture_smooth);
     gfx.opts.push_back({T("Filtrado de texturas"),
-                        T("Suave: las texturas se ven lisas aunque las mires de cerca. Original: como en la consola; algunas texturas no se suavizan y, a resolución alta, de cerca se ven sus píxeles como cuadraditos."),
+                        T("Original: como en la consola; algunas texturas no se suavizan y, a resolución alta, de cerca se ven sus píxeles como cuadraditos. Suave: las texturas se ven lisas aunque las mires de cerca."),
                         Kind::Toggle, g, s, {T("Original"), T("Suave")}, 0, 0, 1});
   }
   {
     unsigned* a = m.anisotropy;
-    static const int kVals[] = {0, 2, 1, 6, 8, 12, 16};  // menu order; 1 = the game's own (4x on stage floors)
+    // Menu order; 1 = the game's own (4x, stage floors only). Works with either texture filtering.
+    static const unsigned kVals[] = {1u, 0u, 2u, 4u, 6u, 8u, 12u, 16u};
     gfx.opts.push_back({T("Filtrado anisotrópico"),
-                        T("Hace que el suelo y las paredes se vean nítidos a lo lejos y al mirarlos de lado, en vez de borrosos. No: desactivado. Original (4x): como en la consola, que solo lo usa en el suelo de las fases. 2x a 16x: en todo el escenario; cuanto más alto, más nítido (16x apenas cuesta en una gráfica actual). Con Filtrado de texturas en Original, 2x a 16x funcionan como Original."),
+                        T("Hace que el suelo y las paredes se vean nítidos a lo lejos y al mirarlos de lado, en vez de borrosos. Original (4x): como en la consola, solo en el suelo de las fases. No: desactivado. 2x a 16x: en todo el escenario; cuanto más alto, más nítido (16x apenas cuesta en una gráfica actual)."),
                         Kind::Choice,
                         [a] {
-                          for (int i = 0; i < 7; ++i)
-                            if (kVals[i] == static_cast<int>(*a))
+                          for (int i = 0; i < 8; ++i)
+                            if (kVals[i] == *a)
                               return i;
-                          return *a >= 16u ? 6 : *a >= 12u ? 5 : *a >= 8u ? 4 : *a >= 6u ? 3 : 2;
+                          return *a >= 16u ? 7 : *a >= 12u ? 6 : *a >= 8u ? 5 : *a >= 6u ? 4 : 3;
                         },
-                        [a](int v) { *a = static_cast<unsigned>(kVals[std::clamp(v, 0, 6)]); },
-                        {T("No"), "2x", T("Original (4x)"), "6x", "8x", "12x", "16x"}, 0, 0, 1});
+                        [a](int v) { *a = kVals[std::clamp(v, 0, 7)]; },
+                        {T("Original (4x, solo suelo)"), T("No"), "2x", "4x", "6x", "8x", "12x", "16x"}, 0, 0, 1});
   }
   {
     auto [g, s] = toggle(m.model_shine);

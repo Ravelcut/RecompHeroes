@@ -1935,17 +1935,16 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       // TX_SETMODE0 max_aniso (bits 19-20: 1x/2x/4x). The game asks 4x for its mipmapped stage
       // textures (fn_8004A81C); the GameCube applied it, so it is the floor in both filter modes.
       const uint16_t gx_aniso =
-          mipped && has_mips && !g_afOld && gxc::g_texture_anisotropy != 0u
-              ? uint16_t(1u << std::min((mode0 >> 19) & 3u, 2u))
-              : uint16_t(1);
+          mipped && has_mips && !g_afOld ? uint16_t(1u << std::min((mode0 >> 19) & 3u, 2u)) : uint16_t(1);
       if (linear) {
         // Smooth: bilinear/trilinear (+ anisotropic) regardless of the game's
         // point-sampling, which turns blocky when rendered above 640x480. With the AF extras the
         // mips (ours under a non-mip filter, or a texture pack's) serve any filter of a 3D draw.
         const bool use_mips = has_mips && (mipped || world_af);
         const uint16_t aniso =
-            use_mips ? (gxc::g_texture_anisotropy <= 1u ? gx_aniso  // No (gx_aniso 1) / Original
-                                                        : (uint16_t)std::min(gxc::g_texture_anisotropy, 16u))
+            use_mips ? (gxc::g_texture_anisotropy == 0u   ? uint16_t(1)  // No
+                        : gxc::g_texture_anisotropy == 1u ? gx_aniso     // the game's own (SH_ env / old builds)
+                                                          : (uint16_t)std::min(gxc::g_texture_anisotropy, 16u))
                      : (uint16_t)1;
         const wgpu::SamplerDescriptor smooth{
             .label = "GXCore Sampler",
@@ -1977,7 +1976,10 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
                                                      : wgpu::MipmapFilterMode::Nearest,
           .lodMinClamp = float(mode1 & 0xFFu) / 16.f,
           .lodMaxClamp = (minf == 0u || minf == 4u) ? 0.f : max_lod,
-          .maxAnisotropy = all_linear ? gx_aniso : (uint16_t)1,
+          .maxAnisotropy = !all_linear                        ? (uint16_t)1
+                           : gxc::g_texture_anisotropy == 0u ? (uint16_t)1
+                           : gxc::g_texture_anisotropy == 1u ? gx_aniso
+                                                             : (uint16_t)std::min(gxc::g_texture_anisotropy, 16u),
       };
       return sampler_ref(samplerDescriptor);
     };

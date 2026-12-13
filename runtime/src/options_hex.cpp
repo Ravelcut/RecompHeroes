@@ -765,11 +765,16 @@ namespace sh {
 // Notas: docs/notas_codigo.md#options_hex-game-language
 int g_game_language = -1;
 
-void SyncGameLanguage() {
+
+void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
     static const uint8_t kToGame[5] = {1, 4, 2, 3, 5};  // ours: 0 en, 1 de, 2 fr, 3 es, 4 it
     static int session = -1;
     static int seen = -1;
-    if (session < 0)
+    // A change in the PC menu's Idioma: the game takes it at once, as from its own Options.
+    static bool reload = false;
+    if (session >= 0 && session != std::clamp(g_settings.language, 0, 4))
+        reload = true;
+    if (session < 0 || reload)
         session = std::clamp(g_settings.language, 0, 4);
     const uint32_t p = Read32(0x8042C180u);
     if (p < 0x80000000u || p >= 0x81800000u - 0x20u)
@@ -794,5 +799,14 @@ void SyncGameLanguage() {
     }
     ppc_st8(g_base, p + 0x13u, want);
     seen = want;
+    if (reload) {
+        reload = false;
+        const PPCContext saved = ctx;  // called from a hook: the guest's registers stay as they were
+        ctx.r[1] = saved.r[1] - 0x40u;
+        Write32(ctx.r[1], saved.r[1]);
+        ::sub_800CE0CC(ctx, base);  // OnLangChange: the game reloads its texts for the language byte
+        ctx = saved;
+        Log("idioma: cambiado en el menú PC (%d), textos del juego recargados", session);
+    }
 }
 }  // namespace sh
