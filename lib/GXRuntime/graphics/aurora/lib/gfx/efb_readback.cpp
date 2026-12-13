@@ -72,6 +72,10 @@ void after_submit() noexcept {
   if (!g_requested.load(std::memory_order_acquire)) {
     return;
   }
+  // MapAsync may call back at once (AllowSpontaneous) and the callback takes g_mutex: it is
+  // called once the lock is released (calling it under the lock threw resource_deadlock: abort).
+  wgpu::Buffer mapBuffer;
+  uint64_t mapSize = 0;
   {
     std::lock_guard lock{g_mutex};
     if (g_inFlight) {
@@ -142,11 +146,14 @@ void after_submit() noexcept {
     };
     const auto buffer = encoder.Finish(&CommandBufferDescriptor);
     webgpu::g_queue.Submit(1, &buffer);
-    g_buffer.MapAsync(wgpu::MapMode::Read, 0, byteSize,
-                      wgpu::CallbackMode::AllowSpontaneous,
-                      [](wgpu::MapAsyncStatus status, wgpu::StringView message) {
-                        complete_map(status, message);
-                      });
+    mapBuffer = g_buffer;
+    mapSize = byteSize;
+  }
+  if (mapBuffer) {
+    mapBuffer.MapAsync(wgpu::MapMode::Read, 0, mapSize, wgpu::CallbackMode::AllowSpontaneous,
+                       [](wgpu::MapAsyncStatus status, wgpu::StringView message) {
+                         complete_map(status, message);
+                       });
   }
   g_requested.store(false, std::memory_order_release);
 }

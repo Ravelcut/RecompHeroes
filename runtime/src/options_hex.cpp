@@ -849,9 +849,13 @@ bool BgmOn() {
 // hints, and host+0x5C is told (the game files' dtor compares it with the byte).
 constexpr uint32_t kMessage = 0x8042C478u, kUtxUsers = 0x8042C768u, kUtxPtr = 0x8042C76Cu, kUtxTable = 0x8042C770u;
 struct OldTexts {
-    uint32_t screen, message, utx, utx_table;
+    uint32_t screen, gen, message, utx, utx_table;
 };
 std::vector<OldTexts> g_old_texts;
+// Bumped when a screen reload brings the new object up: the reloaded screen often gets the old
+// one's address back, so the address alone never showed the old one gone (the texts piled up,
+// ~300 KB a change, until the heap ran out: Options without its hexagons, then a crash).
+uint32_t g_screen_gen = 0;
 uint32_t ActiveScreen();
 
 // Frees the texts a language change replaced once the screen alive then is gone (the game's own
@@ -859,7 +863,7 @@ uint32_t ActiveScreen();
 void FreeOldTexts(PPCContext& ctx, uint8_t* base) {
     for (size_t i = 0; i < g_old_texts.size();) {
         const OldTexts o = g_old_texts[i];
-        if (ActiveScreen() == o.screen) {
+        if (ActiveScreen() == o.screen && g_screen_gen == o.gen) {
             ++i;
             continue;
         }
@@ -892,8 +896,13 @@ bool ReloadMenuTexts(PPCContext& ctx, uint8_t* base, uint32_t ms) {
     // users r13-0x65F8) stay alive until the screen that may hold them is gone (FreeOldTexts): the
     // host frees them only between screens, and freeing them under a live screen corrupted the heap
     // (crash in the next screen's malloc). The new ones are loaded beside them.
-    OldTexts old{ActiveScreen(), Read32(kMessage), Read32(kUtxPtr), Read32(kUtxTable)};
-    Write32(kMessage, 0u);
+    // MESSAGE is the font: OnLangChange builds the one western font (a_euascii) for every PC
+    // language (1..5) only when there is none, so it stays; only Japanese / Korean ones change it.
+    OldTexts old{ActiveScreen(), g_screen_gen, Read32(kMessage), Read32(kUtxPtr), Read32(kUtxTable)};
+    if (const uint8_t lang = ppc_ld8(g_base, ms + 0x13u); lang >= 1u && lang <= 5u)
+        old.message = 0u;
+    else
+        Write32(kMessage, 0u);
     CallRel(ctx, base, sub_800CE0CC, 0u, 0u);
     if (const uint32_t users = Read32(kUtxUsers); users != 0u && old.utx != 0u) {
         Write32(kUtxUsers, 0u);
@@ -1032,6 +1041,19 @@ bool Restore(PPCContext& ctx, uint8_t* base, ScreenReload& r, uint32_t obj) {
     }
 }
 
+// The game heap's free list (head 0x8042C0AC, block +4 next free, +0x10 size): free total and
+// biggest block, logged after a reload.
+void HeapFree(uint32_t& total_kb, uint32_t& big_kb) {
+    uint64_t total = 0;
+    uint32_t big = 0, b = Read32(0x8042C0ACu);
+    for (int n = 0; n < 100000 && IsGuestRam(b, 0x20u); ++n, b = Read32(b + 4u)) {
+        const uint32_t size = Read32(b + 0x10u);
+        total += size;
+        big = std::max(big, size);
+    }
+    total_kb = uint32_t(total >> 10), big_kb = big >> 10;
+}
+
 void StepScreenReload(PPCContext& ctx, uint8_t* base, ScreenReload& r, bool want) {
     const uint32_t state = Read32(kHost + 4u);
     const uint32_t obj = ActiveScreen();
@@ -1062,8 +1084,11 @@ void StepScreenReload(PPCContext& ctx, uint8_t* base, ScreenReload& r, bool want
         return;
     if (Restore(ctx, base, r, obj)) {
         r.phase = 0;
-        Log("idioma: pantalla %u de nuevo, música %s -> %s", r.id, r.music ? "sonando" : "parada",
-            BgmOn() ? "sonando" : "parada");
+        ++g_screen_gen;  // the old object is gone: its texts can go (FreeOldTexts)
+        uint32_t free_kb = 0, big_kb = 0;
+        HeapFree(free_kb, big_kb);
+        Log("idioma: pantalla %u de nuevo, música %s -> %s, heap libre %u KB (mayor %u KB)", r.id,
+            r.music ? "sonando" : "parada", BgmOn() ? "sonando" : "parada", free_kb, big_kb);
     }
 }
 }  // namespace
@@ -1089,6 +1114,20 @@ void SyncGameLanguage(PPCContext& ctx, uint8_t* base) {
     static uint32_t changed_at = 0, retake_at = 0;
     static ScreenReload reload;
     bool changed = false;
+    // SH_LANG_CYCLE="first:every:count" (automated tests): from HUD frame <first>, the next PC
+    // language every <every> frames, <count> times, as the PC menu does.
+    static int cycle_first = -1, cycle_every = 0, cycle_left = 0;
+    if (cycle_first == -1) {
+        cycle_first = -2;
+        if (const char* e = std::getenv("SH_LANG_CYCLE"))
+            if (std::sscanf(e, "%d:%d:%d", &cycle_first, &cycle_every, &cycle_left) != 3)
+                cycle_first = -2;
+    }
+    if (cycle_first >= 0 && cycle_left > 0 && cycle_every > 0 && (int)gxc::g_hud_frame >= cycle_first) {
+        g_settings.language = (std::clamp(g_settings.language, 0, 4) + 1) % 5;
+        cycle_first = (int)gxc::g_hud_frame + cycle_every;
+        --cycle_left;
+    }
     if (session >= 0 && session != std::clamp(g_settings.language, 0, 4))
         changed = true;
     if (session < 0 || changed)
