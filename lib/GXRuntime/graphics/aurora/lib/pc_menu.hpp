@@ -113,6 +113,5 @@ namespace aurora::pcmenu {
 void draw(const AuroraRecompMenu* menu);
 bool is_open();
 void set_open(const AuroraRecompMenu* menu, bool open);
-uint64_t get_image_tex(const char* name, float* out_w, float* out_h);
 }  // namespace aurora::pcmenu
 

@@ -1281,20 +1281,6 @@ void finish_close(const AuroraRecompMenu* m) {
 
 bool is_open() { return g_open; }
 
-uint64_t get_image_tex(const char* name, float* out_w, float* out_h) {
-  if (name == nullptr)
-    return 0;
-  take_loaded();
-  const Tex& t = image(name);
-  if (t.state != 2 || t.h <= 0.f)
-    return 0;
-  if (out_w != nullptr)
-    *out_w = t.w;
-  if (out_h != nullptr)
-    *out_h = t.h;
-  return static_cast<uint64_t>(t.id);
-}
-
 void set_open(const AuroraRecompMenu* m, bool open) {
   if (open) {
     if (!g_open || g_closing)

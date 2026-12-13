@@ -97,7 +97,6 @@ void PushDelivery(DeliveryFrame* frame) {
     g_current->delivery = frame;
 }
 void PopDelivery(DeliveryFrame* frame) { g_current->delivery = frame->prev; }
-DeliveryFrame* CurrentDelivery() { return g_current->delivery; }
 void ReturnFromDelivery(DeliveryFrame* frame) { longjmp(frame->jb, 1); }
 
 void hle_OSSaveContextImpl(PPCContext& ctx) {

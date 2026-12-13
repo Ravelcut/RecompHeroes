@@ -22,7 +22,6 @@ bool MemoryInit() {
     return true;
 }
 
-uint8_t* LockedCache() { return g_locked_cache; }
 
 uint8_t* GuestPtr(uint32_t address, uint32_t size) {
     uint32_t phys;

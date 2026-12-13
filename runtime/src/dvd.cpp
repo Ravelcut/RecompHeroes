@@ -84,11 +84,8 @@ std::filesystem::path g_game_dir;
 
 namespace {
 std::atomic<uint32_t> g_dvd_reads{0};
-std::atomic<uint32_t> g_dvd_reads_total{0};
 std::atomic<uint64_t> g_dvd_us{0};
 }  // namespace
-
-uint32_t DvdReadsTotal() { return g_dvd_reads_total.load(std::memory_order_relaxed); }
 
 // perf.log: disc reads (count, ms incl. opens' seeks) since the last call.
 void DvdPerfTake(uint32_t* reads, double* ms) {
@@ -371,7 +368,6 @@ bool DvdRead(uint64_t offset, void* out, uint32_t length) {
                 (unsigned long long)(offset - file->offset), n, chain.c_str());
         }
         g_dvd_reads.fetch_add(1, std::memory_order_relaxed);
-        g_dvd_reads_total.fetch_add(1, std::memory_order_relaxed);
         g_dvd_us.fetch_add((uint64_t)(read_ms * 1000.0), std::memory_order_relaxed);
         if (const double ms = read_ms; ms > 10.0) {
             char line[512];

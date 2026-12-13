@@ -27,7 +27,6 @@ inline uint16_t Read16(uint32_t ea) { return ppc_ld16(g_base, ea); }
 inline void Write32(uint32_t ea, uint32_t v) { ppc_st32(g_base, ea, v); }
 inline void Write16(uint32_t ea, uint16_t v) { ppc_st16(g_base, ea, v); }
 std::string ReadCString(uint32_t ea, size_t max = 1024);
-uint8_t* LockedCache();
 // The game's language setting (system block +0x13); 1 before it exists.
 inline int GuestLanguage() {
     const uint32_t blk = Read32(0x8042C180u);
@@ -77,7 +76,6 @@ struct DeliveryFrame {
     DeliveryFrame* prev;
 };
 [[noreturn]] void ReturnFromDelivery(DeliveryFrame* frame);
-DeliveryFrame* CurrentDelivery();
 void PushDelivery(DeliveryFrame* frame);
 void PopDelivery(DeliveryFrame* frame);
 void BindContextToCurrentFiber(uint32_t guest_context);
@@ -86,7 +84,6 @@ void BindContextToCurrentFiber(uint32_t guest_context);
 void SetMemoryCardPath(const std::filesystem::path& path);  // before DevicesInit
 void MemoryCardFlush();  // write pending card changes now (exit)
 bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: menu_east_back on and an Xbox/PS pad: B/Circle = Back in menus
-int ActiveButtonStyle(uint32_t port = 0);  // button_icons.cpp: 1 GameCube, 2 Xbox, 3 PlayStation
 uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: the pad's own buttons (before runtime injection)
 void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base);  // cutscene_skip.cpp: every frame
 void ApplyTeamBlastHoming();    // team_blast_homing.cpp: nitpick_team_blast_homing on the live capsules
@@ -114,7 +111,6 @@ bool DvdInit(const std::filesystem::path& game_dir);
 extern std::filesystem::path g_game_dir;  // the exported disc (game/)
 bool DvdRead(uint64_t disc_offset, void* out, uint32_t length);
 void DvdPerfTake(uint32_t* reads, double* ms);
-uint32_t DvdReadsTotal();  // disc reads since the last call
 
 // ---- dsp.cpp ----
 void DspInit();
