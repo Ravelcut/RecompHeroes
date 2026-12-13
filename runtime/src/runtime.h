@@ -192,7 +192,7 @@ struct Settings {
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
     bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)
     // Program
-    bool mods = true;
+    bool mods = false;  // off by default in every build (user 2026-12-13)
     std::string mods_disabled;    // '|'-separated
     bool clear_cache_on_exit = false;
     bool update_check = true;

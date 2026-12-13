@@ -199,7 +199,7 @@ const char kDefaultIni[] =
     "invert_camera_x = false\n"
     "invert_camera_y = false\n"
     "; mods: carga la carpeta mods\\ (packs de texturas de Dolphin y archivos del disco)\n"
-    "mods = true\n"
+    "mods = false\n"
     "; nitpicks: detalles del juego original que se pueden pulir (false = como en la consola)\n"
     "; nitpick_team_select: seleccion de equipo con los personajes completos desde el primer frame\n"
     ";   (el juego oculta 2 frames parpados, pestanas y alas de los recien elegidos)\n"
@@ -211,8 +211,6 @@ const char kDefaultIni[] =
     "two_player_60fps = true\n"
     "; skip_intro: al arrancar, sin logos: directo a PULSA START\n"
     "skip_intro = false\n"
-    "; main_menu_exit: boton SALIR en el menu principal (pregunta y cierra el juego)\n"
-    "main_menu_exit = true\n"
     "; menu_east_back: mandos Xbox/PS: B / Circulo = atras en los menus\n"
     "menu_east_back = false\n"
     "; pause_modern: en la pausa, A elige y START / Atras la cierran\n"
@@ -413,8 +411,7 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.invert_camera_y = ParseBool(it->second);
     if (auto it = kv.find("skip_intro"); it != kv.end())
         s.skip_intro = ParseBool(it->second);
-    if (auto it = kv.find("main_menu_exit"); it != kv.end())
-        s.main_menu_exit = ParseBool(it->second);
+    s.main_menu_exit = true;  // always on (user 2026-12-13): not an option any more
     if (auto it = kv.find("menu_east_back"); it != kv.end())
         s.menu_east_back = ParseBool(it->second);
     if (auto it = kv.find("hold_b_skip"); it != kv.end())
@@ -542,7 +539,6 @@ void SettingsSave() {
         {"invert_camera_x", s.invert_camera_x ? "true" : "false"},
         {"invert_camera_y", s.invert_camera_y ? "true" : "false"},
         {"skip_intro", s.skip_intro ? "true" : "false"},
-        {"main_menu_exit", s.main_menu_exit ? "true" : "false"},
         {"menu_east_back", s.menu_east_back ? "true" : "false"},
         {"hold_b_skip", s.hold_b_skip_cutscene ? "true" : "false"},
         {"pause_modern", s.pause_modern ? "true" : "false"},

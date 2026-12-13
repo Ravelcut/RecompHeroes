@@ -397,8 +397,6 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         T("En la versión de GameCube, la música se corta al entrar en Opciones y en Archivos de guardado. Activado: suena la música de esos menús (SNG_SYS4), como en la versión de PC del juego. Desactivado: como el juego original de GameCube."));
     add(comfort, m.skip_intro, T("Saltar logos de la intro"),
         T("Al arrancar el juego, se saltan los logos del principio (SEGA, Sonic Team y demás) y entra directo a la pantalla de título (PULSA START) y ajusta también la entrada de la música. Desactivado: como el juego original, con todos los logos."));
-    add(comfort, m.main_menu_exit, T("Botón SALIR en el menú principal"),
-        T("Añade una tarjeta SALIR debajo de las cuatro del menú principal. Hace lo mismo que pulsar atrás en la pantalla de título."));
     add(comfort, m.menu_east_back, T("Atrás con [EAST]"),
         T("Solo mandos. En el juego original, atrás en los menús es [WEST], porque ahí cae el botón B del mando de GameCube. Activado: atrás es [EAST], como en casi todos los juegos actuales. Desactivado: como el juego original."));
     add(comfort, m.pause_modern, T("Controlar la pausa con [GA] en vez de [START]"),
