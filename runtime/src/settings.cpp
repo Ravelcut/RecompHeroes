@@ -82,6 +82,7 @@ struct AuroraRecompMenu {
     bool* pause_modern;
     bool* skip_ending_credits;
     bool* nitpick_team_blast_homing;
+    bool* menu_keep_bgm;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -425,6 +426,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.skip_ending_credits = ParseBool(it->second);
     if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
         s.nitpick_team_blast_homing = ParseBool(it->second);
+    if (auto it = kv.find("menu_keep_bgm"); it != kv.end())
+        s.menu_keep_bgm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
         s.pad_led = ParseBool(it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())

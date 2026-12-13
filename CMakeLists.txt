@@ -153,6 +153,7 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         runtime/src/main_menu_exit.cpp
         runtime/src/cutscene_skip.cpp
         runtime/src/team_blast_homing.cpp
+        runtime/src/menu_bgm.cpp
         runtime/src/maestro_card.cpp
         runtime/src/native_menu.cpp
         runtime/src/mods.cpp
