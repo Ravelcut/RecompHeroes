@@ -17,7 +17,7 @@ constexpr uint32_t kPadPort = 0x802408F8u;        // controller port of player 1
 constexpr uint32_t kPadState = 0x8029BBD0u;       // pad state per port (0x4C bytes), +0x50 pressed
 constexpr uint32_t kEventMgr = 0x8042C6E4u;       // EventManager*
 constexpr uint32_t kMovie = 0x803EC340u;          // +4 movie id
-constexpr uint32_t kStart = 0x1000u, kAB = 0x0300u;
+constexpr uint32_t kStart = 0x1000u, kAOrB = 0x0300u;  // pad button bits
 constexpr int kHoldFrames = 50;  // ~0.8 s
 
 uint32_t Port() {
@@ -25,7 +25,10 @@ uint32_t Port() {
     return p < 4u ? p : 0u;
 }
 
-uint32_t Pressed() { return aurora_pcmenu_is_open() ? 0u : Read32(kPadState + Port() * 0x4Cu + 0x50u); }
+// Player 1's pressed buttons; none while the PC menu is open.
+uint32_t PressedButtons() {
+    return aurora_pcmenu_is_open() ? 0u : Read32(kPadState + Port() * 0x4Cu + 0x50u);
+}
 
 // Jumps the event to its last scene (the game's own end of the cutscene).
 void SkipActiveEvent(uint32_t ev) {
@@ -42,7 +45,7 @@ void SkipActiveEvent(uint32_t ev) {
 }
 
 // Ending videos and staff roll (movie REL, section 17/7 + 0x20: the ending controller).
-void MovieFrame(PPCContext& ctx, uint8_t* base) {
+void EndingFrame(PPCContext& ctx, uint8_t* base) {
     static bool was_movie = false, credits_pending = false;
     static unsigned cooldown = 0;
     if (!was_movie) {
@@ -52,31 +55,31 @@ void MovieFrame(PPCContext& ctx, uint8_t* base) {
     }
     if (cooldown > 0u)
         --cooldown;
-    const uint32_t pressed = cooldown == 0u ? Pressed() : 0u;
-    const uint32_t ctl = g_rel_sec[17][7] + 0x20u;
-    if (IsGuestRam(ctl, 0x40u)) {
-        const uint32_t mwply = Read32(ctl), state = Read32(ctl + 4u), in_credits = Read32(ctl + 0x14u);
+    const uint32_t pressed = cooldown == 0u ? PressedButtons() : 0u;
+    const uint32_t ending = g_rel_sec[17][7] + 0x20u;
+    if (IsGuestRam(ending, 0x40u)) {
+        const uint32_t mwply = Read32(ending), state = Read32(ending + 4u), in_credits = Read32(ending + 0x14u);
         const uint32_t movie = Read32(kMovie + 4u);
-        const uint32_t ms = Read32(kModeSwitchPtr);
-        const uint32_t ms_mode = IsGuestRam(ms, 0x40u) ? Read32(ms + 0x38u) : 0u;
-        const bool ending_fmv = state == 0u && in_credits == 0u && mwply != 0u && ms_mode == 5u && movie < 29u &&
+        const uint32_t modeswitch = Read32(kModeSwitchPtr);
+        const uint32_t mode = IsGuestRam(modeswitch, 0x40u) ? Read32(modeswitch + 0x38u) : 0u;
+        const bool ending_fmv = state == 0u && in_credits == 0u && mwply != 0u && mode == 5u && movie < 29u &&
                                 Read32(0x8028CC38u + movie * 0x18u + 0x14u) != 0u;
         if (ending_fmv) {
             if ((pressed & kStart) != 0u) {
-                Write32(ctl + 0x24u, 0u);
+                Write32(ending + 0x24u, 0u);
                 cooldown = 20u;
                 Log("cutscene_skip: ending video %u skipped", movie);
             }
         } else if (state == 0u && in_credits != 0u) {
-            if ((pressed & (kStart | kAB)) != 0u) {
+            if ((pressed & (kStart | kAOrB)) != 0u) {
                 Write32(kMovie + 4u, 0x18u);
-                Write32(ctl + 0x24u, 0u);
+                Write32(ending + 0x24u, 0u);
                 credits_pending = true;
                 cooldown = 15u;
                 Log("cutscene_skip: staff roll skipped");
             }
         } else if (state == 3u) {
-            if (credits_pending || (pressed & (kStart | kAB)) != 0u) {
+            if (credits_pending || (pressed & (kStart | kAOrB)) != 0u) {
                 credits_pending = false;
                 const uint32_t staff = g_rel_sec[17][7] + 0x68u;
                 if (IsGuestRam(staff, 4u))
@@ -100,7 +103,7 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
     static unsigned cooldown = 0;
     if (g_settings.skip_ending_credits && MovieLoaded() && g_rel_sec[17][7] != 0u) {
         in_event = false, hold = 0;
-        MovieFrame(ctx, base);
+        EndingFrame(ctx, base);
         return;
     }
     if (!g_settings.hold_b_skip_cutscene || !StageLoaded()) {

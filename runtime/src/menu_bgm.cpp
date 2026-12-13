@@ -16,30 +16,30 @@ PPC_EXTERN_FUNC(sub_800CC9F4);       // sound manager PlayBGM (SNG_SYS4.ADX etc.
 PPC_EXTERN_FUNC(sub_90003800_orig);  // Save File Select init (fn_1_3714)
 PPC_EXTERN_FUNC(sub_9001183C_orig);  // advertiseD BGM switcher (fn_1_11750)
 
-extern uint32_t g_rel_sec[64][32];
-
 namespace {
 
-struct Frame {
+// Stack frame for a direct guest call; also restores LR (sh::menu::GuestFrame does not).
+struct CallFrame {
     PPCContext& ctx;
     uint32_t sp, lr;
-    explicit Frame(PPCContext& c) : ctx(c), sp(c.r[1]), lr(c.lr) {
+    explicit CallFrame(PPCContext& c) : ctx(c), sp(c.r[1]), lr(c.lr) {
         ctx.r[1] = sp - 0x20u;
         sh::Write32(ctx.r[1], sp);
     }
-    ~Frame() {
+    ~CallFrame() {
         ctx.r[1] = sp;
         ctx.lr = lr;
     }
 };
 
+// SNG_SYS4.ADX (the PC release's Options / Save Files theme), ADV_BG kept hidden.
 void PlayMenuSubBgm(PPCContext& ctx, uint8_t* base) {
     if (g_rel_sec[1][6] == 0u)
         return;
     const uint32_t bg = g_rel_sec[1][7] != 0u ? sh::Read32(g_rel_sec[1][7] + 0x7D0u) : 0u;
     const uint32_t r3_saved = ctx.r[3];
     {
-        Frame f(ctx);
+        CallFrame f(ctx);
         ctx.r[3] = g_rel_sec[1][6] + 0x8250u;  // "SNG_SYS4.ADX"
         sub_800CC9F4(ctx, base);
     }
