@@ -164,7 +164,7 @@ const char kDefaultIni[] =
     "window_width = 0\n"
     "window_height = 0\n"
     "fullscreen = false\n"
-    "; vsync: false = presentacion sin bloqueo y sin tearing (recomendado); true = vsync clasico\n"
+    "; vsync: siempre desactivado (el limite de FPS marca el ritmo)\n"
     "vsync = false\n"
     "; msaa: 1, 2, 4 u 8\n"
     "msaa = 1\n"
@@ -451,8 +451,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.sfx_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
     if (auto it = kv.find("voice_volume"); it != kv.end())
         s.voice_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
-    if (auto it = kv.find("vsync"); it != kv.end())
-        s.vsync = ParseBool(it->second);
+    // vsync forced off (issue #11): the FPS limit (frame_rate) paces the presents, the option is hidden.
+    s.vsync = false;
     if (auto it = kv.find("mods"); it != kv.end())
         s.mods = ParseBool(it->second);
     if (auto it = kv.find("mods_disabled"); it != kv.end())
@@ -646,7 +646,7 @@ void SettingsApplyRenderer() {
         g_menu_aspect = g_settings.aspect == Aspect::Wide16x9 ? 1 : g_settings.aspect == Aspect::Auto ? 2 : 0;
         menu = {&g_menu_aspect,        &g_settings.internal_scale, &g_settings.model_shine,
                 &g_settings.texture_smooth, &g_settings.anisotropy, &g_settings.pillarbox_2d,
-                &g_settings.show_fps,  &g_settings.fullscreen,     &g_settings.hud_wide, &g_settings.vsync,
+                &g_settings.show_fps,  &g_settings.fullscreen,     &g_settings.hud_wide, nullptr /* vsync: forced off */,
                 &g_settings.volume,    &g_settings.language, &g_settings.button_style,
                 &g_settings.music_volume, &g_settings.sfx_volume, &g_settings.voice_volume, &g_settings.hud_filter, &MenuApply,
                 &SettingsSave, &g_settings.mods, &ModsCount, &ModsName, &ModsDesc, &ModsGet, &ModsSet,
