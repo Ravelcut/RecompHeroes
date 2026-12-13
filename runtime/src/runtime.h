@@ -86,6 +86,7 @@ void BindContextToCurrentFiber(uint32_t guest_context);
 void SetMemoryCardPath(const std::filesystem::path& path);  // before DevicesInit
 void MemoryCardFlush();  // write pending card changes now (exit)
 bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: menu_east_back on and an Xbox/PS pad: B/Circle = Back in menus
+int ActiveButtonStyle(uint32_t port = 0);  // button_icons.cpp: 1 GameCube, 2 Xbox, 3 PlayStation
 uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: the pad's own buttons (before runtime injection)
 void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base);  // cutscene_skip.cpp: every frame
 void ApplyTeamBlastHoming();    // team_blast_homing.cpp: nitpick_team_blast_homing on the live capsules
@@ -187,8 +188,8 @@ struct Settings {
     bool skip_intro = false;           // boot to the main menu
     bool main_menu_exit = true;        // EXIT card in the main menu
     bool menu_east_back = false;       // Xbox B / PS Circle = Back in menus (button_icons.cpp)
-    bool hold_b_skip_cutscene = false;  // holding Back skips in-stage cutscenes (cutscene_skip.cpp)
-    bool pause_modern = false;          // pause menu: A chooses, START / Back close it
+    bool hold_b_skip_cutscene = false;  // hold B / Circle skips cutscenes (cutscene_skip.cpp)
+    bool cutscene_skip_prompt = false;  // on-screen skip button during cutscenes
     bool skip_ending_credits = false;   // START skips the ending videos and credits
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
     bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)

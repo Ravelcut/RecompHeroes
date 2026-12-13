@@ -262,6 +262,7 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     sh::PadLedFrame();
     sh::CoopFrame();
     sh::SkipIntroFrame(ctx, base);
+    sh::CutsceneSkipFrame(ctx, base);
     if (const char* note = dol_aurora_interp_note())  // pace guard decisions (#96)
         Log("%s", note);
     {  // Debug: SH_MEMDUMP_DIR=<dir> SH_MEMDUMP="s1,s2,..." writes MEM1 (24 MB) at those seconds.

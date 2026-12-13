@@ -209,6 +209,7 @@ static bool AutoStick(int& x, int& y, int& cx, int& cy, int port = 0) {
 static uint32_t g_connected_mask = 1u;
 // SI latch: a second PADRead in the same retrace gets the same data (2P held buttons, no repeats).
 // Notas: docs/notas_codigo.md#devices-si-latch
+static std::atomic<uint16_t> g_host_pad_buttons[4]{};  // pads' own buttons this retrace (HostPadButtons)
 static uint32_t g_si_latched = 0;
 // SH_PAD_TRACE=1: logs the game's PADStatus (button/err of ports 1-2, DOL 0x8029C1D4; port 1's sticks
 // after the game's PADClamp) when it changes, and how many times the game read each port's SI buffer
@@ -242,6 +243,11 @@ void SiLatchPads() {
         StickOptionsBefore();  // Controles: stick dead zones (aurora applies them)
         dol_platform_pad_read(pads);
         connected = ConnectedMask(pads);
+        for (uint32_t ch = 0; ch < 4; ch++)
+            g_host_pad_buttons[ch].store(pads[ch].button, std::memory_order_relaxed);
+    } else {
+        for (uint32_t ch = 0; ch < 4; ch++)
+            g_host_pad_buttons[ch].store(0u, std::memory_order_relaxed);
     }
     g_connected_mask = connected;
     g_si_latched = 0;
@@ -818,6 +824,10 @@ uint32_t ViCurrentLineRegs(uint64_t now) {
 }
 
 }  // namespace
+
+uint16_t HostPadButtons(uint32_t port) {
+    return port < 4u ? g_host_pad_buttons[port].load(std::memory_order_relaxed) : 0u;
+}
 
 void SetMemoryCardPath(const std::filesystem::path& path) { g_card_path = path; }
 

@@ -51,7 +51,21 @@ extern "C" struct AuroraRecompMenu {
   bool* invert_camera_y;      // Controles: camera up-down inverted
   bool* main_menu_exit;       // Otros: EXIT card in the game's main menu (runtime main_menu_exit.cpp)
   bool* menu_east_back;       // Otros: Xbox B / PS Circle = Back in the game's menus, START/Back close the pause
+  bool* hold_b_skip_cutscene;  // Otros: hold B / Circle skips cutscenes (cutscene_skip.cpp)
+  bool* cutscene_skip_prompt;  // Otros: on-screen skip button during cutscenes
+  bool* skip_ending_credits;   // Otros: START skips the ending videos and credits
 };
+
+// On-screen cutscene skip prompt state (runtime/src/skip_intro.cpp).
+extern "C" struct AuroraCutsceneSkipState {
+  bool visible;
+  bool hold_mode;   // true = Hold B ring, false = Press START
+  float progress;   // 0.0 .. 1.0
+  int32_t style;    // 1 = GameCube, 2 = Xbox, 3 = PlayStation
+  bool is_credits;
+  int32_t lang;     // 0 en, 1 de, 2 fr, 3 es, 4 it
+};
+extern "C" void aurora_set_cutscene_skip_state(const AuroraCutsceneSkipState* state);
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with
 // it). The menu asks once per image and uploads it at once; pixels are RGBA8, straight alpha.
@@ -108,4 +122,9 @@ namespace aurora::pcmenu {
 void draw(const AuroraRecompMenu* menu);
 bool is_open();
 void set_open(const AuroraRecompMenu* menu, bool open);
+uint64_t get_image_tex(const char* name, float* out_w, float* out_h);
 }  // namespace aurora::pcmenu
+
+namespace aurora::cutscene_prompt {
+void draw();
+}  // namespace aurora::cutscene_prompt
