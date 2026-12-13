@@ -193,8 +193,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   {
     auto [g, s] = toggle(m.texture_smooth);
     gfx.opts.push_back({T("Filtrado de texturas"),
-                        T("Suave: filtrado bilineal y trilineal, las texturas no se ven en bloques a alta resolución. "
-                        "Original: muestreo de la consola, pixelado de cerca."),
+                        T("Suave: las texturas se ven lisas aunque las mires de cerca. Original: como en la consola; algunas texturas no se suavizan y, a resolución alta, de cerca se ven sus píxeles como cuadraditos."),
                         Kind::Toggle, g, s, {T("Original"), T("Suave")}, 0, 0, 1});
   }
   {
