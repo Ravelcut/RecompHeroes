@@ -411,8 +411,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         T("Añade una tarjeta SALIR debajo de las cuatro del menú principal. Al elegirla, pregunta si quieres salir y cierra el juego. Desactivado: como el juego original, sin esa tarjeta (puedes salir desde la pantalla de título con [BACK] o cerrando la ventana)."));
     add(comfort, m.menu_east_back, T("Atrás con [EAST]"),
         T("Solo mandos de Xbox y PlayStation. En el juego original, atrás en los menús es [WEST], porque ahí cae el botón B del mando de GameCube. Activado: atrás es [EAST], como en casi todos los juegos actuales. Desactivado: como el juego original."));
-    add(comfort, m.pause_modern, T("Pausa con [A] y [START]"),
-        T("En la pausa del juego original se elige con [START]. Activado: [A] elige la opción marcada, y [START] o [BACK] cierran la pausa y vuelves a jugar. Desactivado: como el juego original."));
+    add(comfort, m.pause_modern, T("Controlar la pausa con [GA] en vez de [START]"),
+        T("En la pausa del juego original se elige con [START]. Activado: [GA] elige la opción marcada, y [START] o [BACK] cierran la pausa y vuelves a jugar. Desactivado: como el juego original."));
     add(comfort, m.hold_b_skip_cutscene, T("[BACK] para saltar cinemáticas"),
         T("En las cinemáticas hechas con el motor del juego (las de la historia, dentro de las fases), mantener [BACK] casi un segundo salta al final de la escena. Los vídeos ya se saltan con [START] en el juego original. Desactivado: como el juego original."));
     add(comfort, m.skip_ending_credits, T("[START] para saltar créditos"),
@@ -1146,8 +1146,11 @@ const char* btn_name(int style, int which) {
 
 // Draws a button icon of height h centred at c; returns its width, 0 while the art is not loaded
 // (the caller then falls back to the drawn outline icons).
+extern bool g_eastBack;
 float btn_img(ImDrawList* dl, int style, int which, ImVec2 c, float h, float alpha, bool measure = false) {
-  const Tex& t = image(btn_name(style, which));
+  // Back with "Back with East" on an Xbox / PS pad: B / Circle art instead of X / Square.
+  const bool east = which == 3 && style >= 2 && g_eastBack;
+  const Tex& t = image(east ? (style == 3 ? "btn_ps_circle" : "btn_xb_b") : btn_name(style, which));
   if (t.state != 2 || t.h <= 0.f)
     return 0.f;
   const float w = h * t.w / t.h;
@@ -1215,6 +1218,14 @@ void test_keys(double now) {
 
 int g_promptStyle = 0;  // prompt_style() of this frame (help text icons)
 bool g_eastBack = false;  // menu_east_back on ([BACK] = B / Circle on Xbox / PS)
+std::atomic<int (*)()> g_quitEastQuery{nullptr};  // runtime: 1 = East (B / Circle) is Back now (menu_east_back)
+
+// Pad Back in our menus: West (GameCube B / Xbox X / PS square) as in the game's menus; with
+// "Back with East" on an Xbox / PS pad, East (B / Circle) only, and West does nothing.
+ImGuiKey pad_back_key() {
+  int (*const east)() = g_quitEastQuery.load();
+  return east != nullptr && east() != 0 ? ImGuiKey_GamepadFaceRight : ImGuiKey_GamepadFaceLeft;
+}
 float rich_w(const std::string& line, float k);
 void rich_text(ImDrawList* dl, ImVec2 p, float k, ImU32 col, const std::string& line);
 std::vector<std::string> rich_wrap(const char* s, float k, float maxw);
@@ -1341,7 +1352,7 @@ void draw(const AuroraRecompMenu* mp) {
   // Closed by Back: that button is still held, and the game must not take it as its own Back
   // (the pause menu would close too). Its pad comes back once the close keys are up.
   if (!g_open && g_unblock &&
-      !down({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
+      !down({ImGuiKey_Escape, pad_back_key(), ImGuiKey_Backspace, ImGuiKey_F1,
              ImGuiKey_GamepadBack, ImGuiKey_GamepadFaceDown, ImGuiKey_Enter, ImGuiKey_Space, ImGuiKey_GamepadStart,
              ImGuiKey_KeypadEnter})) {
     g_unblock = false;
@@ -1426,6 +1437,7 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   std::vector<Category> cats = build(m);
+  const int builtSub = g_otherSub;  // Otros section the rows were built for
   const int ncat = static_cast<int>(cats.size());
   auto wrap_cat = [&](int i) { return ((i % ncat) + ncat) % ncat; };
   g_cat = wrap_cat(g_catTarget);
@@ -1516,7 +1528,7 @@ void draw(const AuroraRecompMenu* mp) {
     if (!g_closing)
       coop_input(mp, now, start_close);
   } else if (!g_closing) {
-    if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
+    if (pressed({ImGuiKey_Escape, pad_back_key(), ImGuiKey_Backspace, ImGuiKey_F1,
                  ImGuiKey_GamepadBack},
                 false)) {
       if (g_otherSub >= 0 && std::strcmp(cats[g_cat].id, "sec_other") == 0) {
@@ -1612,6 +1624,9 @@ void draw(const AuroraRecompMenu* mp) {
   const bool moved = io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f;
   auto hover = [&](ImVec2 a, ImVec2 b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
 
+  if (g_otherSub != builtSub)  // a section opened / closed by the input above: its rows this frame
+    cats = build(m);
+  const int builtSub2 = g_otherSub;  // a click on a section below opens it next frame: no text flash
   Category& cur = cats[g_cat];
   const int nrows = static_cast<int>(cur.opts.size());
   g_row = std::clamp(g_row, 0, nrows - 1);

@@ -16,6 +16,9 @@ float help_icon(ImDrawList* dl, const std::string& t, ImVec2 c, float h, float a
   if (t == "A")
     return st == 0 ? kb_art("btn_kb_enter", SDL_SCANCODE_RETURN)
                    : ctl::pad_icon(dl, st, SDL_GAMEPAD_BUTTON_SOUTH, c, h, a, measure);
+  if (t == "GA")  // the game's A (jump), as bound now in Controles: J on the keyboard by default
+    return st == 0 ? ctl::key_icon(dl, ctl::g_key[0], c, h, a, measure)
+                   : ctl::pad_icon(dl, st, ctl::g_pad[0], c, h, a, measure);
   if (t == "NORTH")
     return st == 0 ? ctl::key_icon(dl, SDL_SCANCODE_DELETE, c, h, a, measure)
                    : ctl::pad_icon(dl, st, SDL_GAMEPAD_BUTTON_NORTH, c, h, a, measure);

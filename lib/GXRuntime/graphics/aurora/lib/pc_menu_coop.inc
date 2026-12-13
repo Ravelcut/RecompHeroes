@@ -493,7 +493,7 @@ void coop_input(const AuroraRecompMenu* mp, double now, const std::function<void
       set_open(mp, false);
     return;
   }
-  if (pressed({ImGuiKey_Escape, ImGuiKey_GamepadFaceLeft, ImGuiKey_GamepadFaceRight, ImGuiKey_Backspace, ImGuiKey_F1,
+  if (pressed({ImGuiKey_Escape, pad_back_key(), ImGuiKey_Backspace, ImGuiKey_F1,
                ImGuiKey_GamepadBack},
               false)) {
     start_close();  // nothing changes
