@@ -13,6 +13,7 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <unordered_map>
 #include <vector>
 
 namespace sh {
@@ -176,6 +177,26 @@ void ApplyUpdates(const Voice& v, uint32_t ms, uint32_t* data) {
 uint32_t g_ax_frames = 0, g_ax_voices = 0, g_ax_pbs = 0;
 uint32_t g_ax_formats = 0;
 
+// Depop (the AX ucode's dpop): a voice cut while it still sounds (stopped, or restarted on new
+// sample data, e.g. the menu cursor sound on every quick cursor move) would leave a step in the
+// mix, heard as a crackle. Its last output fades linearly to zero over one AX frame instead.
+struct VoiceTail {
+    uint32_t frame = 0;    // depop frame the voice last sounded in
+    uint32_t cur_end = 0;  // its sample address after that frame
+    int32_t l = 0, r = 0;  // its last output sample
+};
+std::unordered_map<uint32_t, VoiceTail> g_tails;
+uint32_t g_depop_frame = 0;
+void AddTail(int32_t l, int32_t r) {
+    if (!(l | r))
+        return;
+    for (int i = 0; i < kAxFrame; i++) {
+        const int32_t k = kAxFrame - i;
+        g_mix_l[i] += l * k / kAxFrame;
+        g_mix_r[i] += r * k / kAxFrame;
+    }
+}
+
 void ProcessVoice(const Voice& v) {
     g_ax_pbs++;
     if (v.R16(pb::kState) != 1)
@@ -211,6 +232,10 @@ void ProcessVoice(const Voice& v) {
     };
     ApplyUpdates(v, 0, &upd);
     load();
+    VoiceTail& tail = g_tails[v.base];
+    if (tail.frame + 1u == g_depop_frame && d.cur != tail.cur_end)
+        AddTail(tail.l, tail.r);  // restarted on new data while it still sounded
+    int32_t out_l = 0, out_r = 0;
     // Volume category. The game streams ADX (music, character voices) through looping
     // PCM16 ring buffers in ARAM: music is stereo, one voice per hard-panned channel; voices
     // are mono and centred. Everything else (ADPCM banks, one-shot PCM16) is a sound effect.
@@ -278,10 +303,10 @@ void ProcessVoice(const Voice& v) {
         s = s * ve >> 15;
         s = s * cat_vol >> 8;
         ve = std::clamp(ve + ve_delta, 0, 0x7FFF);
-        if (ctrl & 0x1)
-            g_mix_l[i] += s * vol_l >> 15;
-        if (ctrl & 0x2)
-            g_mix_r[i] += s * vol_r >> 15;
+        out_l = ctrl & 0x1 ? s * vol_l >> 15 : 0;
+        out_r = ctrl & 0x2 ? s * vol_r >> 15 : 0;
+        g_mix_l[i] += out_l;
+        g_mix_r[i] += out_r;
         if (ctrl & 0x8) {
             vol_l = std::clamp(vol_l + delta_l, 0, 0x7FFF);
             vol_r = std::clamp(vol_r + delta_r, 0, 0x7FFF);
@@ -307,15 +332,30 @@ void ProcessVoice(const Voice& v) {
         v.W16(kAuxVol[k], (uint16_t)aux_vol[k]);
     if (!d.running)
         v.W16(pb::kState, 0);
+    tail.frame = g_depop_frame;
+    tail.cur_end = d.cur;
+    tail.l = d.running ? out_l : 0;  // a sample that ended on its own is already at rest
+    tail.r = d.running ? out_r : 0;
 }
 
 void ProcessPbList(uint32_t addr) {
+    ++g_depop_frame;
     for (int guard = 0; addr && guard < 256; guard++) {
         if (!GuestPtr(addr, 0xC0))
             break;
         const Voice v{addr};
         ProcessVoice(v);
         addr = v.R32(pb::kNext);
+    }
+    // Voices that sounded last frame and were stopped since: fade their last sample out.
+    for (auto it = g_tails.begin(); it != g_tails.end();) {
+        if (it->second.frame == g_depop_frame) {
+            ++it;
+            continue;
+        }
+        if (it->second.frame + 1u == g_depop_frame)
+            AddTail(it->second.l, it->second.r);
+        it = g_tails.erase(it);
     }
 }
 

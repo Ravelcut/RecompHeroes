@@ -5,12 +5,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#ifndef _WIN32
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 
-// SH_AUDIO_LOG=1 (Linux): audio.log, one line per second: pushes, queue min/max, device starvation
+// SH_AUDIO_LOG=1: audio.log, one line per second: pushes, queue min/max, device starvation
 // (bytes the device asked for that were not queued = audible gap / crackle).
 namespace {
 std::atomic<unsigned long long> g_starveBytes{0}, g_starveEvents{0}, g_pulls{0};
@@ -23,8 +22,9 @@ void SDLCALL audio_get_cb(void*, SDL_AudioStream*, int additional, int) {
     }
 }
 struct AudioStats {
-    std::chrono::steady_clock::time_point t0{}, last{};
+    std::chrono::steady_clock::time_point t0{}, last{}, prev_push{};
     unsigned long long pushes = 0, bytes = 0;
+    double max_gap_ms = 0;
     int qmin = 1 << 30, qmax = 0;
 } g_as;
 void audio_log_tick(int queued, int bytes) {
@@ -39,6 +39,9 @@ void audio_log_tick(int queued, int bytes) {
         SDL_SetAudioStreamGetCallback(gx_aurora::g_audio_stream, audio_get_cb, nullptr);
         g_as.t0 = g_as.last = now;
     }
+    if (g_as.prev_push != std::chrono::steady_clock::time_point{})
+        g_as.max_gap_ms = std::max(g_as.max_gap_ms, std::chrono::duration<double, std::milli>(now - g_as.prev_push).count());
+    g_as.prev_push = now;
     g_as.pushes++;
     g_as.bytes += static_cast<unsigned>(bytes);
     if (queued < g_as.qmin)
@@ -48,18 +51,18 @@ void audio_log_tick(int queued, int bytes) {
     if (now - g_as.last >= std::chrono::seconds(1)) {
         const double t = std::chrono::duration<double>(now - g_as.t0).count();
         const double bps = gx_aurora::g_audio_sample_rate * 4.0 / 1000.0;
-        std::fprintf(g_audioLog, "t=%.1f push=%llu in_ms=%.0f q_ms=%.0f..%.0f pulls=%llu starve=%llu starve_ms=%.1f\n",
-                     t, g_as.pushes, g_as.bytes / bps, g_as.qmin / bps, g_as.qmax / bps, g_pulls.exchange(0),
+        std::fprintf(g_audioLog, "t=%.1f push=%llu gap_ms=%.0f in_ms=%.0f q_ms=%.0f..%.0f pulls=%llu starve=%llu starve_ms=%.1f\n",
+                     t, g_as.pushes, g_as.max_gap_ms, g_as.bytes / bps, g_as.qmin / bps, g_as.qmax / bps, g_pulls.exchange(0),
                      g_starveEvents.exchange(0), g_starveBytes.exchange(0) / bps);
         std::fflush(g_audioLog);
         const auto t0 = g_as.t0;
         g_as = AudioStats{};
         g_as.t0 = t0;
+        g_as.prev_push = now;
         g_as.last = now;
     }
 }
 } // namespace
-#endif
 
 extern "C" {
 
@@ -93,6 +96,10 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
     const int max_queued_bytes = bytes_per_second * gx_aurora::g_audio_max_queue_ms / 1000;
     const int bytes = static_cast<int>(frames * 2u * sizeof(s16));
     gx_aurora::g_audio_push_count++;
+    {  // SH_AUDIO_DUMP=<file>: raw s16 stereo PCM as pushed to SDL (crackle diagnostics)
+        static FILE* s_dump = std::getenv("SH_AUDIO_DUMP") ? std::fopen(std::getenv("SH_AUDIO_DUMP"), "wb") : nullptr;
+        if (s_dump) { std::fwrite(samples, 1, bytes, s_dump); std::fflush(s_dump); }
+    }
 
     int queued = SDL_GetAudioStreamQueued(gx_aurora::g_audio_stream);
     // The DSP makes samples on the real-time clock (DspUpdate); the device runs on its own clock.
@@ -133,8 +140,8 @@ void aurora_backend_audio_push(const s16* samples, u32 frames) {
                      gx_aurora::g_audio_push_count, queued, queued + bytes,
                      gx_aurora::g_audio_playing ? 1u : 0u, gx_aurora::g_audio_throttle_count);
     }
-#ifndef _WIN32
     audio_log_tick(queued, bytes);
+#ifndef _WIN32
     // The device ran (nearly) dry: a slow frame or loading starved it. Playing on from an empty
     // queue keeps it near zero for good (every device pull then comes up short: constant crackle).
     // Pause and refill to the prebuffer level instead (one short gap, then headroom again).
