@@ -81,6 +81,7 @@ struct AuroraRecompMenu {
     bool* hold_b_skip_cutscene;
     bool* cutscene_skip_prompt;
     bool* skip_ending_credits;
+    bool* nitpick_team_blast_homing;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -422,6 +423,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.cutscene_skip_prompt = ParseBool(it->second);
     if (auto it = kv.find("skip_ending_credits"); it != kv.end())
         s.skip_ending_credits = ParseBool(it->second);
+    if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
+        s.nitpick_team_blast_homing = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
         s.pad_led = ParseBool(it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())
@@ -620,6 +623,7 @@ void SettingsApplyRenderer() {
     gxruntime::gxcore::g_texgen_normal_source = g_settings.model_shine;
     ApplyHudMode();
     ApplyRingLod();
+    ApplyTeamBlastHoming();
     ButtonIconsUpdate();
     gxruntime::gxcore::g_texture_smooth = g_settings.texture_smooth;
     gxruntime::gxcore::g_movie_pillarbox = g_settings.pillarbox_2d;

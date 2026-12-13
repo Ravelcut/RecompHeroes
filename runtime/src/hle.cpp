@@ -491,7 +491,10 @@ void RelUnlinked(uint32_t header);
 
 // OSLink(module, bss): record where each section of the module lives before the guest relocates it.
 void hook_OSLink(PPCContext& ctx, uint8_t*) { sh::RelLinked(ctx.r[3], ctx.r[4]); }
-void hook_OSUnlink(PPCContext& ctx, uint8_t*) { sh::RelUnlinked(ctx.r[3]); }
+void hook_OSUnlink(PPCContext& ctx, uint8_t*) {
+    sh::RelUnlinked(ctx.r[3]);
+    sh::TeamBlastHomingUnlinked();
+}
 
 
 #include <set>

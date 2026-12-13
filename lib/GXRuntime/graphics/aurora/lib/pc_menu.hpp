@@ -54,6 +54,7 @@ extern "C" struct AuroraRecompMenu {
   bool* hold_b_skip_cutscene;  // Otros: hold B / Circle skips cutscenes (cutscene_skip.cpp)
   bool* cutscene_skip_prompt;  // Otros: on-screen skip button during cutscenes
   bool* skip_ending_credits;   // Otros: START skips the ending videos and credits
+  bool* nitpick_team_blast_homing;  // Otros: Homing Attack can target Team Blast capsules
 };
 
 // On-screen cutscene skip prompt state (runtime/src/skip_intro.cpp).

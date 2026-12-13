@@ -107,6 +107,8 @@ void ApplySetAt(const std::string& changes) {
             g.menus_4x3 = i != 0;
         else if (k == "btn")
             g.button_style = i;
+        else if (k == "tbhoming")
+            g.nitpick_team_blast_homing = i != 0;
         else if (k == "nitteam")
             g.nitpick_team_select = i != 0;
         else if (k == "ringlod")
