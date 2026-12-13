@@ -435,9 +435,6 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
       for (int i = 0; i < kSecs; ++i)
         if (!secs[i].opts->empty())
           nit.opts.push_back({secs[i].name, secs[i].desc, Kind::Button, [] { return 0; }, [](int) {}, {}, 10 + i, 0, 1});
-      if (!nit.opts.empty())
-        nit.opts.front().box = T("Cambios al juego original, todos desactivados por defecto: el juego tal cual es en "
-                                 "la consola.");
     }
     cats.push_back(std::move(nit));
   }
