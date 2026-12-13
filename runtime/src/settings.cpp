@@ -77,6 +77,7 @@ struct AuroraRecompMenu {
     bool* invert_camera_x;
     bool* invert_camera_y;
     bool* main_menu_exit;
+    bool* menu_east_back;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -206,7 +207,9 @@ const char kDefaultIni[] =
     "two_player_60fps = true\n"
     "; skip_intro: al arrancar, sin logos: directo a PULSA START\n"
     "skip_intro = false\n"
-    "; menu_east_back: mandos Xbox/PS: B / Circulo = atras en los menus\n"
+    "; main_menu_exit: boton SALIR en el menu principal (pregunta y cierra el juego)\n"
+    "main_menu_exit = true\n"
+    "; menu_east_back: mandos Xbox/PS: B / Circulo = atras en los menus, START/Atras cierran la pausa\n"
     "menu_east_back = false\n"
     "; pause_modern: en la pausa, A elige y START / Atras la cierran\n"
     "pause_modern = false\n"
@@ -406,7 +409,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.invert_camera_y = ParseBool(it->second);
     if (auto it = kv.find("skip_intro"); it != kv.end())
         s.skip_intro = ParseBool(it->second);
-    s.main_menu_exit = true;  // always on (user 2026-12-13): not an option any more
+    if (auto it = kv.find("main_menu_exit"); it != kv.end())
+        s.main_menu_exit = ParseBool(it->second);
     if (auto it = kv.find("menu_east_back"); it != kv.end())
         s.menu_east_back = ParseBool(it->second);
     if (auto it = kv.find("hold_b_skip"); it != kv.end())
@@ -534,6 +538,7 @@ void SettingsSave() {
         {"invert_camera_x", s.invert_camera_x ? "true" : "false"},
         {"invert_camera_y", s.invert_camera_y ? "true" : "false"},
         {"skip_intro", s.skip_intro ? "true" : "false"},
+        {"main_menu_exit", s.main_menu_exit ? "true" : "false"},
         {"menu_east_back", s.menu_east_back ? "true" : "false"},
         {"hold_b_skip", s.hold_b_skip_cutscene ? "true" : "false"},
         {"pause_modern", s.pause_modern ? "true" : "false"},
