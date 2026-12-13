@@ -200,10 +200,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     unsigned* a = m.anisotropy;
     static const int kVals[] = {0, 2, 1, 6, 8, 12, 16};  // menu order; 1 = the game's own (4x on stage floors)
     gfx.opts.push_back({T("Filtrado anisotrópico"),
-                        T("Nitidez del suelo y las paredes vistos en ángulo, a lo lejos. No: sin filtrado anisotrópico. "
-                        "Original (4x): el de la consola, solo en el suelo de los niveles. De 2x a 16x se aplica a todo "
-                        "el escenario y da mipmaps a las texturas que no los traen. Necesita el filtrado de texturas "
-                        "suave."),
+                        T("Hace que el suelo y las paredes se vean nítidos a lo lejos y al mirarlos de lado, en vez de borrosos. No: desactivado. Original (4x): como en la consola, que solo lo usa en el suelo de las fases. 2x a 16x: en todo el escenario; cuanto más alto, más nítido (16x apenas cuesta en una gráfica actual). Con Filtrado de texturas en Original, 2x a 16x funcionan como Original."),
                         Kind::Choice,
                         [a] {
                           for (int i = 0; i < 7; ++i)
