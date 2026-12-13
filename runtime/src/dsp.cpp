@@ -187,14 +187,26 @@ struct VoiceTail {
 };
 std::unordered_map<uint32_t, VoiceTail> g_tails;
 uint32_t g_depop_frame = 0;
-void AddTail(int32_t l, int32_t r) {
+struct Fade {
+    int32_t l, r, left;  // value fading to zero, samples still to go
+};
+std::vector<Fade> g_fades;
+constexpr int32_t kFadeLen = kAxFrame;  // 5 ms
+// Mixes fades into samples [from, kAxFrame) of this frame; a fade cut at the frame end goes on next frame.
+void MixFades(int from, std::vector<Fade>& fades) {
+    for (Fade& f : fades)
+        for (int i = from; i < kAxFrame && f.left > 0; i++, f.left--) {
+            g_mix_l[i] += f.l * f.left / kFadeLen;
+            g_mix_r[i] += f.r * f.left / kFadeLen;
+        }
+}
+void AddTail(int32_t l, int32_t r, int from = 0) {
     if (!(l | r))
         return;
-    for (int i = 0; i < kAxFrame; i++) {
-        const int32_t k = kAxFrame - i;
-        g_mix_l[i] += l * k / kAxFrame;
-        g_mix_r[i] += r * k / kAxFrame;
-    }
+    std::vector<Fade> one{{l, r, kFadeLen}};
+    MixFades(from, one);
+    if (one[0].left > 0)
+        g_fades.push_back(one[0]);
 }
 
 void ProcessVoice(const Voice& v) {
@@ -281,8 +293,11 @@ void ProcessVoice(const Voice& v) {
             for (int k = 0; k < 4; k++)
                 v.W16(kAuxVol[k], (uint16_t)aux_vol[k]);
             ApplyUpdates(v, (uint32_t)i / 32, &upd);
-            if (v.R16(pb::kState) != 1)
+            if (v.R16(pb::kState) != 1) {
+                AddTail(out_l, out_r, i);  // stopped mid-frame: fade from here
+                out_l = out_r = 0;
                 break;
+            }
             load();
             ctrl = v.R16(pb::kMixerCtrl);
             vol_l = v.R16(pb::kVolL);
@@ -340,6 +355,14 @@ void ProcessVoice(const Voice& v) {
 
 void ProcessPbList(uint32_t addr) {
     ++g_depop_frame;
+    {  // fades still going from earlier frames
+        std::vector<Fade> carry;
+        carry.swap(g_fades);
+        MixFades(0, carry);
+        for (const Fade& f : carry)
+            if (f.left > 0)
+                g_fades.push_back(f);
+    }
     for (int guard = 0; addr && guard < 256; guard++) {
         if (!GuestPtr(addr, 0xC0))
             break;
