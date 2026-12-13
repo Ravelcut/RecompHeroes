@@ -1,6 +1,7 @@
 // Cutscene / video / credits skip ("Otros" > Comodidad, all off = the original game). From PR #17 (Ravelcut).
-// - hold_b_skip_cutscene: holding the game's Back (GameCube B; B / Circle with menu_east_back) ~0.8 s
-//   ends an in-stage event.
+// - hold_b_skip_cutscene: holding Back (GameCube B or X: B / Circle / Square / X, keyboard Back) ~0.8 s
+//   ends an in-stage event (all 42 story events, intros and boss endings; the CGI videos are movies).
+//   While held, the PC menu's Back icon in a filling ring at the bottom right (aurora pc_menu.cpp).
 // - skip_ending_credits: START skips the ending videos and the staff roll.
 #include <algorithm>
 #include <cstdint>
@@ -9,6 +10,8 @@
 #include "runtime.h"
 
 extern "C" bool aurora_pcmenu_is_open();
+extern "C" void aurora_skiphold_set(float progress, bool held);
+extern "C" double aurora_burst_elapsed();  // tests: the SH_BURST clock  // aurora pc_menu.cpp: Back icon + ring
 namespace sh {
 namespace {
 
@@ -108,16 +111,24 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
     }
     if (!g_settings.hold_b_skip_cutscene || !StageLoaded()) {
         in_event = false, hold = 0;
+        aurora_skiphold_set(0.f, false);
         return;
     }
     const uint32_t ev = Read32(kEventMgr);
     const bool now = IsGuestRam(ev, 0xFC0u) && Read32(ev + 0x34u) != 0u && int32_t(Read32(ev + 0x28u)) >= 0;
     if (!now) {
         in_event = false, hold = 0;
+        aurora_skiphold_set(0.f, false);
         return;
     }
     if (!in_event)
         in_event = true, hold = 0, cooldown = 15u;
+        uint32_t mask = 0;
+        for (uint32_t i = 0; i < 16u; ++i)
+            mask |= Read32(ev + 0xE70u + i * 0x14u) != 0u ? 1u << i : 0u;
+        Log("cutscene_skip: event %d (scene %u, frame %u/%u, scenes %04X) at %.2f s", int32_t(Read32(ev + 0x28u)),
+            Read32(ev + 0x2Cu), Read32(ev + 0x30u), Read32(ev + 0x40u), mask, aurora_burst_elapsed());
+    }
     if (cooldown > 0u)
         --cooldown;
     // The game's Back: GameCube B, or B / Circle (GameCube X in a stage) with menu_east_back.
@@ -129,6 +140,7 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
         down = (pad & 0x0200u) != 0u;  // the keyboard's Back key
     const bool held = !aurora_pcmenu_is_open() && cooldown == 0u && down;
     hold = held ? hold + 1 : std::max(0, hold - 3);
+    aurora_skiphold_set(std::min(1.f, float(hold) / kHoldFrames), held);
     if (hold >= kHoldFrames) {
         hold = 0;
         cooldown = 30u;

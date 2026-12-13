@@ -1228,6 +1228,42 @@ float rich_w(const std::string& line, float k);
 void rich_text(ImDrawList* dl, ImVec2 p, float k, ImU32 col, const std::string& line);
 std::vector<std::string> rich_wrap(const char* s, float k, float maxw);
 
+// Hold Back to skip an in-stage cutscene (runtime cutscene_skip.cpp, hold_b_skip): the Back icon of
+// the PC menu at the bottom right of the picture, in a ring that fills with the hold; fades in while
+// held and out once released.
+std::atomic<float> g_skipProgress{0.f};
+std::atomic<bool> g_skipHeld{false};
+void skip_hold_frame(const AuroraRecompMenu& m, ImDrawList* dl, ImVec2 ds) {
+  static float alpha = 0.f, shown = 0.f;
+  const bool held = g_skipHeld.load();
+  const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.f, 0.1f);
+  alpha = std::clamp(alpha + (held ? dt / 0.12f : -dt / 0.25f), 0.f, 1.f);
+  if (held || alpha <= 0.f)
+    shown = clamp01(g_skipProgress.load());  // fading out: the ring stays as it was
+  // Last device used (the open menu tracks it itself): its Back is the one shown.
+  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_ReservedForModCtrl; ++k)
+    if ((k < ImGuiKey_MouseLeft || k > ImGuiKey_MouseWheelY) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false))
+      g_pad = k >= ImGuiKey_GamepadStart && k <= ImGuiKey_GamepadRStickDown;
+  if (alpha <= 0.f)
+    return;
+  const Layout L = make_layout(m, ds);
+  const float s = L.s, a = ease_out(alpha);
+  const float R = 36.f * s, th = 5.f * s, ih = 40.f * s;
+  const ImVec2 c(L.pic1.x - 72.f * s, L.pic1.y - 72.f * s);
+  g_eastBack = m.menu_east_back != nullptr && *m.menu_east_back;
+  const int style = prompt_style(m);
+  dl->AddCircleFilled(c, R + th * 0.5f, rgba(0, 0, 10, 0.45f * a), 48);
+  dl->AddCircle(c, R, rgba(255, 255, 255, 0.25f * a), 48, th);
+  if (shown > 0.f) {
+    const float a0 = -1.5707964f;
+    dl->PathArcTo(c, R, a0, a0 + shown * 6.2831853f, std::max(8, static_cast<int>(48 * shown)));
+    dl->PathStroke(rgba(90, 190, 255, a), ImDrawFlags_None, th);
+  }
+  const float iw = btn_img(dl, style, 3, c, ih, a, true);  // a wide key cap (Esc) shrinks to fit the ring
+  if (iw <= 0.f || btn_img(dl, style, 3, c, iw > 1.5f * R ? ih * 1.5f * R / iw : ih, a) <= 0.f)
+    face_icon(dl, c, 18.f * s, style, false, rgba(255, 255, 255, a), 2.5f * s);
+}
+
 #include "pc_menu_coop.inc"
 #include "pc_menu_controls.inc"
 #include "pc_menu_rich.inc"
@@ -1382,6 +1418,9 @@ void draw(const AuroraRecompMenu* mp) {
   if (g_open)
     g_quitRequest = false;  // the PC menu is up: no quit dialog behind it
   if (!g_open) {
+    skip_hold_frame(m, dl, ds);
+    if (quit_frame(m, dl, ds, now))  // Back on the title: "Quit the game?" (pc_menu_quit.inc)
+      return;
     toast(1.f);
     // 2P mode list: who is who, and the Co-op settings on the east button.
     coop_panel(dl, m, ds, now);
@@ -2116,6 +2155,10 @@ bool aurora_coop_take_assign(int32_t* p1, int32_t* p2) {
 }
 bool aurora_coop_menu_open() { return aurora::pcmenu::g_coopMenu.load(); }
 bool aurora_pcmenu_is_open() { return aurora::pcmenu::g_open; }
+void aurora_skiphold_set(float progress, bool held) {
+  aurora::pcmenu::g_skipProgress = progress;
+  aurora::pcmenu::g_skipHeld = held;
+}
 // The blurred game frame behind the menu taken again (runtime: the menu screen under it was
 // reloaded in another language). Any thread.
 void aurora_pcmenu_retake_backdrop() { aurora::pcmenu::g_capRetake = true; }
