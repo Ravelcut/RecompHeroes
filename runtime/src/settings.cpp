@@ -79,7 +79,7 @@ struct AuroraRecompMenu {
     bool* main_menu_exit;
     bool* menu_east_back;
     bool* hold_b_skip_cutscene;
-    bool* cutscene_skip_prompt;
+    bool* pause_modern;
     bool* skip_ending_credits;
     bool* nitpick_team_blast_homing;
 };
@@ -213,13 +213,13 @@ const char kDefaultIni[] =
     "skip_intro = false\n"
     "; main_menu_exit: boton SALIR en el menu principal (pregunta y cierra el juego)\n"
     "main_menu_exit = true\n"
-    "; menu_east_back: mandos Xbox/PS: B / Circulo = atras en los menus, START/Atras cierran la pausa\n"
+    "; menu_east_back: mandos Xbox/PS: B / Circulo = atras en los menus\n"
     "menu_east_back = false\n"
-    "; hold_b_skip: mantener B (Xbox/GC) o Circulo (PS) para saltar cinematicas\n"
+    "; pause_modern: en la pausa, A elige y START / Atras la cierran\n"
+    "pause_modern = false\n"
+    "; hold_b_skip: mantener Atras salta las cinematicas de las fases\n"
     "hold_b_skip = false\n"
-    "; cutscene_skip_prompt: aviso de saltar en pantalla durante las cinematicas\n"
-    "cutscene_skip_prompt = false\n"
-    "; skip_ending_credits: permite saltar los videos finales y los creditos\n"
+    "; skip_ending_credits: START salta los videos finales y los creditos\n"
     "skip_ending_credits = false\n"
     "; nitpick_team_blast_homing: el Homing Attack puede fijar las capsulas de Team Blast\n"
     "nitpick_team_blast_homing = false\n"
@@ -419,8 +419,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.menu_east_back = ParseBool(it->second);
     if (auto it = kv.find("hold_b_skip"); it != kv.end())
         s.hold_b_skip_cutscene = ParseBool(it->second);
-    if (auto it = kv.find("cutscene_skip_prompt"); it != kv.end())
-        s.cutscene_skip_prompt = ParseBool(it->second);
+    if (auto it = kv.find("pause_modern"); it != kv.end())
+        s.pause_modern = ParseBool(it->second);
     if (auto it = kv.find("skip_ending_credits"); it != kv.end())
         s.skip_ending_credits = ParseBool(it->second);
     if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
@@ -543,7 +543,7 @@ void SettingsSave() {
         {"main_menu_exit", s.main_menu_exit ? "true" : "false"},
         {"menu_east_back", s.menu_east_back ? "true" : "false"},
         {"hold_b_skip", s.hold_b_skip_cutscene ? "true" : "false"},
-        {"cutscene_skip_prompt", s.cutscene_skip_prompt ? "true" : "false"},
+        {"pause_modern", s.pause_modern ? "true" : "false"},
         {"skip_ending_credits", s.skip_ending_credits ? "true" : "false"},
         {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
         {"menu_keep_bgm", s.menu_keep_bgm ? "true" : "false"},

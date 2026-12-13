@@ -38,6 +38,7 @@ std::string g_status;
 std::atomic<bool> g_optionsScreen{false};
 bool g_open = false;
 int g_cat = 0, g_row = 0;
+int g_otherSub = -1, g_otherRow = 0;  // Otros: the section open (-1 the list) and its row in the list
 // Menu sounds asked for this frame (1 cursor, 2 decide, 4 back): the game plays them from its own
 // frame (pause_options.cpp / options_hex.cpp take them with aurora_pcmenu_take_sounds).
 std::atomic<uint32_t> g_sounds{0};
@@ -380,7 +381,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     cats.push_back(std::move(lang));
   }
 
-  // Nitpicks: quirks of the original game, smoothed only on request (all off = the console game).
+  // Otros: changes to the original game, all off by default (= the console game), in three sections
+  // (g_otherSub: -1 the section list, else the one open; Back returns to the list).
   if (m.nitpick_team_select != nullptr) {
     Category nit{T("Otros"), "sec_other", {}};
     auto add = [](std::vector<Opt>& v, bool* b, const char* label, const char* desc) {
@@ -404,13 +406,15 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     add(better, m.menu_keep_bgm, T("Música en Opciones y Archivos de guardado"),
         T("En la versión de GameCube, la música se corta al entrar en Opciones y en Archivos de guardado. Activado: suena la música de esos menús (SNG_SYS4), como en la versión de PC del juego. Desactivado: como el juego original de GameCube."));
     add(comfort, m.skip_intro, T("Saltar logos de la intro"),
-        T("Al arrancar el juego, se saltan los logos del principio (SEGA, Sonic Team y demás) y entra directo a la pantalla de título (PULSA START) y ajusta también la entrada de la música. Desactivado: como el juego original, con todos los logos."));
+        T("Al arrancar el juego, se saltan los logos del principio (SEGA, Sonic Team y demás) y entra directo a la pantalla de título (PULSA START), con su música. Desactivado: como el juego original, con todos los logos."));
+    add(comfort, m.main_menu_exit, T("Botón SALIR en el menú principal"),
+        T("Añade una tarjeta SALIR debajo de las cuatro del menú principal. Al elegirla, pregunta si quieres salir y cierra el juego. Desactivado: como el juego original, sin esa tarjeta (puedes salir desde la pantalla de título con [BACK] o cerrando la ventana)."));
     add(comfort, m.menu_east_back, T("Atrás con [EAST]"),
-        T("Solo mandos. En el juego original, atrás en los menús es [WEST], porque ahí cae el botón B del mando de GameCube. Activado: atrás es [EAST], como en casi todos los juegos actuales. Desactivado: como el juego original."));
-    add(comfort, m.pause_modern, T("Controlar la pausa con [GA] en vez de [START]"),
-        T("En la pausa del juego original se elige con [START]. Activado: [GA] elige la opción marcada, y [START] o [BACK] cierran el menú. Desactivado: como el juego original."));
+        T("Solo mandos de Xbox y PlayStation. En el juego original, atrás en los menús es [WEST], porque ahí cae el botón B del mando de GameCube. Activado: atrás es [EAST], como en casi todos los juegos actuales. Desactivado: como el juego original."));
+    add(comfort, m.pause_modern, T("Pausa con [A] y [START]"),
+        T("En la pausa del juego original se elige con [START]. Activado: [A] elige la opción marcada, y [START] o [BACK] cierran la pausa y vuelves a jugar. Desactivado: como el juego original."));
     add(comfort, m.hold_b_skip_cutscene, T("[BACK] para saltar cinemáticas"),
-        T("En las cinemáticas hechas con el motor del juego, mantener [BACK] salta la escena. Desactivado: como el juego original."));
+        T("En las cinemáticas hechas con el motor del juego (las de la historia, dentro de las fases), mantener [BACK] casi un segundo salta al final de la escena. Los vídeos ya se saltan con [START] en el juego original. Desactivado: como el juego original."));
     add(comfort, m.skip_ending_credits, T("[START] para saltar créditos"),
         T("En el juego original, los vídeos del final de cada historia y los créditos no se pueden saltar. Activado: [START] los salta y pasa directo a guardar la partida. Desactivado: como el juego original."));
     struct Section {
@@ -431,6 +435,9 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
       for (int i = 0; i < kSecs; ++i)
         if (!secs[i].opts->empty())
           nit.opts.push_back({secs[i].name, secs[i].desc, Kind::Button, [] { return 0; }, [](int) {}, {}, 10 + i, 0, 1});
+      if (!nit.opts.empty())
+        nit.opts.front().box = T("Cambios al juego original, todos desactivados por defecto: el juego tal cual es en "
+                                 "la consola.");
     }
     cats.push_back(std::move(nit));
   }
@@ -1207,6 +1214,7 @@ void test_keys(double now) {
 }
 
 int g_promptStyle = 0;  // prompt_style() of this frame (help text icons)
+bool g_eastBack = false;  // menu_east_back on ([BACK] = B / Circle on Xbox / PS)
 float rich_w(const std::string& line, float k);
 void rich_text(ImDrawList* dl, ImVec2 p, float k, ImU32 col, const std::string& line);
 std::vector<std::string> rich_wrap(const char* s, float k, float maxw);
@@ -1499,6 +1507,7 @@ void draw(const AuroraRecompMenu* mp) {
     snd(1);
     g_cat = wrap_cat(g_catTarget);
     g_row = 0;
+    g_otherSub = -1;
     g_scroll = g_scrollTarget = g_selY = 0.f;
   };
   auto change_row = [&](Opt& o, int dir) {
@@ -1919,20 +1928,17 @@ void draw(const AuroraRecompMenu* mp) {
       // Name: up to two lines; longer (mod folder names) gets smaller.
       {
         float k = kName;
-        std::vector<std::string> lines = wrap(opt.label, k, L.nameW * s);
+        std::vector<std::string> lines = rich_wrap(opt.label, k, L.nameW * s);
         while (lines.size() > 2 && k > kName * 0.66f) {
           k *= 0.92f;
-          lines = wrap(opt.label, k, L.nameW * s);
+          lines = rich_wrap(opt.label, k, L.nameW * s);
         }
         const float lh = line_h(k);
         const int nl = std::min<int>(2, static_cast<int>(lines.size()));
         float y = P(0, cy).y - lh * (nl - 1) * 0.5f - mid_off(k);
         for (int l = 0; l < nl; ++l, y += lh) {
           const ImVec2 tp(P(L.nameX + slide, 0).x, y);
-          if (sel)
-            text_ol(dl, tp, k, rgba(255, 255, 255, a), lines[l].c_str(), rgba(255, 205, 40, a));
-          else
-            text(dl, tp, k, rgba(255, 255, 255, a), lines[l].c_str());
+          rich_line(dl, tp, k, rgba(255, 255, 255, a), lines[l], false, sel ? rgba(255, 205, 40, a) : 0u);
         }
       }
       // Value.

@@ -548,7 +548,6 @@ bool begin_frame() noexcept {
     bg->AddRectFilled(ImVec2(0.f, 0.f), ImVec2(bw, ds.y), IM_COL32(0, 0, 0, 255));
     bg->AddRectFilled(ImVec2(ds.x - bw, 0.f), ImVec2(ds.x, ds.y), IM_COL32(0, 0, 0, 255));
   }
-  cutscene_prompt::draw();
   if (g_fpsOverlay) {
     // FPS counter, top-left corner.
     char text[32];

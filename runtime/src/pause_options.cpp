@@ -585,7 +585,7 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
     if (busy || g_cur.swallow > 0) {
         if (g_cur.swallow > 0)
             --g_cur.swallow;
-        sh::Write32(pad + 0x50u, sh::Read32(pad + 0x50u) & ~(sh::MenuEastIsBackForPort(port) ? kStart | kA | kB | kX : kStart));
+        sh::Write32(pad + 0x50u, sh::Read32(pad + 0x50u) & ~(sh::g_settings.pause_modern ? kStart | kA | kB | kX : kStart));
     } else {
         const int before = g_cur.sel;
         if (Dir(ctx, base, pad + 0x48u, kDown)) {
@@ -604,9 +604,9 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
         if (g_cur.sel != before)
             PlaySe(ctx, base, kSeCursor);
         const uint32_t pressed = sh::Read32(pad + 0x50u);
-        const bool east = sh::MenuEastIsBackForPort(port);  // menu_east_back: START / Back close, A confirms
-        const uint32_t kBack = east ? kX : kB;
-        if (!east) {
+        const bool modern = sh::g_settings.pause_modern;  // pause_modern: A chooses, START / Back close
+        const uint32_t kBack = sh::MenuEastIsBackForPort(port) ? kX : kB;
+        if (!modern) {
             if (g_cur.sel == 2 && (pressed & kStart) != 0u) {
                 // Options: the game must not see this START (its cursor is on Quit).
                 sh::Write32(pad + 0x50u, pressed & ~kStart);

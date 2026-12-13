@@ -2,7 +2,8 @@
 // The notes and descriptions name buttons and keys as tokens, drawn as the art of the controller or
 // keyboard in use (g_promptStyle), never as letters: [A] confirm (Enter on the keyboard), [L] / [R]
 // rotate the camera (as bound now in Controles), [START], [NORTH] (north face button, Supr on the
-// keyboard), and keyboard-only keys [ESC] [DEL] [TAB] [ENTER] [F11] [ALT].
+// keyboard), [BACK] (the game's Back, as bound now), [EAST] / [WEST] (Xbox / PS face buttons), and
+// keyboard-only keys [ESC] [DEL] [TAB] [ENTER] [F11] [ALT]. Option names take them too.
 
 float help_icon(ImDrawList* dl, const std::string& t, ImVec2 c, float h, float a, bool measure) {
   const int st = g_promptStyle;
@@ -23,8 +24,20 @@ float help_icon(ImDrawList* dl, const std::string& t, ImVec2 c, float h, float a
     return st == 0 ? ctl::key_icon(dl, ctl::g_key[i], c, h, a, measure)
                    : ctl::pad_icon(dl, st, ctl::g_pad[i], c, h, a, measure);
   }
-  if (t == "START")
-    return ctl::pad_icon(dl, pst, SDL_GAMEPAD_BUTTON_START, c, h, a, measure);
+  if (t == "START") {
+    if (st != 0)  // the PlayStation OPTIONS pill is tall and thin: bigger, or its name cannot be read
+      return ctl::pad_icon(dl, st, SDL_GAMEPAD_BUTTON_START, c, st == 3 ? h * 1.45f : h, a, measure);
+    const int k = ctl::g_key[7];  // ctl::kActions "start"
+    return k == SDL_SCANCODE_RETURN ? kb_art("btn_kb_enter", k) : ctl::key_icon(dl, k, c, h, a, measure);
+  }
+  if (t == "BACK") {  // the game's Back (GameCube B; B / Circle with "Atrás con B / Círculo")
+    if (st == 0)
+      return ctl::key_icon(dl, ctl::g_key[1], c, h, a, measure);
+    return ctl::pad_icon(dl, st, ctl::g_pad[st >= 2 && g_eastBack ? 2 : 1], c, h, a, measure);
+  }
+  if (t == "EAST" || t == "WEST")  // Xbox / PlayStation face buttons (GameCube and keyboard: Xbox art)
+    return ctl::pad_icon(dl, st >= 2 ? st : 2, t == "EAST" ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_WEST, c, h,
+                         a, measure);
   if (t == "ESC")
     return kb_art("btn_kb_esc", SDL_SCANCODE_ESCAPE);
   if (t == "ENTER")
@@ -57,7 +70,7 @@ size_t help_token(const char* s, std::string* name) {
 float rich_icon_h(float k) { return line_h(k) * 1.0f; }
 
 // Draws (or measures) one line: text runs and icons, the icons centred on the text. Returns its width.
-float rich_line(ImDrawList* dl, ImVec2 p, float k, ImU32 col, const std::string& line, bool measure) {
+float rich_line(ImDrawList* dl, ImVec2 p, float k, ImU32 col, const std::string& line, bool measure, ImU32 outline = 0) {
   const float a = static_cast<float>((col >> IM_COL32_A_SHIFT) & 0xFF) / 255.f;
   const float h = rich_icon_h(k), cy = p.y + mid_off(k);
   float x = p.x;
@@ -65,8 +78,12 @@ float rich_line(ImDrawList* dl, ImVec2 p, float k, ImU32 col, const std::string&
   auto flush = [&] {
     if (run.empty())
       return;
-    if (!measure)
-      text(dl, ImVec2(x, p.y), k, col, run.c_str());
+    if (!measure) {
+      if (outline != 0)
+        text_ol(dl, ImVec2(x, p.y), k, col, run.c_str(), outline);
+      else
+        text(dl, ImVec2(x, p.y), k, col, run.c_str());
+    }
     x += text_w(run.c_str(), k);
     run.clear();
   };

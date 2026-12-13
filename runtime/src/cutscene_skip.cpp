@@ -1,7 +1,7 @@
-// Cutscene / video / credits skip ("Otros", all off = the original game). Based on PR #17 (Ravelcut).
-// - hold_b_skip_cutscene: holding B (Xbox / GameCube) or Circle (PS) ~0.8 s ends an in-engine event.
+// Cutscene / video / credits skip ("Otros" > Comodidad, all off = the original game). From PR #17 (Ravelcut).
+// - hold_b_skip_cutscene: holding the game's Back (GameCube B; B / Circle with menu_east_back) ~0.8 s
+//   ends an in-stage event.
 // - skip_ending_credits: START skips the ending videos and the staff roll.
-// - cutscene_skip_prompt: the button on screen (aurora cutscene_prompt.cpp).
 #include <algorithm>
 #include <cstdint>
 
@@ -9,18 +9,6 @@
 #include "runtime.h"
 
 extern "C" bool aurora_pcmenu_is_open();
-extern "C" {
-struct AuroraCutsceneSkipState {
-    bool visible;
-    bool hold_mode;
-    float progress;
-    int32_t style;
-    bool is_credits;
-    int32_t lang;
-};
-void aurora_set_cutscene_skip_state(const AuroraCutsceneSkipState* state);
-}
-
 namespace sh {
 namespace {
 
@@ -56,17 +44,6 @@ void SkipActiveEvent(uint32_t ev) {
     }
 }
 
-void Publish(bool visible, bool hold, int frames, bool credits) {
-    AuroraCutsceneSkipState st{};
-    st.visible = visible && g_settings.cutscene_skip_prompt;
-    st.hold_mode = hold;
-    st.progress = hold ? std::clamp(float(frames) / float(kHoldFrames), 0.f, 1.f) : 0.f;
-    st.style = ActiveButtonStyle(Port());
-    st.is_credits = credits;
-    st.lang = std::clamp(g_settings.language, 0, 4);
-    aurora_set_cutscene_skip_state(&st);
-}
-
 // Ending videos and staff roll (movie REL, section 17/7 + 0x20: the ending controller).
 void MovieFrame(PPCContext& ctx, uint8_t* base) {
     static bool was_movie = false, credits_pending = false;
@@ -80,7 +57,6 @@ void MovieFrame(PPCContext& ctx, uint8_t* base) {
         --cooldown;
     const uint32_t pressed = cooldown == 0u ? Pressed() : 0u;
     const uint32_t ctl = g_rel_sec[17][7] + 0x20u;
-    bool on = false, credits = false;
     if (IsRamAddr(ctl)) {
         const uint32_t mwply = Read32(ctl), state = Read32(ctl + 4u), in_credits = Read32(ctl + 0x14u);
         const uint32_t movie = Read32(kMovie + 4u);
@@ -88,18 +64,13 @@ void MovieFrame(PPCContext& ctx, uint8_t* base) {
         const uint32_t ms_mode = IsRamAddr(ms) ? Read32(ms + 0x38u) : 0u;
         const bool ending_fmv = state == 0u && in_credits == 0u && mwply != 0u && ms_mode == 5u && movie < 29u &&
                                 Read32(0x8028CC38u + movie * 0x18u + 0x14u) != 0u;
-        const bool normal_fmv = state == 0u && in_credits == 0u && mwply != 0u && !ending_fmv;
-        if (normal_fmv) {
-            on = true;  // the game's own START skip: only the prompt
-        } else if (g_settings.skip_ending_credits && ending_fmv) {
-            on = true;
+        if (ending_fmv) {
             if ((pressed & kStart) != 0u) {
                 Write32(ctl + 0x24u, 0u);
                 cooldown = 20u;
                 Log("cutscene_skip: ending video %u skipped", movie);
             }
-        } else if (g_settings.skip_ending_credits && state == 0u && in_credits != 0u) {
-            on = credits = true;
+        } else if (state == 0u && in_credits != 0u) {
             if ((pressed & (kStart | kAB)) != 0u) {
                 Write32(kMovie + 4u, 0x18u);
                 Write32(ctl + 0x24u, 0u);
@@ -107,8 +78,7 @@ void MovieFrame(PPCContext& ctx, uint8_t* base) {
                 cooldown = 15u;
                 Log("cutscene_skip: staff roll skipped");
             }
-        } else if (g_settings.skip_ending_credits && state == 3u) {
-            on = credits = true;
+        } else if (state == 3u) {
             if (credits_pending || (pressed & (kStart | kAB)) != 0u) {
                 credits_pending = false;
                 const uint32_t staff = g_rel_sec[17][7] + 0x68u;
@@ -123,7 +93,6 @@ void MovieFrame(PPCContext& ctx, uint8_t* base) {
             }
         }
     }
-    Publish(on, false, 0, credits);
 }
 
 }  // namespace
@@ -132,60 +101,40 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
     static bool in_event = false;
     static int hold = 0;
     static unsigned cooldown = 0;
-    const bool any = g_settings.hold_b_skip_cutscene || g_settings.cutscene_skip_prompt || g_settings.skip_ending_credits;
-    static bool shown = false;
-    if (!any) {
-        if (shown)
-            Publish(false, false, 0, false), shown = false;
-        return;
-    }
-    shown = true;
-    if (MovieLoaded() && g_rel_sec[17][7] != 0u) {
+    if (g_settings.skip_ending_credits && MovieLoaded() && g_rel_sec[17][7] != 0u) {
         in_event = false, hold = 0;
         MovieFrame(ctx, base);
         return;
     }
-    if (!StageLoaded()) {
+    if (!g_settings.hold_b_skip_cutscene || !StageLoaded()) {
         in_event = false, hold = 0;
-        Publish(false, false, 0, false);
         return;
     }
     const uint32_t ev = Read32(kEventMgr);
     const bool now = IsRamAddr(ev, 0xFC0u) && Read32(ev + 0x34u) != 0u && int32_t(Read32(ev + 0x28u)) >= 0;
     if (!now) {
         in_event = false, hold = 0;
-        Publish(false, false, 0, false);
         return;
     }
     if (!in_event)
         in_event = true, hold = 0, cooldown = 15u;
     if (cooldown > 0u)
         --cooldown;
-    if (!g_settings.hold_b_skip_cutscene) {
-        hold = 0;
-        if (cooldown == 0u && (Pressed() & kStart) != 0u) {
-            cooldown = 30u;
-            SkipActiveEvent(ev);
-            Log("cutscene_skip: event %d skipped (START)", int32_t(Read32(ev + 0x28u)));
-        }
-        Publish(true, false, 0, false);
-        return;
-    }
+    // The game's Back: GameCube B, or B / Circle (GameCube X in a stage) with menu_east_back.
     const uint32_t port = Port();
-    const uint16_t b = ActiveButtonStyle(port) >= 2 ? 0x0400u : 0x0200u;  // Xbox/PS east sits on GC X
+    const uint16_t back = MenuEastIsBackForPort(port) ? 0x0400u : 0x0200u;
     const uint16_t pad = HostPadButtons(port);
-    bool down = (pad & b) != 0u;
+    bool down = (pad & back) != 0u;
     if (!down && port == uint32_t(KeyboardPort()))
-        down = (pad & 0x0200u) != 0u;
+        down = (pad & 0x0200u) != 0u;  // the keyboard's Back key
     const bool held = !aurora_pcmenu_is_open() && cooldown == 0u && down;
     hold = held ? hold + 1 : std::max(0, hold - 3);
     if (hold >= kHoldFrames) {
         hold = 0;
         cooldown = 30u;
         SkipActiveEvent(ev);
-        Log("cutscene_skip: event %d skipped (hold B)", int32_t(Read32(ev + 0x28u)));
+        Log("cutscene_skip: event %d skipped (hold Back)", int32_t(Read32(ev + 0x28u)));
     }
-    Publish(true, true, hold, false);
 }
 
 }  // namespace sh

@@ -188,8 +188,8 @@ struct Settings {
     bool skip_intro = false;           // boot to the main menu
     bool main_menu_exit = true;        // EXIT card in the main menu
     bool menu_east_back = false;       // Xbox B / PS Circle = Back in menus (button_icons.cpp)
-    bool hold_b_skip_cutscene = false;  // hold B / Circle skips cutscenes (cutscene_skip.cpp)
-    bool cutscene_skip_prompt = false;  // on-screen skip button during cutscenes
+    bool hold_b_skip_cutscene = false;  // holding Back skips in-stage cutscenes (cutscene_skip.cpp)
+    bool pause_modern = false;          // pause menu: A chooses, START / Back close it
     bool skip_ending_credits = false;   // START skips the ending videos and credits
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
     bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)
