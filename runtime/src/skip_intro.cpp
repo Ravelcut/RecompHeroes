@@ -9,6 +9,9 @@
 #include "ppc_recomp_shared.h"
 #include "runtime.h"
 
+extern "C" void aurora_quitdlg_set_query(int (*query)());       // pc_menu_quit.inc
+extern "C" void aurora_quitdlg_set_east_query(int (*query)());  // pc_menu_quit.inc
+
 namespace sh {
 namespace {
 constexpr uint32_t kMem1 = 0x80000000u;
@@ -198,6 +201,9 @@ int TitleQuitPhase() {
 
 void SkipIntroFrame(PPCContext& ctx, uint8_t* base) {
     static const bool log = std::getenv("SH_TITLE_LOG") != nullptr;
+    static const bool registered = (aurora_quitdlg_set_query(&TitleQuitPhase),
+                                    aurora_quitdlg_set_east_query([]() -> int { return MenuEastIsBackForPort(0) ? 1 : 0; }), true);
+    (void)registered;
     g_buttons = 0;
     static const bool wanted = Wanted();  // decided at boot: turning the option on later does nothing
     const bool drive = !g_done && wanted;

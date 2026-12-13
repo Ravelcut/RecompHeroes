@@ -2120,6 +2120,8 @@ void aurora_pcmenu_set_status(const char* text) {
 void aurora_pcmenu_set_assets(const AuroraMenuAssets* assets) { aurora::pcmenu::g_assets = assets; }
 // Quit dialog (pc_menu_quit.inc): where the game is on a Back press (runtime skip_intro.cpp).
 void aurora_quitdlg_set_query(int (*query)()) { aurora::pcmenu::g_quitQuery = query; }
+// Quit dialog: whether East (B / Circle) is the pad's Back button (runtime button_icons.cpp).
+void aurora_quitdlg_set_east_query(int (*query)()) { aurora::pcmenu::g_quitEastQuery = query; }
 // Opens the quit dialog on the next frame, as Back on the title does (any thread).
 void aurora_quitdlg_request_open() { aurora::pcmenu::g_quitRequest = true; }
 // While the menu is up (not fading out): the game's 2D is not drawn in stages (runtime, gxcore).
