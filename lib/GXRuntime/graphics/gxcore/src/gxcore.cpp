@@ -1996,10 +1996,15 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           float x0, x1, y0, y1;
         };
         static std::vector<AnchorRect> s_anchor_prev, s_anchor_cur;
+        // Textures of side HUD anchored in the top / bottom bands (counter digits): a score popup
+        // using them low in the stack is HUD too, not a centred title (issue #30).
+        static std::vector<std::uint32_t> s_side_tex_prev, s_side_tex_cur;
         static std::uint32_t s_anchor_frame = ~0u;
         if (s_anchor_frame != g_hud_frame) {
           s_anchor_prev.swap(s_anchor_cur);
           s_anchor_cur.clear();
+          s_side_tex_prev.swap(s_side_tex_cur);
+          s_side_tex_cur.clear();
           s_anchor_frame = g_hud_frame;
         }
         const float center_y = 0.5f * (ndcy_min + ndcy_max);
@@ -2008,6 +2013,12 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
             for (const AnchorRect& r : *v)
               if (center > r.x0 && center < r.x1 && center_y > r.y0 && center_y < r.y1)
                 return true;
+          return false;
+        };
+        const auto side_hud_tex = [&]() {
+          for (const auto* v : {&s_side_tex_prev, &s_side_tex_cur})
+            if (std::find(v->begin(), v->end(), draw.texture.address) != v->end())
+              return true;
           return false;
         };
         if (g_hud_widescreen && !touches) {
@@ -2048,7 +2059,7 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           // same extents twice) and their side letters and effects were anchored to the window
           // edges, then jumped. HUD anchored to the sides stays in the top and bottom bands.
           if (std::fabs(ndcy_min + ndcy_max) < 0.5f && ndcy_max - ndcy_min < 0.8f && ndc_max - ndc_min < 0.8f &&
-              !over_anchor())
+              !over_anchor() && !side_hud_tex())
             text_line = true;
         }
         // Results screen (MISSION CLEAR): big translucent panels on both halves of the 4:3 area.
@@ -2146,6 +2157,9 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           x_shift = center < 0.f ? -(edge - xs) : edge - xs;
           if (s_anchor_cur.size() < 256u)
             s_anchor_cur.push_back({ndc_min, ndc_max, ndcy_min, ndcy_max});
+          if (std::fabs(ndcy_min + ndcy_max) >= 0.5f && draw.texture.address != 0u && s_side_tex_cur.size() < 64u &&
+              std::find(s_side_tex_cur.begin(), s_side_tex_cur.end(), draw.texture.address) == s_side_tex_cur.end())
+            s_side_tex_cur.push_back(draw.texture.address);
         } else {
           float a = xs, b = 0.f;
           wide_2d_map(xs, ndc_min, ndc_max, &a, &b);
