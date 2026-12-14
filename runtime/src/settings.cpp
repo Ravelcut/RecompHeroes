@@ -164,7 +164,7 @@ const char kDefaultIni[] =
     "fullscreen = false\n"
     "; vsync: false = presentacion sin bloqueo y sin tearing (recomendado); true = vsync clasico\n"
     "vsync = false\n"
-    "; msaa: 1, 2, 4 u 8\n"
+    "; msaa: 1 o 4 (WebGPU no admite otros; 2 y 8 se toman como 4)\n"
     "msaa = 1\n"
     "; renderer: auto, d3d12, d3d11 (experimental) o vulkan (experimental); se aplica al reiniciar\n"
     "renderer = auto\n"
@@ -465,7 +465,7 @@ void SettingsLoad(const std::filesystem::path& path) {
     }
     if (auto it = kv.find("msaa"); it != kv.end()) {
         const int m = std::atoi(it->second.c_str());
-        s.msaa = (m == 2 || m == 4 || m == 8) ? (unsigned)m : 1u;
+        s.msaa = m > 1 ? 4u : 1u;  // WebGPU: sampleCount 1 o 4 (8 abortaba Dawn Vulkan, #32)
     }
     if (s.window_width == 0 || s.window_height == 0) {
         if (s.aspect == Aspect::Standard4x3) {

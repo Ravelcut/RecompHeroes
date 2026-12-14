@@ -1129,7 +1129,7 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
               .presentMode = presentMode,
           },
       .depthFormat = wgpu::TextureFormat::Depth32Float,
-      .msaaSamples = g_config.msaa,
+      .msaaSamples = g_config.msaa > 1 ? 4u : 1u,  // WebGPU: solo 1 o 4
       .textureAnisotropy = g_config.maxTextureAnisotropy,
   };
   create_copy_pipeline();
