@@ -71,6 +71,7 @@ struct Player {
     int volume = 0;  // 0.1 dB
     bool paused = false;
     bool flushed = false;
+    int late_ticks = 0;
     uint64_t audio_end_ns = 0;
     double audio_end_clock = 0.0;
     double last_time = 0.0;  // last frame's time
@@ -427,6 +428,10 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
             }
             audio_left = !p.flushed || (SDL_GetAudioStreamQueued(p.stream) > 0 && clock < p.last_time + 1.0);
         }
+        if (Logging() && clock > p.src.Duration() && (++p.late_ticks % 60) == 1)
+            Log("video: espera fin: reloj %.2f, siguiente %d %.2f, vídeo acabado %d, flush %d, fuente acabada %d, "
+                "pcm %zu, sdl %d", clock, p.have_next, p.next_time, p.video_done, p.flushed, p.src.Ended(),
+                p.src.AudioQueued(), p.stream ? SDL_GetAudioStreamQueued(p.stream) : -1);
         if (p.video_done && !p.have_next && !audio_left) {
             Write32(h + 8, kEnd);
             if (Logging())
