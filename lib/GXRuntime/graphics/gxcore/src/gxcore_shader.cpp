@@ -305,9 +305,9 @@ void emit_tev_fragment(std::string& out, const ShaderKey& key) {
               "    var iindtex%u = vec3i(0, 0, 0);\n"
               "    { let tc = vec2i(fpuv%u.x >> %uu, fpuv%u.y >> %uu);\n"
               "      let s = vec4i(round(textureSample(tex%u, samp%u, "
-              "(vec2f(tc) + 0.5) / (max(psc.tcdims[%u].xy, vec2f(1.0)) * 128.0)) * 255.0));\n"
+              "(vec2f(tc) + 0.5) / (tmdims(%uu, %uu) * 128.0)) * 255.0));\n"
               "      iindtex%u = vec3i(s.a, s.b, s.g); }\n",
-              j, bc, ss, bc, ts, unit, unit, bc, j);
+              j, bc, ss, bc, ts, unit, unit, key.ind_texmap[j] & 7u, bc, j);
       else
         emitf(out, "    var iindtex%u = vec3i(0, 0, 0);\n", j);
     }
@@ -387,9 +387,9 @@ void emit_tev_fragment(std::string& out, const ShaderKey& key) {
       emit(out, "    }\n");
       if (s.tevorders_enable != 0) {
         emitf(out,
-              "    { let uv = vec2f(tevcoord) / (max(psc.tcdims[%u].xy, vec2f(1.0)) * 128.0); "
+              "    { let uv = vec2f(tevcoord) / (tmdims(%uu, %uu) * 128.0); "
               "rawtextemp = vec4i(round(textureSample(tex%u, samp%u, uv) * 255.0)); }\n",
-              texcoord, texunit, texunit);
+              s.tevorders_texmap & 7u, texcoord, texunit, texunit);
         emitf(out, "    textemp = rawtextemp.%c%c%c%c;\n", kRgbaSwizzle[s.tex_swap[0]],
               kRgbaSwizzle[s.tex_swap[1]], kRgbaSwizzle[s.tex_swap[2]], kRgbaSwizzle[s.tex_swap[3]]);
       } else {
@@ -727,7 +727,9 @@ std::string generate_wgsl(const ShaderKey& key) {
               "    indmtx: array<vec4i, 6>,\n"
               "    tcdims: array<vec4f, 8>,\n"
               "};\n"
-              "@group(2) @binding(0) var<uniform> psc: PixelShaderConstants;\n");
+              "@group(2) @binding(0) var<uniform> psc: PixelShaderConstants;\n"
+              // texel size of a texmap for indirect lookups (tcdims .zw, issue #31); texcoord scale if unknown
+              "fn tmdims(texmap: u32, texcoord: u32) -> vec2f {\n    let d = psc.tcdims[texmap].zw;\n    return select(max(psc.tcdims[texcoord].xy, vec2f(1.0)), d, d.x > 0.0 && d.y > 0.0);\n}\n");
   }
   if (key.textured != 0) {
     const std::uint32_t tex_group = tev ? 3u : 2u;

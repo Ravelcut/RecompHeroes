@@ -188,6 +188,11 @@ struct PixelShaderConstants {
 @group(3) @binding(15) var samp7: sampler;
 
 fn cbit(word: u32, off: u32) -> bool { return extractBits(word, off, 1u) != 0u; }
+// texel size of a texmap for indirect lookups (tcdims .zw, issue #31); texcoord scale if unknown
+fn tmdims(texmap: u32, texcoord: u32) -> vec2f {
+    let d = psc.tcdims[texmap].zw;
+    return select(max(psc.tcdims[texcoord].xy, vec2f(1.0)), d, d.x > 0.0 && d.y > 0.0);
+}
 fn texgen_word(i: u32) -> u32 { return psc.cfg.texgen[i >> 2u][i & 3u]; }
 fn litchan_word(j: u32) -> u32 { return psc.cfg.litchan[j]; }
 // v[i] without dynamic vector indexing.
@@ -671,7 +676,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4f {
             let sc = extractBits(cw, 8u * j, 8u);
             if (bc < ntg) {
                 let tc = vec2i(fpuv[bc].x >> (sc & 0xFu), fpuv[bc].y >> (sc >> 4u));
-                let s = vec4i(round(sample_unit(multi, unit, (vec2f(tc) + 0.5) / (max(psc.tcdims[bc].xy, vec2f(1.0)) * 128.0)) * 255.0));
+                let s = vec4i(round(sample_unit(multi, unit, (vec2f(tc) + 0.5) / (tmdims(unit, bc) * 128.0)) * 255.0));
                 iindtex[j] = vec3i(s.a, s.b, s.g);
             }
         }
@@ -726,7 +731,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4f {
             if (tw != 0u) { if (tw >= 6u) { wc.y = 0; } else { wc.y = wc.y & ((256 >> (tw - 1u)) * 128 - 1); } }
             if (addprev) { tevcoord = tevcoord + wc + trans; } else { tevcoord = wc + trans; }
             if (tex_en) {
-                let uv = vec2f(tevcoord) / (max(psc.tcdims[texcoord].xy, vec2f(1.0)) * 128.0);
+                let uv = vec2f(tevcoord) / (tmdims(texunit, texcoord) * 128.0);
                 textemp = swz(vec4i(round(sample_unit(multi, texunit, uv) * 255.0)), sv.z, 8u);
             } else {
                 textemp = vec4i(255, 255, 255, 255);

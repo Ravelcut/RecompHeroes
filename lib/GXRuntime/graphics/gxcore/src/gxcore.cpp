@@ -2638,6 +2638,15 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
         bp_valid_[sr] ? static_cast<float>(bits(bp_regs_[sr], 16, 0) + 1u) : 1.f;
     plan.pixel_constants.tcdims[i][1] =
         bp_valid_[tr] ? static_cast<float>(bits(bp_regs_[tr], 16, 0) + 1u) : 1.f;
+    // .zw: size of texmap i itself. Indirect lookups and indirect-warped TEV samples normalise their
+    // fixed-point texel coordinates by the sampled texmap (Dolphin I_TEXDIMS), not by the texcoord's
+    // scale: Seaside Hill's water warps a 256x256 reflection with a 64x64 ripple map through
+    // texcoord 0 (scale 256), so the ripple map came out 4x too coarse (issue #31).
+    const ar::ConsumedTexture& tm = draw.textures[i];
+    static const bool s_ind_old = std::getenv("SH_IND_OLD") != nullptr;  // debug: texcoord scale, as before #31
+    const bool tm_ok = !s_ind_old && tm.valid && tm.resolved && tm.width != 0u && tm.height != 0u;
+    plan.pixel_constants.tcdims[i][2] = tm_ok ? static_cast<float>(tm.width) : 0.f;
+    plan.pixel_constants.tcdims[i][3] = tm_ok ? static_cast<float>(tm.height) : 0.f;
   }
   // Debug: SH_TEV_DUMP logs the first multi-texmap TEV setups.
   static const char* s_tev_dump_env = std::getenv("SH_TEV_DUMP");

@@ -1396,6 +1396,33 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
   if (!s_hideTex.empty() && plan.has_texture &&
       std::find(s_hideTex.begin(), s_hideTex.end(), plan.tex_address) != s_hideTex.end())
     return true;
+  // Debug: SH_PIPE_TEX=<hex texture address> writes the blend state and WGSL of the first draw with that
+  // texture in texmap 0 to pipe_tex.wgsl (which TEV / blend a material really uses).
+  static const uint32_t s_pipeTex = [] {
+    const char* e = std::getenv("SH_PIPE_TEX");
+    return e != nullptr ? (uint32_t)std::strtoul(e, nullptr, 16) : 0u;
+  }();
+  if (s_pipeTex != 0u && plan.has_texture && plan.tex_address == s_pipeTex) {
+    static int s_n = 0;
+    if (s_n++ == 120) {  // a few frames in: the material is fully set up
+      if (FILE* f = std::fopen("pipe_tex.wgsl", "wb")) {
+        const auto& k = plan.pipeline;
+        std::fprintf(f, "// blend=%u sub=%u src=%u dst=%u color=%u alpha=%u depth_func=%u depth_update=%u\n",
+                     unsigned(k.blend_enable), unsigned(k.blend_subtract), unsigned(k.src_factor),
+                     unsigned(k.dst_factor), unsigned(k.color_update), unsigned(k.alpha_update),
+                     unsigned(k.depth_func), unsigned(k.depth_update));
+        std::fprintf(f, "// texmap_mask=%X tex0 %08X %ux%u f%u mode0 %X\n", plan.texmap_mask, plan.tex_address,
+                     plan.tex_width, plan.tex_height, plan.tex_format, plan.tex_mode0);
+        for (int t = 0; t < 8; ++t)
+          if (plan.textures[t].valid)
+            std::fprintf(f, "// texmap%d %08X %ux%u f%u\n", t, plan.textures[t].address, plan.textures[t].width,
+                         plan.textures[t].height, plan.textures[t].format);
+        const std::string w = gxc::generate_wgsl(k.shader);
+        std::fwrite(w.data(), 1, w.size(), f);
+        std::fclose(f);
+      }
+    }
+  }
   static const bool s_hideSub = std::getenv("SH_HIDE_SUB") != nullptr;  // debug: skip subtract-blend draws
   if (s_hideSub && plan.pipeline.blend_subtract != 0)
     return true;
