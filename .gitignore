@@ -32,3 +32,4 @@ saves/
 /dist-linux/
 /MUSIC/
 /SFX/
+__pycache__/

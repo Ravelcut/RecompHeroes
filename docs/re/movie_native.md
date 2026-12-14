@@ -41,11 +41,13 @@ en CPU por fotograma.
 1. **Sustituir los envoltorios, no la librería.** HLE de 0x5E8, 0x7B4, 0x318, 0x1B8, 0x528, 0x558, 0x790, 0x8E0 y de
    las entradas de vtable que use el juego. El handle de `M+0x1C` apunta a un objeto nuestro en memoria del juego cuyo
    vtable son solo funciones nuestras: nunca llega una llamada a CRI. Sofdec queda intacto como alternativa (ini).
-2. **Decodificación**, detrás de una interfaz `VideoSource` (abrir, info, siguiente fotograma YUV con PTS, PCM, buscar):
-   - Base, siempre incluida: demuxer MPEG-PS + MPEG-1 de pl_mpeg (un .h, MIT, rápido, Windows y Linux iguales) y
-     decodificador ADX propio. Cubre los 22 originales y los SFD de Xbox sin dependencias pesadas.
-   - Opcional (fase 5): FFmpeg en DLL LGPL para MP4/MKV/WebM y códecs modernos. Si no está, los originales siguen.
-   - Hilo propio: demux → colas acotadas por tiempo y memoria (vídeo YUV, audio PCM).
+2. **Decodificación**: FFmpeg 7.1.1 propio, LGPL, solo lo necesario (demuxer mpegps/mpegvideo/adx, decodificadores
+   mpeg1video/mpeg2video/adpcm_adx), en DLL/.so cargados en tiempo de ejecución (`runtime/src/movie_source.cpp`,
+   `tools/build_ffmpeg.sh`, binarios en `res/ffmpeg`). Sin ellos, Sofdec. ~1,8 MB por plataforma.
+   pl_mpeg descartado: desincroniza en los 10 SFD de cuantizador 1 (E0004, E0012, E0017, E0109, E0117, E0200, E0209,
+   E0212, E0217, E0309) aunque el flujo demuxado es idéntico. `tools/sfdtest.cpp` comprueba los 22: imagen igual a
+   FFmpeg, audio bit a bit, 0,25-0,6 ms por fotograma (intro). Tiempo del SFD = índice / 29,97 (sus marcas se repiten).
+   Más adelante, los formatos modernos se añaden al mismo build.
 3. **Imagen**: textura propia en la GPU a la resolución real del vídeo, YUV→RGB en shader. En el juego queda un
    raster RW pequeño que identifica la textura; el render la sustituye (como las texturas HD). Sin decodificar RGBA8
    tileado cada fotograma. Aspecto: el del vídeo original (320×448 se ve como 4:3), bandas según ajustes.
@@ -54,6 +56,13 @@ en CPU por fotograma.
    tiempo que le damos (vtbl de tiempo), así que la sincronía sale del mismo reloj.
 5. **Archivos**: abrir por nombre lógico. Primero mods (precedencia de ModsEnabled, cualquier extensión, 64 bits,
    fuera de la FST), si no el disco. Fallo al abrir → registrar y volver a Sofdec con el original.
+
+## RE de Astra (ENTREGA_AGENTE/08_auditoria_astra/fmv/01-03)
+
+- vtable de H: +14 destruir, +18 StartFname(H,nombre), +1C parar, +20 GetStat (3 fin, 4 error → 0318 devuelve 0),
+  +24 GetTime(H,&cuenta,&escala), +28 pausa(H,on), +2C volumen(H,int, -960 en créditos).
+- Subtítulos y música: M+0x94 = número del fotograma presentado (F+20); 0318 lo copia con F (0x4C bytes a M+74).
+  Música por cruce de umbral (id 4: 720, 9: 1130, 14: 790, 19: 1250, 24: 1700). Créditos: contador propio por tick.
 
 ## Fases
 
