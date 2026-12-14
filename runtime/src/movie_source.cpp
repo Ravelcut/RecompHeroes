@@ -337,7 +337,10 @@ bool Source::NextVideo(VideoFrame& out) {
     out.cr = f->data[2];
     out.y_stride = f->linesize[0];
     out.c_stride = f->linesize[1];
-    out.range = f->color_range == AVCOL_RANGE_JPEG ? 1 : f->color_range == AVCOL_RANGE_MPEG ? 0 : -1;
+    // MPEG-1/2 cannot say it (FFmpeg reports limited for every one): unknown.
+    const AVCodecID id = m.vdec->codec_id;
+    out.range = id == AV_CODEC_ID_MPEG1VIDEO || id == AV_CODEC_ID_MPEG2VIDEO ? -1
+              : f->color_range == AVCOL_RANGE_JPEG ? 1 : f->color_range == AVCOL_RANGE_MPEG ? 0 : -1;
     return true;
 }
 
