@@ -13,6 +13,8 @@ namespace sh::movie {
 // FFmpeg libraries found and loaded (once; thread-safe).
 bool Available();
 
+enum class SofdecColor { Untagged, Standard, Companded };  // SUDPS: absent, N, C
+
 // One decoded picture, 4:2:0. Planes stay valid until the next NextVideo() or Close().
 struct VideoFrame {
     double time = 0.0;  // seconds from the start of the clip
@@ -22,6 +24,7 @@ struct VideoFrame {
     const std::uint8_t* cr = nullptr;
     int y_stride = 0, c_stride = 0;
     int range = -1;  // as the file says: 0 limited (16-235), 1 full (0-255), -1 not said (MPEG-1, SFD)
+    SofdecColor sofdec = SofdecColor::Untagged;
 };
 
 class Source {

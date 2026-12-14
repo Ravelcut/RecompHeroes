@@ -7,6 +7,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 extern "C" {
@@ -99,6 +100,22 @@ bool Load() {
     return all;
 }
 
+// libavformat's MPEG parser assembles a picture across PES boundaries. Carry its
+// user-data marker through B-frame reordering, independently of audio read-ahead.
+char s_sudpsN, s_sudpsC;
+void* SofdecTag(const AVPacket& pkt) {
+    constexpr char prefix[] = "\0\0\1\xb2<SUDPS_><000005>01A";
+    constexpr size_t len = sizeof(prefix) - 1;
+    if (pkt.size < int(len + 2))
+        return nullptr;
+    const std::string_view bytes(reinterpret_cast<const char*>(pkt.data), pkt.size);
+    const auto pos = bytes.find(prefix, 0, len);
+    if (pos == bytes.npos || bytes.size() - pos < len + 2 || bytes[pos + len + 1] != 'P')
+        return nullptr;
+    const char mode = bytes[pos + len];
+    return mode == 'C' ? &s_sudpsC : mode == 'N' ? &s_sudpsN : nullptr;
+}
+
 AVCodecContext* OpenDecoder(AVStream* st) {
     const AVCodec* c = g_api.avcodec_find_decoder(st->codecpar->codec_id);
     if (!c)
@@ -106,7 +123,13 @@ AVCodecContext* OpenDecoder(AVStream* st) {
     AVCodecContext* ctx = g_api.avcodec_alloc_context3(c);
     if (!ctx)
         return nullptr;
-    if (g_api.avcodec_parameters_to_context(ctx, st->codecpar) < 0 || g_api.avcodec_open2(ctx, c, nullptr) < 0) {
+    if (g_api.avcodec_parameters_to_context(ctx, st->codecpar) < 0) {
+        g_api.avcodec_free_context(&ctx);
+        return nullptr;
+    }
+    if (ctx->codec_id == AV_CODEC_ID_MPEG1VIDEO || ctx->codec_id == AV_CODEC_ID_MPEG2VIDEO)
+        ctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+    if (g_api.avcodec_open2(ctx, c, nullptr) < 0) {
         g_api.avcodec_free_context(&ctx);
         return nullptr;
     }
@@ -244,6 +267,8 @@ bool Source::ReadPacket() {
             AVPacket* q = g_api.av_packet_alloc();
             if (q != nullptr) {
                 g_api.av_packet_move_ref(q, m.pkt);
+                if (m.vdec->flags & AV_CODEC_FLAG_COPY_OPAQUE)
+                    q->opaque = SofdecTag(*q);
                 m.vq.push_back(q);
             }
             g_api.av_packet_unref(m.pkt);
@@ -337,6 +362,8 @@ bool Source::NextVideo(VideoFrame& out) {
     out.cr = f->data[2];
     out.y_stride = f->linesize[0];
     out.c_stride = f->linesize[1];
+    out.sofdec = f->opaque == &s_sudpsC ? SofdecColor::Companded :
+                 f->opaque == &s_sudpsN ? SofdecColor::Standard : SofdecColor::Untagged;
     // MPEG-1/2 cannot say it (FFmpeg reports limited for every one): unknown.
     const AVCodecID id = m.vdec->codec_id;
     out.range = id == AV_CODEC_ID_MPEG1VIDEO || id == AV_CODEC_ID_MPEG2VIDEO ? -1
