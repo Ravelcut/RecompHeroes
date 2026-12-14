@@ -12,6 +12,7 @@
 #include "gxruntime/aurora_recomp/render_sink.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace gxruntime::gxcore {
@@ -24,6 +25,16 @@ extern float g_perspective_min_width;
 extern std::uint32_t g_world_draw_count;
 // New 512x512 RGBA8 texture uploads (each FMV frame is one); the runtime pillarboxes videos.
 extern std::uint32_t g_movie_draw_count;
+// Movie frames (runtime movie_player.cpp): draws of the guest texture at `address` (MEM1, any mirror)
+// show this RGBA8 image instead, w x h of any size (the guest texture's coordinates map onto it whole):
+// no guest copy, hash or decode. gen changes with each new frame. address 0: none.
+struct MovieFrame {
+  std::uint32_t address = 0, w = 0, h = 0;
+  std::uint64_t gen = 0;
+  std::shared_ptr<const std::vector<std::uint8_t>> rgba;
+};
+void set_movie_frame(const MovieFrame& frame);
+MovieFrame movie_frame();
 extern std::uint32_t g_still_draw_count;  // full-screen 1024x512 C8 stills ("Try another story!")
 extern std::uint32_t g_logo_draw_count;   // full-screen 640x480 stills (boot logos): always 4:3
 // Running totals of consumed draws / vertices (render thread writes; readers sample).

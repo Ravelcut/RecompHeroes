@@ -16,6 +16,7 @@
 #include <type_traits>
 #include <utility>
 #include <unordered_map>
+#include <mutex>
 #include <vector>
 
 namespace gxruntime::gxcore {
@@ -166,6 +167,18 @@ bool g_hud_widescreen = false;
 float g_hud_area = 0.f;
 std::uint32_t g_world_draw_count = 0;
 std::uint32_t g_movie_draw_count = 0;
+namespace {
+std::mutex g_movie_mu;
+MovieFrame g_movie;
+}  // namespace
+void set_movie_frame(const MovieFrame& frame) {
+  std::lock_guard<std::mutex> l(g_movie_mu);
+  g_movie = frame;
+}
+MovieFrame movie_frame() {
+  std::lock_guard<std::mutex> l(g_movie_mu);
+  return g_movie;
+}
 std::uint32_t g_still_draw_count = 0;
 std::uint32_t g_logo_draw_count = 0;
 std::uint64_t g_total_draws = 0;

@@ -1494,6 +1494,26 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
           uint32_t tlut_address, uint32_t tlut_format, uint32_t tlut_entries,
           const void* tlut_data, uint32_t tlut_available,
           uint32_t levels) -> TextureHandle {
+    {  // Movie frame from the native player: its own texture, the guest's untouched texels ignored.
+      static TextureHandle s_movie;
+      static std::uint64_t s_movie_gen = 0;
+      static std::uint32_t s_movie_w = 0, s_movie_h = 0;
+      const gxc::MovieFrame mf = gxc::movie_frame();
+      if (mf.rgba != nullptr && ((mf.address ^ address) & 0x01FFFFFFu) == 0u) {
+        if (mf.gen != s_movie_gen || !s_movie) {
+          const ArrayRef<uint8_t> px{mf.rgba->data(), mf.rgba->size()};
+          if (s_movie && s_movie_w == mf.w && s_movie_h == mf.h)
+            write_texture(*s_movie, px);
+          else
+            s_movie = new_static_texture_2d(mf.w, mf.h, 1, GX_TF_RGBA8_PC, px, false, "Movie");
+          s_movie_w = mf.w, s_movie_h = mf.h, s_movie_gen = mf.gen;
+        }
+        ++gxc::g_movie_draw_count;
+        return s_movie;
+      }
+      if (mf.rgba == nullptr && s_movie)
+        s_movie.reset();
+    }
     auto efbIt = g_efbCopyTextures.find(address);
     if (efbIt != g_efbCopyTextures.end() && efbIt->second) {
       ++g_textureCacheStats.hits;

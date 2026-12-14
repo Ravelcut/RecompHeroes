@@ -6,6 +6,7 @@
 #include "runtime.h"
 #include "movie_source.h"
 #include "gxruntime/aurora_backend.h"
+#include "gxruntime/gxcore/gxcore.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -59,9 +60,9 @@ constexpr uint32_t kBlock = 0x80, kVtable = 0x40;
 enum : uint32_t { kStop = 0, kStart = 1, kPlay = 2, kEnd = 3, kError = 4 };
 constexpr uint32_t kFuncBase = 0x81FFF000u;  // addresses of the native vtable functions
 
-// A converted frame ready to show (GX RGBA8 tiles of the used area: rows of w/4 blocks, w2/4 apart).
+// A converted frame ready to show: RGBA8, hw x hh (the renderer shows it in place of the guest texture).
 struct Frame {
-    std::vector<uint8_t> tiles;
+    std::shared_ptr<std::vector<uint8_t>> rgba;
     double time = 0.0;
     int64_t index = 0;
 };
@@ -71,7 +72,10 @@ struct Frame {
 struct Player {
     movie::Source src;
     uint32_t m = 0, h = 0;
-    int w = 0, hgt = 0, w2 = 0, h2 = 0;  // frame shown, raster
+    int w = 0, hgt = 0, w2 = 0, h2 = 0;  // size given to the game (F+8/F+C), its raster
+    int hw = 0, hh = 0;                    // host image: the video at full size, padded like the raster
+    uint32_t pixels = 0;                   // guest address of the raster's texels (the renderer's key)
+    uint64_t gen = 0;
     int64_t shown = -1;                    // index of the frame on screen
     // Shared with the thread (mu)
     std::mutex mu;
@@ -182,30 +186,22 @@ double Clock(Player& p) {
     return double(now - p.t0 - p.paused_total) * 1e-9;
 }
 
-// YUV 4:2:0 (BT.601, limited range) to GX RGBA8 tiles: 4x4 blocks of 64 bytes, A R x16 then G B x16.
-// Only the used area: block rows of w/4 blocks (bytes w*16 per block row).
-void ToTiles(const movie::VideoFrame& f, const Player& p, uint8_t* out) {
-    const int w = p.w, h = p.hgt;
-    const size_t row_bytes = size_t(w / 4) * 64;
-    const int32_t sx_step = int32_t((int64_t(f.width) << 16) / w), sy_step = int32_t((int64_t(f.height) << 16) / h);
+// YUV 4:2:0 (BT.601, limited range) to RGBA8 rows of hw pixels; the padding stays black.
+void ToRGBA(const movie::VideoFrame& f, const Player& p, uint8_t* out) {
+    const int w = std::min(f.width, p.hw), h = std::min(f.height, p.hh);
     for (int y = 0; y < h; y++) {
-        const int sy = int((int64_t(y) * sy_step) >> 16);
-        const uint8_t* yr = f.y + size_t(sy) * f.y_stride;
-        const uint8_t* ur = f.cb + size_t(sy / 2) * f.c_stride;
-        const uint8_t* vr = f.cr + size_t(sy / 2) * f.c_stride;
-        uint8_t* row = out + size_t(y / 4) * row_bytes + (y & 3) * 8;
+        const uint8_t* yr = f.y + size_t(y) * f.y_stride;
+        const uint8_t* ur = f.cb + size_t(y / 2) * f.c_stride;
+        const uint8_t* vr = f.cr + size_t(y / 2) * f.c_stride;
+        uint8_t* o = out + size_t(y) * p.hw * 4;
         for (int x = 0; x < w; x++) {
-            const int sx = int((int64_t(x) * sx_step) >> 16);
-            const int c = 298 * (int(yr[sx]) - 16);
-            const int d = int(ur[sx / 2]) - 128, e = int(vr[sx / 2]) - 128;
-            const int r = std::clamp((c + 409 * e + 128) >> 8, 0, 255);
-            const int g = std::clamp((c - 100 * d - 208 * e + 128) >> 8, 0, 255);
-            const int b = std::clamp((c + 516 * d + 128) >> 8, 0, 255);
-            uint8_t* t = row + size_t(x / 4) * 64 + (x & 3) * 2;
-            t[0] = 0xFF;
-            t[1] = uint8_t(r);
-            t[32] = uint8_t(g);
-            t[33] = uint8_t(b);
+            const int c = 298 * (int(yr[x]) - 16);
+            const int d = int(ur[x / 2]) - 128, e = int(vr[x / 2]) - 128;
+            o[0] = uint8_t(std::clamp((c + 409 * e + 128) >> 8, 0, 255));
+            o[1] = uint8_t(std::clamp((c - 100 * d - 208 * e + 128) >> 8, 0, 255));
+            o[2] = uint8_t(std::clamp((c + 516 * d + 128) >> 8, 0, 255));
+            o[3] = 0xFF;
+            o += 4;
         }
     }
 }
@@ -213,7 +209,7 @@ void ToTiles(const movie::VideoFrame& f, const Player& p, uint8_t* out) {
 // The player's thread: audio ~250 ms ahead in SDL, up to 3 frames converted ahead.
 void Worker(Player* pp) {
     Player& p = *pp;
-    const size_t bytes = size_t(p.w / 4) * 64 * size_t((p.hgt + 3) / 4);
+    const size_t bytes = size_t(p.hw) * p.hh * 4;
     for (;;) {
         bool work = false;
         if (p.stream != nullptr && !p.paused && !p.flushed) {
@@ -249,17 +245,21 @@ void Worker(Player* pp) {
                 return;
             if (!p.video_done && p.ready.size() < 3) {
                 room = true;
-                if (!p.pool.empty()) {
-                    fr = std::move(p.pool.front());
-                    p.pool.pop_front();
-                }
+                // A buffer the renderer no longer holds.
+                for (auto it = p.pool.begin(); it != p.pool.end(); ++it)
+                    if (it->rgba.use_count() == 1) {
+                        fr = std::move(*it);
+                        p.pool.erase(it);
+                        break;
+                    }
             }
         }
         if (room) {
             movie::VideoFrame f;
             if (p.src.NextVideo(f)) {
-                fr.tiles.resize(bytes);
-                ToTiles(f, p, fr.tiles.data());
+                if (fr.rgba == nullptr)
+                    fr.rgba = std::make_shared<std::vector<uint8_t>>(bytes, uint8_t(0));
+                ToRGBA(f, p, fr.rgba->data());
                 fr.time = f.time;
                 fr.index = p.decoded++;
                 p.last_time = f.time;
@@ -293,6 +293,7 @@ void VtDestroy(PPCContext& ctx, uint8_t*) {
     if (it != g_by_h.end()) {
         if (Logging())
             Log("video: fin %s", g_players.count(it->second) ? "nativo" : "?");
+        gxruntime::gxcore::set_movie_frame({});
         g_players.erase(it->second);
         g_by_h.erase(it);
     }
@@ -359,18 +360,16 @@ std::string GuestString(uint32_t ea, size_t max) {
     return s;
 }
 
-// Copies a frame to the game's raster (used area only), and its description to M+74 (the 0x4C bytes
-// 00318 copies; F+20 = frame index: subtitles and music).
+// Shows a frame: the renderer draws it in place of the game's raster (created once, left untouched), and
+// its description goes to M+74 (the 0x4C bytes 00318 copies; F+20 = frame index: subtitles and music).
 void Present(PPCContext& ctx, uint8_t* base, Player& p, uint32_t m, const Frame& fr) {
-    uint32_t raster = Read32(m + kRaster);
-    const size_t full = size_t(p.w2) * p.h2 * 4;
-    if (raster == 0) {
+    if (Read32(m + kRaster) == 0) {
         ctx.r[3] = uint32_t(p.w2);
         ctx.r[4] = uint32_t(p.h2);
         ctx.r[5] = 0x20;
         ctx.r[6] = 4;
         sub_801A19D4(ctx, base);
-        raster = ctx.r[3];
+        const uint32_t raster = ctx.r[3];
         Write32(m + kRaster, raster);
         if (raster == 0)
             return;
@@ -380,21 +379,20 @@ void Present(PPCContext& ctx, uint8_t* base, Player& p, uint32_t m, const Frame&
         ctx.r[4] = 0;
         ctx.r[5] = 9;
         sub_801A1AC8(ctx, base);
-        if (uint8_t* px = GuestPtr(ctx.r[3], uint32_t(full)))
+        p.pixels = ctx.r[3];
+        const size_t full = size_t(p.w2) * p.h2 * 4;
+        if (uint8_t* px = GuestPtr(p.pixels, uint32_t(full)))
             std::memset(px, 0, full);
         ctx.r[3] = raster;
         sub_801A16A0(ctx, base);
     }
-    ctx.r[3] = raster;
-    ctx.r[4] = 0;
-    ctx.r[5] = 9;
-    sub_801A1AC8(ctx, base);
-    const size_t row = size_t(p.w / 4) * 64, stride = size_t(p.w2 / 4) * 64;
-    if (uint8_t* px = GuestPtr(ctx.r[3], uint32_t(full)))
-        for (int by = 0; by < (p.hgt + 3) / 4; by++)
-            std::memcpy(px + by * stride, fr.tiles.data() + by * row, row);
-    ctx.r[3] = raster;
-    sub_801A16A0(ctx, base);
+    gxruntime::gxcore::MovieFrame mf;
+    mf.address = p.pixels;
+    mf.w = uint32_t(p.hw);
+    mf.h = uint32_t(p.hh);
+    mf.gen = ++p.gen;
+    mf.rgba = fr.rgba;
+    gxruntime::gxcore::set_movie_frame(mf);
     p.shown = fr.index;
     for (uint32_t o = 0; o < 0x4C; o += 4)
         Write32(m + kFrame + o, 0);
@@ -466,6 +464,9 @@ void wrap_fn_17_4EC(PPCContext& ctx, uint8_t* base) {
     p->hgt = std::min(p->src.Height(), kMaxH);
     p->w2 = Pow2(p->w);
     p->h2 = Pow2(p->hgt);
+    // The video at full size in an image padded like the raster (the game's coordinates reach w/w2, h/h2).
+    p->hw = int(int64_t(p->src.Width()) * p->w2 / p->w);
+    p->hh = int(int64_t(p->src.Height()) * p->h2 / p->hgt);
     p->t0 = NowNs();
     if (p->src.AudioRate() > 0) {
         p->rate = p->src.AudioRate();
