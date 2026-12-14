@@ -63,3 +63,6 @@ rm -f "$OUT"
 # --appimage-extract-and-run: no FUSE needed to run appimagetool itself (WSL, containers).
 ARCH=x86_64 "$TOOL" --appimage-extract-and-run --no-appstream "$APPDIR" "$OUT"
 ls -la "$OUT"
+
+# Same release checksums file as package-linux.sh (run that first): add the AppImage hash.
+(cd "$ROOT/dist-linux" && sha256sum SonicHeroes-x86_64.AppImage >> SHA256SUMS.txt)

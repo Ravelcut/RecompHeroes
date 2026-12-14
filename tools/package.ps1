@@ -110,3 +110,9 @@ $items = Get-ChildItem $out -File | Where-Object { $_.Extension -in ".exe", ".dl
 Compress-Archive -Path $items.FullName -DestinationPath $zip -CompressionLevel Optimal
 "carpeta: $out"
 "zip:     $zip ({0:N0} MB)" -f ((Get-Item $zip).Length / 1MB)
+
+# Release checksums: upload SHA256SUMS.txt next to the zip and paste the hash in the release body.
+# If possible, also sign it, e.g. cosign sign-blob --output-signature SHA256SUMS.txt.sig SHA256SUMS.txt
+$sums = Join-Path (Split-Path $zip) "SHA256SUMS.txt"
+(Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $zip -Leaf) | Set-Content -Encoding ascii $sums
+"checksums: $sums"

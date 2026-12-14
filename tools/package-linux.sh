@@ -44,3 +44,10 @@ tar -C "$OUT" -czf "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz" \
     ./SonicHeroes ./SonicHeroes.pak ./Launcher.pak $HDPAKS ./initial_pipeline_cache.db \
     ./OFL-Nunito.txt ./OFL-LiberationSans.txt ./LEEME.txt ./recomplauncher.json
 ls -la "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz"
+
+# Release checksums: upload dist-linux/SHA256SUMS.txt as a release asset next to the tar.gz and
+# paste the hashes in the release body. If possible, also sign it, e.g.
+#   cosign sign-blob --output-signature SHA256SUMS.txt.sig SHA256SUMS.txt
+# package-appimage.sh appends the AppImage hash to the same file: run it before publishing.
+(cd "$ROOT/dist-linux" && sha256sum SonicHeroes-Linux.tar.gz > SHA256SUMS.txt)
+echo "checksums: $ROOT/dist-linux/SHA256SUMS.txt"
