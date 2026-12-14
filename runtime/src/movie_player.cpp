@@ -70,6 +70,8 @@ struct Player {
     std::vector<int16_t> pcm;
     int volume = 0;  // 0.1 dB
     bool paused = false;
+    bool flushed = false;
+    double last_time = 0.0;  // last frame's time
     // Clock without audio
     uint64_t t0 = 0, paused_at = 0, paused_total = 0;
     ~Player() {
@@ -181,6 +183,7 @@ bool DecodeNext(Player& p) {
     }
     ToTiles(f, p);
     p.next_time = f.time;
+    p.last_time = f.time;
     p.have_next = true;
     p.decoded++;
     return true;
@@ -406,7 +409,16 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
             Present(ctx, base, p, m);
             DecodeNext(p);
         }
-        const bool audio_left = p.stream != nullptr && (SDL_GetAudioStreamQueued(p.stream) > 0 || !p.src.Ended());
+        bool audio_left = false;
+        if (p.stream != nullptr) {
+            if (p.src.Ended() && p.src.AudioQueued() == 0 && !p.flushed) {
+                SDL_FlushAudioStream(p.stream);  // the resampler's last samples
+                p.flushed = true;
+            }
+            audio_left = SDL_GetAudioStreamQueued(p.stream) > 0 || !p.flushed;
+            if (p.flushed && clock > p.last_time + 1.0)  // a device that stops pulling
+                audio_left = false;
+        }
         if (p.video_done && !p.have_next && !audio_left) {
             Write32(h + 8, kEnd);
             if (Logging())
