@@ -356,7 +356,9 @@ void wrap_fn_17_4EC(PPCContext& ctx, uint8_t* base) {
         p->channels = p->src.AudioChannels();
         const SDL_AudioSpec spec{SDL_AUDIO_S16, p->channels, p->rate};
         p->stream = SDL_CreateAudioStream(&spec, nullptr);
-        if (p->stream != nullptr && !SDL_BindAudioStream(dol_aurora_audio_device(), p->stream)) {
+        const unsigned dev = dol_aurora_audio_device();
+        if (p->stream != nullptr && !SDL_BindAudioStream(dev, p->stream)) {
+            Log("video: audio sin salida (dispositivo %u): %s", dev, SDL_GetError());
             SDL_DestroyAudioStream(p->stream);
             p->stream = nullptr;
         }
