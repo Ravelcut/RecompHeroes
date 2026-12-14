@@ -256,12 +256,6 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                        "bordes de la pantalla. 16:10: parecido a 16:9, algo más cerca del centro. 4:3: HUD en el área "
                        "central, como en la consola."),
                        Kind::Choice, g, s, {"4:3", "16:10", "16:9"}, 0, 0, 1});
-  } else {
-    auto [g, s] = toggle(m.hud_wide);
-    ui.opts.push_back({T("Modo HUD"),
-                       T("Afecta al marcador, los anillos, el icono de vidas y los iconos del equipo. 16:9: van a los "
-                       "bordes de la pantalla. 4:3: HUD en el área central, como en la consola."),
-                       Kind::Choice, g, s, {"4:3", "16:9"}, 0, 0, 1});
   }
   if (m.hd_font != nullptr) {
     auto [g, s] = toggle(m.hd_font);
@@ -1105,8 +1099,9 @@ void back_arrow(ImDrawList* dl, ImVec2 a, float w, float h, ImU32 col, float th)
   const float hh = h * 0.30f, hl = hh * 1.15f;  // head half height, head length
   const float yb = a.y + h - hh, yt = a.y + th * 0.5f, r = (yb - yt) * 0.5f;
   const float xr = a.x + w - r - th * 0.5f;
+  // The arc starts at (xr, yb) itself: a second point there (a zero-length segment) made the thick
+  // stroke's join spike out like a second arrow tip.
   dl->PathLineTo(ImVec2(a.x + hl * 0.7f, yb));
-  dl->PathLineTo(ImVec2(xr, yb));
   dl->PathArcTo(ImVec2(xr, yt + r), r, kHalfPi, -kHalfPi, 18);
   dl->PathLineTo(ImVec2(xr - r * 0.55f, yt));
   dl->PathStroke(col, 0, th);
@@ -1928,7 +1923,7 @@ void draw(const AuroraRecompMenu* mp) {
             dl->AddRectFilled(c0, c1, rgba(255, 255, 255, 0.45f * f * a), 14.f * s);
           }
           const ImVec2 c = P(cx, cy);
-          const float ih = 60.f * s;
+          const float ih = 70.f * s;
           if (capturing) {
             const float al = a * (0.65f + 0.35f * pulse);
             const char* t = col == 0 ? T("Pulsa un botón") : T("Pulsa una tecla");
@@ -1942,7 +1937,7 @@ void draw(const AuroraRecompMenu* mp) {
             const ImVec2 b0 = P(cx - 80.f, cy + 24.f), b1 = P(cx - 80.f + 160.f * left, cy + 29.f);
             dl->AddRectFilled(b0, b1, rgba(255, 205, 40, 0.9f * a), 3.f * s);
           } else if (fixed) {
-            ctl::stick(dl, c, ih, ctl::stick_note(opt.bind), 0.55f * a, false);
+            ctl::stick_icon(dl, pstyle, opt.bind, c, ih, 0.6f * a);
           } else if (col == 0) {
             if (ctl::pad_icon(dl, pstyle, ctl::g_pad[opt.bind], c, ih, a) <= 0.f) {
               const char* none = "-";

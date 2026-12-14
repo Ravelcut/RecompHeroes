@@ -1,0 +1,85 @@
+stg01CExS00.png stg01CExS00.bmp
+stg01CS00.png stg01CS00.bmp
+stg01DExS00.png stg01DExS00.bmp stg02DExS00.bmp stg03DExS00.bmp stg04DExS00.bmp stg05DExS00.bmp stg06DExS00.bmp stg07DExS00.bmp stg08DExS00.bmp stg09DExS00.bmp stg10DExS00.bmp stg11DExS00.bmp stg12DExS00.bmp stg13DExS00.bmp stg14DExS00.bmp
+stg01DS00.png stg01DS00.bmp stg01SS00.bmp
+stg01RExS00.png stg01RExS00.bmp stg02RExS00.bmp stg03RExS00.bmp stg04RExS00.bmp stg05RExS00.bmp stg06RExS00.bmp stg07RExS00.bmp stg08RExS00.bmp stg09RExS00.bmp stg10RExS00.bmp stg11RExS00.bmp stg12RExS00.bmp stg13RExS00.bmp stg14RExS00.bmp
+stg01RS00.png stg01RS00.bmp
+stg01SExS00.png stg01SExS00.bmp stg02SExS00.bmp stg03SExS00.bmp stg05SExS00.bmp stg07SExS00.bmp stg09SExS00.bmp
+stg02CExS00.png stg02CExS00.bmp
+stg02CS00.png stg02CS00.bmp
+stg02DS00.png stg02DS00.bmp stg02SS00.bmp
+stg02RS00.png stg02RS00.bmp
+stg03CExS00.png stg03CExS00.bmp
+stg03CS00.png stg03CS00.bmp
+stg03DS00.png stg03DS00.bmp
+stg03RS00.png stg03RS00.bmp
+stg03SS00.png stg03SS00.bmp
+stg04CExS00.png stg04CExS00.bmp
+stg04CS00.png stg04CS00.bmp
+stg04DS00.png stg04DS00.bmp stg04RS00.bmp stg04SS00.bmp
+stg04SExS00.png stg04SExS00.bmp stg13SExS00.bmp stg14SExS00.bmp
+stg05CExS00.png stg05CExS00.bmp
+stg05CS00.png stg05CS00.bmp
+stg05DS00.png stg05DS00.bmp stg05SS00.bmp
+stg05RS00.png stg05RS00.bmp
+stg06CExS00.png stg06CExS00.bmp
+stg06CS00.png stg06CS00.bmp
+stg06DS00.png stg06DS00.bmp
+stg06RS00.png stg06RS00.bmp
+stg06SExS00.png stg06SExS00.bmp stg08SExS00.bmp stg10SExS00.bmp stg11SExS00.bmp
+stg06SS00.png stg06SS00.bmp
+stg07CExS00.png stg07CExS00.bmp
+stg07CS00.png stg07CS00.bmp
+stg07DS00.png stg07DS00.bmp
+stg07RS00.png stg07RS00.bmp
+stg07SS00.png stg07SS00.bmp
+stg08CExS00.png stg08CExS00.bmp stg50CExS00.bmp
+stg08CS00.png stg08CS00.bmp stg50CS00.bmp
+stg08DS00.png stg08DS00.bmp stg08SS00.bmp
+stg08RS00.png stg08RS00.bmp
+stg09CExS00.png stg09CExS00.bmp
+stg09CS00.png stg09CS00.bmp
+stg09DS00.png stg09DS00.bmp stg09SS00.bmp
+stg09RS00.png stg09RS00.bmp
+stg10CExS00.png stg10CExS00.bmp
+stg10CS00.png stg10CS00.bmp
+stg10DS00.png stg10DS00.bmp
+stg10RS00.png stg10RS00.bmp
+stg10SS00.png stg10SS00.bmp
+stg11CExS00.png stg11CExS00.bmp
+stg11CS00.png stg11CS00.bmp
+stg11DS00.png stg11DS00.bmp
+stg11RS00.png stg11RS00.bmp
+stg11SS00.png stg11SS00.bmp
+stg12CExS00.png stg12CExS00.bmp
+stg12CS00.png stg12CS00.bmp
+stg12DS00.png stg12DS00.bmp
+stg12RS00.png stg12RS00.bmp
+stg12SExS00.png stg12SExS00.bmp
+stg12SS00.png stg12SS00.bmp
+stg13CExS00.png stg13CExS00.bmp
+stg13CS00.png stg13CS00.bmp
+stg13DS00.png stg13DS00.bmp
+stg13RS00.png stg13RS00.bmp
+stg13SS00.png stg13SS00.bmp
+stg14CExS00.png stg14CExS00.bmp
+stg14CS00.png stg14CS00.bmp
+stg14DS00.png stg14DS00.bmp
+stg14RS00.png stg14RS00.bmp
+stg14SS00.png stg14SS00.bmp
+stg29S00.png stg29S00.bmp
+stg31S00.png stg31S00.bmp
+stg32S00.png stg32S00.bmp stg33S00.bmp
+stg40S00.png stg40S00.bmp
+stg60S00.png stg60S00.bmp
+stg61S00.png stg61S00.bmp stg62S00.bmp
+stg63S00.png stg63S00.bmp
+stg64S00.png stg64S00.bmp stg65S00.bmp
+stg66S00.png stg66S00.bmp
+stg69S00.png stg69S00.bmp
+stg70S00.png stg70S00.bmp stg71S00.bmp
+stg72S00.png stg72S00.bmp
+stg80S00.png stg80S00.bmp
+stg87S00.png stg87S00.bmp
+stg88S00.png stg88S00.bmp stg89S00.bmp
+stg29S00_fw.png ｓｔｇ29S00.bmp

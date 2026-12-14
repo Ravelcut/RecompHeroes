@@ -251,24 +251,19 @@ bool LoadFileRgba(const std::filesystem::path& path, std::vector<uint8_t>& rgba,
 #endif
 }
 
-void CustomSave(const std::string& name, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
-    if (w == 0 || h == 0 || rgba.size() < size_t(w) * h * 4 || IgnoreCustom())
-        return;
-    const auto path = CacheDir() / name;  // generated: cache\, never custom\ (the player's)
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    if (std::filesystem::exists(path, ec))
-        return;
+// RGBA8 to a PNG file (Linux SDL, Windows GDI+).
+bool SavePngFile(const std::filesystem::path& path, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0 || rgba.size() < size_t(w) * h * 4)
+        return false;
 #ifndef _WIN32
-    if (SavePng(path, rgba, w, h))
-        Log("cache: %s generado (copialo a custom\\ para editarlo)", name.c_str());
+    return SavePng(path, rgba, w, h);
 #else
     EnsureGdiplus();
     Gdiplus::Bitmap bmp((INT)w, (INT)h, PixelFormat32bppARGB);
     Gdiplus::BitmapData bd;
     Gdiplus::Rect all(0, 0, (INT)w, (INT)h);
     if (bmp.LockBits(&all, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &bd) != Gdiplus::Ok)
-        return;
+        return false;
     for (uint32_t y = 0; y < h; y++) {
         uint8_t* row = (uint8_t*)bd.Scan0 + y * bd.Stride;
         for (uint32_t x = 0; x < w; x++) {
@@ -281,9 +276,20 @@ void CustomSave(const std::string& name, const std::vector<uint8_t>& rgba, uint3
     }
     bmp.UnlockBits(&bd);
     static const CLSID kPng = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
-    if (bmp.Save(path.c_str(), &kPng, nullptr) == Gdiplus::Ok)
-        Log("cache: %s generado (copialo a custom\\ para editarlo)", name.c_str());
+    return bmp.Save(path.c_str(), &kPng, nullptr) == Gdiplus::Ok;
 #endif
+}
+
+void CustomSave(const std::string& name, const std::vector<uint8_t>& rgba, uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0 || rgba.size() < size_t(w) * h * 4 || IgnoreCustom())
+        return;
+    const auto path = CacheDir() / name;  // generated: cache\, never custom\ (the player's)
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    if (std::filesystem::exists(path, ec))
+        return;
+    if (SavePngFile(path, rgba, w, h))
+        Log("cache: %s generado (copialo a custom\\ para editarlo)", name.c_str());
 }
 
 namespace {
@@ -293,13 +299,13 @@ namespace {
 // time when the game loads that texture. "menu_words/<lang>/..." -> that language's pak (nullptr: not
 // a menu word, or no such pak: then SonicHeroes.pak, which held them before).
 PakReader* MenuWordsPak(const std::string& name) {
-    static const char* const kLangs[5] = {"en", "de", "fr", "es", "it"};
-    static PakReader paks[5];
-    static bool ok[5];
-    static std::once_flag once[5];
+    static const char* const kLangs[2] = {"en", "es"};  // the languages shipped (menu_words.cpp kLangDir)
+    static PakReader paks[2];
+    static bool ok[2];
+    static std::once_flag once[2];
     if (name.compare(0, 11, "menu_words/") != 0 || name.size() < 14 || name[13] != '/')
         return nullptr;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 2; i++) {
         if (name.compare(11, 2, kLangs[i]) != 0)
             continue;
         std::call_once(once[i], [i] {

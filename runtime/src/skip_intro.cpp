@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 #include "native_menu.h"
 #include "ppc_recomp_shared.h"
@@ -23,6 +24,8 @@ struct Task {
     uint32_t obj = 0;  // the live task (0 none)
 };
 Task g_tasks[] = {{"ADV_TITLE"}, {"ADV_FILESELECT"}, {"ADV_MAINMENU"}};
+// g_tasks: guest thread (SkipIntroFrame) and render thread (TitleQuitPhase, on a Back press).
+std::mutex g_tasksMutex;
 
 uint32_t FindString(const char* s) {
     const size_t n = std::strlen(s) + 1;
@@ -211,6 +214,7 @@ void SkipIntroFrame(PPCContext& ctx, uint8_t* base) {
         return;
     static unsigned frame = 0;
     ++frame;
+    std::lock_guard lk{g_tasksMutex};
     if (StageLoaded() || MovieLoaded()) {  // past the title (a video: debug player, story)
         g_done = true;
         return;

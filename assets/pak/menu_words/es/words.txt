@@ -1,0 +1,387 @@
+# menu_words/es: <archive under files/> <txd> <texture> <w> <h> <layer> full
+#               ... art <x0> <y0> <x1> <y1> <text x0> <text x1>  (1x, inclusive)
+# layer es/<id>.png: the Spanish layer (same texture on both discs).
+# art: the runtime replaces rows y0..y1, columns x0..x1 of the player's texture by the mean of
+# the row's columns outside text x0..x1, upscales 4x and puts the layer on top.
+# several boxes: one per word; art with no box: the layer only goes over the upscaled texture.
+advertise/S/adv_2p.one ADV_2P.TXD title_004 286 32 2p_title_004.png full
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_022 350 40 S_stg_sel_022.png art 21 8 312 35 28 195
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_028 350 40 S_stg_sel_028.png art 21 8 312 35 28 224
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_034 350 40 S_stg_sel_034.png art 21 8 312 35 27 190
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_040 350 40 S_stg_sel_040.png art 21 8 312 35 27 275
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_046 350 40 S_stg_sel_046.png art 21 8 312 35 28 208
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_052 350 40 S_stg_sel_052.png art 21 8 312 35 28 210
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_058 350 40 S_stg_sel_058.png art 21 8 312 35 27 201
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_064 350 40 S_stg_sel_064.png art 21 8 312 35 28 252
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_070 350 40 S_stg_sel_070.png art 21 8 312 35 28 302
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_076 350 40 S_stg_sel_076.png art 21 8 312 35 28 198
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_082 350 40 S_stg_sel_082.png art 21 8 312 35 27 239
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_088 350 40 S_stg_sel_088.png art 21 8 312 35 27 292
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_094 350 40 S_stg_sel_094.png art 21 8 312 35 27 206
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_100 350 40 S_stg_sel_100.png art 21 8 312 35 27 207
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_106 350 40 S_stg_sel_106.png art 21 8 312 35 28 212
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_112 350 40 S_stg_sel_112.png art 21 8 312 35 28 208
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_118 350 40 S_stg_sel_118.png art 21 8 312 35 28 255
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_124 350 40 S_stg_sel_124.png art 21 8 312 35 28 252
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_130 350 40 S_stg_sel_130.png art 21 8 312 35 27 175
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_136 350 40 S_stg_sel_136.png art 21 8 312 35 27 236
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_139 350 40 S_stg_sel_139.png art 21 8 312 35 26 249
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD S_stg_sel_142 350 40 S_stg_sel_142.png art 21 8 312 35 28 297
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_008 256 32 audio_b_008.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_012 256 32 audio_b_012.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_016 256 32 audio_b_016.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_020 256 32 audio_b_020.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_024 256 32 audio_b_024.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_028 256 32 audio_b_028.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_038 128 32 audio_b_038.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_042 256 32 audio_b_042.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_046 256 32 audio_b_046.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_050 512 32 audio_b_050.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_054 256 32 audio_b_054.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_058 256 32 audio_b_058.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_062 128 32 audio_b_062.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_066 256 32 audio_b_066.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_070 128 32 audio_b_070.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_074 256 32 audio_b_074.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_078 128 32 audio_b_078.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_082 256 32 audio_b_082.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_086 256 32 audio_b_086.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_090 256 32 audio_b_090.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_094 256 32 audio_b_094.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_098 128 32 audio_b_098.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_115 256 32 audio_b_115.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_119 256 32 audio_b_119.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_123 512 32 audio_b_123.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_127 512 32 audio_b_127.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_131 256 32 audio_b_131.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_135 256 32 audio_b_135.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_139 256 32 audio_b_139.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_143 256 32 audio_b_143.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_147 512 32 audio_b_147.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_151 256 32 audio_b_151.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_155 128 32 audio_b_155.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_159 128 32 audio_b_159.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_163 128 32 audio_b_163.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_167 128 32 audio_b_167.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_171 128 32 audio_b_171.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_175 128 32 audio_b_175.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_179 256 32 audio_b_179.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_183 256 32 audio_b_183.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_187 512 32 audio_b_187.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_191 256 32 audio_b_191.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_195 256 32 audio_b_195.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_221 512 32 audio_b_221.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_226 256 32 audio_b_226.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_231 256 32 audio_b_231.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_245 256 32 audio_b_245.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_250 128 32 audio_b_250.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_b_255 128 32 audio_b_255.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_001 264 64 audio_play_bgm_001.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_004 264 64 audio_play_bgm_004.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_007 262 64 audio_play_bgm_007.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_010 250 64 audio_play_bgm_010.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_013 322 64 audio_play_bgm_013.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_016 393 64 audio_play_bgm_016.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_019 220 64 audio_play_bgm_019.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_022 421 64 audio_play_bgm_022.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_025 460 64 audio_play_bgm_025.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_028 556 64 audio_play_bgm_028.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_031 434 64 audio_play_bgm_031.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_034 413 64 audio_play_bgm_034.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_037 334 64 audio_play_bgm_037.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_040 414 64 audio_play_bgm_040.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_043 496 64 audio_play_bgm_043.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_046 426 64 audio_play_bgm_046.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_049 422 64 audio_play_bgm_049.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_052 484 64 audio_play_bgm_052.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_055 496 64 audio_play_bgm_055.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_058 362 64 audio_play_bgm_058.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_061 368 64 audio_play_bgm_061.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_064 496 64 audio_play_bgm_064.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_067 178 64 audio_play_bgm_067.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_070 188 64 audio_play_bgm_070.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_073 188 64 audio_play_bgm_073.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_076 190 64 audio_play_bgm_076.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_079 188 64 audio_play_bgm_079.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_082 248 64 audio_play_bgm_082.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_085 400 64 audio_play_bgm_085.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_088 410 64 audio_play_bgm_088.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_091 344 64 audio_play_bgm_091.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_094 356 64 audio_play_bgm_094.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_097 356 64 audio_play_bgm_097.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_100 180 64 audio_play_bgm_100.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_103 258 64 audio_play_bgm_103.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_106 332 64 audio_play_bgm_106.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_109 218 64 audio_play_bgm_109.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_112 234 64 audio_play_bgm_112.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_115 222 64 audio_play_bgm_115.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_118 232 64 audio_play_bgm_118.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_121 232 64 audio_play_bgm_121.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_124 132 64 audio_play_bgm_124.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_127 416 64 audio_play_bgm_127.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_130 428 64 audio_play_bgm_130.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_133 428 64 audio_play_bgm_133.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_136 430 64 audio_play_bgm_136.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_139 214 64 audio_play_bgm_139.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_142 224 64 audio_play_bgm_142.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_play_bgm_145 224 64 audio_play_bgm_145.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_001 220 32 audio_y_001.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_011 280 30 audio_y_011.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_014 280 30 audio_y_014.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_017 280 30 audio_y_017.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_020 280 30 audio_y_020.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_030 280 30 audio_y_030.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_038 280 30 audio_y_038.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_042 280 30 audio_y_042.png full
+advertise/S/adv_audio.one ADV_AUDIO.TXD audio_y_046 280 30 audio_y_046.png full
+advertise/S/adv_bar.one ADV_BAR.TXD bar_003 400 34 bar_003.png art 222 6 330 28 221 317 44 6 184 28 44 171
+bobS.one BOB.TXD bob_best 128 16 bob_best.png full
+bobS.one BOB.TXD bobcntd_007 512 64 bobcntd_007.png full
+bobS.one BOB.TXD bobcntd_008 128 64 bobcntd_008.png full
+bobS.one BOB.TXD bobcntd_009 512 64 bobcntd_009.png full
+bobS.one BOB.TXD bobcntd_011 128 64 bobcntd_011.png full
+bobS.one BOB.TXD bobpas_001 128 32 bobpas_001.png full
+bobS.one BOB.TXD bobpas_003 128 32 bobpas_003.png full
+bobS.one BOB.TXD bobwin_001 256 64 bobwin_001.png full
+bobS.one BOB.TXD bobwin_003 256 64 bobwin_003.png full
+resultS_dispS.one RESULTS.TXD bonus_stage_result_001 256 32 bonus_stage_result_001.png full
+resultS_dispS.one RESULTS.TXD bonus_stage_result_003 256 32 bonus_stage_result_003.png full
+resultS_dispS.one RESULTS.TXD bonus_stage_result_011 128 16 bonus_stage_result_011.png full
+resultS_dispS.one RESULTS.TXD bonus_stage_result_013 128 16 bonus_stage_result_013.png full
+resultS_dispS.one RESULTS.TXD bonus_stage_result_015 128 16 bonus_stage_result_015.png full
+resultS_dispS.one RESULTS.TXD bonus_stage_result_017 256 32 bonus_stage_result_017.png full
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD bos_c 350 40 bos_c.png art 21 8 312 35 28 262
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD bos_d 350 40 bos_d.png art 21 8 312 35 28 212
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD bos_r 350 40 bos_r.png art 21 8 312 35 28 210
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD bos_s 350 40 bos_s.png art 21 8 312 35 28 217
+advertise/S/adv_cg.one ADV_CG.TXD cg_001 176 32 cg_001.png full
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_c_009 238 24 cgteam_c_009.png art/11 1 3 236 22 28 209
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_c_011 238 24 cgteam_c_011.png art/11 1 3 236 22 29 209
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_d_009 238 24 cgteam_d_009.png art/11 1 3 236 22 48 189
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_d_011 238 24 cgteam_d_011.png art/11 1 3 236 22 49 190
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_l_009 238 24 cgteam_l_009.png art/11 1 3 236 22 69 161
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_l_011 238 24 cgteam_l_011.png art/11 1 3 236 22 70 162
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_op_009 238 24 cgteam_op_009.png art/11 1 3 236 22 48 189
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_op_011 238 24 cgteam_op_011.png art/11 1 3 236 22 49 189
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_r_009 238 24 cgteam_r_009.png art/11 1 3 236 22 48 188
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_r_011 238 24 cgteam_r_011.png art/11 1 3 236 22 49 188
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_s_001 236 22 cgteam_s_001.png art/11 0 2 235 21 84 145
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_s_009 238 24 cgteam_s_009.png art/11 1 3 236 22 45 191
+advertise/S/adv_cg.one ADV_CG.TXD cgteam_s_011 238 24 cgteam_s_011.png art/11 1 3 236 22 46 191
+advertise/S/adv_cong.one ADV_CONG.TXD cong_001 14 44 cong_001.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_004 40 44 cong_004.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_007 42 44 cong_007.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_010 42 44 cong_010.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_013 42 44 cong_013.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_016 40 44 cong_016.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_019 46 44 cong_019.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_022 42 44 cong_022.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_025 40 44 cong_025.png full
+advertise/S/adv_cong.one ADV_CONG.TXD cong_028 18 44 cong_028.png full
+game_disp2S.one GAME_DISP2.TXD continue2p_001 256 32 continue2p_001.png full
+game_disp2S.one GAME_DISP2.TXD continue2p_005 64 32 continue2p_005.png full
+game_disp2S.one GAME_DISP2.TXD continue2p_007 64 32 continue2p_007.png full
+advertise/S/adv_deflicker.one ADV_DEFLICKER.TXD title_003 230 32 defl_title_003.png full
+game_disp2S.one GAME_DISP2.TXD draw2p_001 256 64 draw2p_001.png full
+advertise/S/adv_ganma.one ADV_GANMA.TXD title_001 225 34 ganma_title_001.png full
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_004 281 35 main_004.png full
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_007 266 116 main_007.png art 12 44 253 69 72 193
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_010 266 116 main_010.png art 12 44 253 69 90 174
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_013 266 116 main_013.png art 12 44 253 69 79 185
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_016 266 116 main_016.png art 12 44 253 69 83 182
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_019 266 116 main_019.png art 12 44 253 69 83 182
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_033 150 32 main_033.png full
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_036 266 116 main_036.png art 12 44 253 69 71 193
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_039 266 116 main_039.png art 12 44 253 69 46 217
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_042 266 116 main_042.png art 12 44 253 69 79 186
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_045 266 116 main_045.png art 12 44 253 69 76 189
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_048 266 116 main_048.png art 12 44 253 69 76 189
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_052 266 116 main_052.png art 12 44 253 69 79 186
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_056 266 116 main_056.png art 12 44 253 69 47 218
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_060 266 116 main_060.png art 12 44 253 69 71 193
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_064 266 116 main_064.png art 12 44 253 69 79 185
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_068 266 116 main_068.png art 12 44 253 69 90 174
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_075 128 32 main_075.png full
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_078 266 116 main_078.png art 12 44 253 69 62 209
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_081 266 116 main_081.png art 12 44 253 69 73 190
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_084 266 116 main_084.png art 12 44 253 69 73 190
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_088 266 116 main_088.png art 12 44 253 69 62 209
+advertise/S/adv_mainmenu.one ADV_MAINMENU.TXD main_092 266 116 main_092.png art 12 44 253 69 72 193
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_052 314 44 md_stg_sel_052.png art 70 7 302 36 89 287
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_055 314 44 md_stg_sel_055.png art 70 7 302 36 121 255
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_058 312 42 md_stg_sel_058.png art 70 6 300 35 129 239
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_061 314 44 md_stg_sel_061.png art 70 7 302 36 100 280
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_070 312 42 md_stg_sel_070.png art 70 6 300 35 129 239
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_073 314 44 md_stg_sel_073.png art 70 7 302 36 89 287
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_076 314 44 md_stg_sel_076.png art 70 7 302 36 100 280
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_079 314 44 md_stg_sel_079.png art 70 7 302 36 121 255
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_082 314 44 md_stg_sel_082.png art 70 7 302 36 116 252
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_085 314 44 md_stg_sel_085.png art 70 7 302 36 133 236
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_088 314 44 md_stg_sel_088.png art 70 7 302 36 122 258
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_091 314 44 md_stg_sel_091.png art 70 7 302 36 116 252
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_094 314 44 md_stg_sel_094.png art 70 7 302 36 122 258
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_097 314 44 md_stg_sel_097.png art 70 7 302 36 133 236
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_100 314 44 md_stg_sel_100.png art 70 7 302 36 137 233
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_103 314 44 md_stg_sel_103.png art 70 7 302 36 137 227
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_106 314 44 md_stg_sel_106.png art 70 7 302 36 137 233
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_109 314 44 md_stg_sel_109.png art 70 7 302 36 137 233
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_112 314 44 md_stg_sel_112.png art 70 7 302 36 137 233
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_115 314 44 md_stg_sel_115.png art 70 7 302 36 137 227
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_118 314 44 md_stg_sel_118.png art 70 7 302 36 112 270
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_121 314 44 md_stg_sel_121.png art 70 7 302 36 131 251
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_124 314 44 md_stg_sel_124.png art 70 7 302 36 109 262
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_127 314 44 md_stg_sel_127.png art 70 7 302 36 112 270
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_130 314 44 md_stg_sel_130.png art 70 7 302 36 109 262
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_133 314 44 md_stg_sel_133.png art 70 7 302 36 131 251
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_136 314 44 md_stg_sel_136.png art 70 7 302 36 119 258
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_139 314 44 md_stg_sel_139.png art 70 7 302 36 97 277
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_142 314 44 md_stg_sel_142.png art 70 7 302 36 106 272
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_145 314 44 md_stg_sel_145.png art 70 7 302 36 119 258
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_148 314 44 md_stg_sel_148.png art 70 7 302 36 106 272
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_151 314 44 md_stg_sel_151.png art 70 7 302 36 97 277
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_154 314 44 md_stg_sel_154.png art 70 7 302 36 112 262
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_157 314 44 md_stg_sel_157.png art 70 7 302 36 126 251
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_160 314 44 md_stg_sel_160.png art 70 7 302 36 127 247
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_163 314 44 md_stg_sel_163.png art 70 7 302 36 112 262
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_166 314 44 md_stg_sel_166.png art 70 7 302 36 127 247
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_169 314 44 md_stg_sel_169.png art 70 7 302 36 126 251
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_172 314 44 md_stg_sel_172.png art 70 7 302 36 115 257
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_175 314 44 md_stg_sel_175.png art 70 7 302 36 121 258
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_178 314 44 md_stg_sel_178.png art 70 7 302 36 123 240
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_181 314 44 md_stg_sel_181.png art 70 7 302 36 115 257
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_184 314 44 md_stg_sel_184.png art 70 7 302 36 123 240
+advertise/S/adv_2p.one ADV_2P.TXD md_stg_sel_187 314 44 md_stg_sel_187.png art 70 7 302 36 121 258
+stgtitle/stgtitle_dispS.one STGTILE2.TXD missiona_001 128 16 missiona_001.png art 1 1 62 14 5 59
+advertise/S/adv_deflicker.one ADV_DEFLICKER.TXD on_of_001 158 36 on_of_001.png art 34 4 126 31 63 99
+advertise/S/adv_deflicker.one ADV_DEFLICKER.TXD on_of_002 158 36 on_of_002.png art 34 4 126 31 63 89
+advertise/S/adv_deflicker.one ADV_DEFLICKER.TXD on_of_004 158 36 on_of_004.png art 34 4 126 31 63 99
+advertise/S/adv_deflicker.one ADV_DEFLICKER.TXD on_of_005 158 36 on_of_005.png art 34 4 126 31 64 90
+advertise/S/adv_option.one ADV_OPTION.TXD option_004 182 32 option_004.png full
+advertise/S/adv_option.one ADV_OPTION.TXD option_037 272 34 option_037.png full
+advertise/S/adv_option.one ADV_OPTION.TXD option_040 332 36 option_040.png full
+advertise/S/adv_option.one ADV_OPTION.TXD option_043 256 34 option_043.png full
+advertise/S/adv_option.one ADV_OPTION.TXD option_046 288 34 option_046.png full
+advertise/S/adv_option.one ADV_OPTION.TXD option_055 145 32 option_055.png full
+advertise/S/adv_option.one ADV_OPTION.TXD option_060 262 40 option_060.png art 9 6 252 31 87 188
+advertise/S/adv_option.one ADV_OPTION.TXD option_062 262 40 option_062.png art 9 6 252 31 89 162
+advertise/S/adv_option.one ADV_OPTION.TXD option_064 262 40 option_064.png art 9 6 252 31 10 252
+advertise/S/adv_option.one ADV_OPTION.TXD option_069 262 40 option_069.png art 9 6 252 31 87 188
+advertise/S/adv_option.one ADV_OPTION.TXD option_071 262 40 option_071.png art 9 6 252 31 89 162
+advertise/S/adv_option.one ADV_OPTION.TXD option_073 262 40 option_073.png art 9 6 252 31 10 252
+advertise/S/adv_option.one ADV_OPTION.TXD option_075 158 36 option_075.png art 7 5 149 29 44 114
+advertise/S/adv_option.one ADV_OPTION.TXD option_076 158 36 option_076.png art 7 5 149 29 44 108
+advertise/S/adv_option.one ADV_OPTION.TXD option_078 158 36 option_078.png art 7 5 149 29 44 114
+advertise/S/adv_option.one ADV_OPTION.TXD option_079 158 36 option_079.png art 7 5 149 29 44 108
+advertise/S/adv_option.one ADV_OPTION.TXD option_082 158 36 option_082.png art 7 5 149 29 33 125
+advertise/S/adv_option.one ADV_OPTION.TXD option_083 158 36 option_083.png art 7 5 149 29 26 129
+advertise/S/adv_option.one ADV_OPTION.TXD option_085 158 36 option_085.png art 7 5 149 29 32 124
+advertise/S/adv_option.one ADV_OPTION.TXD option_086 158 36 option_086.png art 7 5 149 29 25 132
+advertise/S/adv_option.one ADV_OPTION.TXD option_087 158 36 option_087.png art 7 5 149 29 23 132
+advertise/S/adv_option.one ADV_OPTION.TXD option_088 194 32 option_088.png art 36 2 156 30 49 147
+advertise/S/adv_option.one ADV_OPTION.TXD option_092 158 36 option_092.png art 7 5 149 29 33 125
+advertise/S/adv_option.one ADV_OPTION.TXD option_094 158 36 option_094.png art 7 5 149 29 23 132
+advertise/S/adv_option.one ADV_OPTION.TXD option_096 158 36 option_096.png art 7 5 149 29 25 132
+advertise/S/adv_option.one ADV_OPTION.TXD option_098 158 36 option_098.png art 7 5 149 29 26 129
+advertise/S/adv_option.one ADV_OPTION.TXD option_100 158 36 option_100.png art 7 5 149 29 32 124
+advertise/S/adv_pal.one ADV_PAL.TXD pal_007 350 56 pal_007.png art/20 8 9 239 40 32 239
+advertise/S/adv_pal.one ADV_PAL.TXD pal_013 94 37 pal_013.png full
+advertise/S/adv_pal.one ADV_PAL.TXD pal_014 84 37 pal_014.png full
+advertise/S/adv_pal.one ADV_PAL.TXD pal_016 559 229 pal_016.png art 20 95 539 123 51 511
+advertise/S/adv_pal.one ADV_PAL.TXD pal_021 559 229 pal_021.png art 20 95 539 123 103 461 20 125 539 149 186 376
+advertise/S/adv_pal.one ADV_PAL.TXD pal_023 559 229 pal_023.png art 20 95 539 123 103 461 20 125 539 149 186 376
+game_dispS.one GAME_DISP.TXD pause_003 128 32 pause_003.png full
+game_dispS.one GAME_DISP.TXD pause_005 128 32 pause_005.png full
+game_dispS.one GAME_DISP.TXD pause_007 128 32 pause_007.png full
+game_dispS.one GAME_DISP.TXD pause_009 64 16 pause_009.png full
+advertise/S/adv_progressive.one ADV_PROGRESSIVE.TXD progressive_005 400 34 progressive_005.png art 222 6 330 28 221 317 44 6 184 28 44 171
+advertise/S/adv_progressive.one ADV_PROGRESSIVE.TXD progressive_007 350 56 progressive_007.png art/20 8 9 239 40 32 239
+advertise/S/adv_progressive.one ADV_PROGRESSIVE.TXD progressive_016 559 229 progressive_016.png art 20 77 539 107 57 506 100 109 470 142 110 452
+advertise/S/adv_progressive.one ADV_PROGRESSIVE.TXD progressive_020 559 229 progressive_020.png art 20 77 539 107 67 496 20 109 539 142 115 446
+advertise/S/adv_progressive.one ADV_PROGRESSIVE.TXD progressive_022 559 229 progressive_022.png art 20 77 539 107 35 524 20 109 539 142 113 444
+resultA_dispS.one RESULTA.TXD result_001 256 32 result_001.png full
+resultA_dispS.one RESULTA.TXD result_003 256 32 result_003.png full
+resultA_dispS.one RESULTA.TXD result_015 128 16 result_015.png full
+resultA_dispS.one RESULTA.TXD result_017 128 16 result_017.png full
+resultA_dispS.one RESULTA.TXD result_018 128 16 result_018.png full
+resultA_dispS.one RESULTA.TXD result_019 64 16 result_019.png full
+resultA_dispS.one RESULTA.TXD result_021 256 32 result_021.png full
+game_dispS.one GAME_DISP.TXD sfa_001 128 16 sfa_001.png art 5 2 122 13 17 110
+game_dispS.one GAME_DISP.TXD sfa_017 128 16 sfa_017.png art 5 2 122 13 16 110
+game_dispS.one GAME_DISP.TXD sfa_021 128 16 sfa_021.png art 5 3 122 13 17 110
+stgtitle/stg87title_dispS.one SPSTGTILE.TXD splstg2p_011 256 64 splstg2p_011.png full
+stgtitle/stg40title_dispS.one SPSTGTILE.TXD splstg_009 512 64 splstg_009.png full
+stgtitle/stg40title_dispS.one SPSTGTILE.TXD splstg_011 128 64 splstg_011.png full
+stgtitle/stg40title_dispS.one SPSTGTILE.TXD splstg_015 512 32 splstg_015.png full
+stgtitle/stg40title_dispS.one SPSTGTILE.TXD splstg_017 512 32 splstg_017.png full
+stgtitle/stg40title_dispS.one SPSTGTILE.TXD splstg_019 512 32 splstg_019.png full
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD stage_no 350 40 stage_no.png art 26 4 300 35 57 198
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_007 102 44 stage_sel_007.png art 31 4 70 11 32 69 5 15 96 42 14 87
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_013 102 44 stage_sel_013.png art 31 4 70 11 32 69 5 15 96 42 16 85
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_019 102 44 stage_sel_019.png art 31 4 70 11 32 69 5 15 96 42 16 83
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_022 102 44 stage_sel_022.png art 31 4 70 11 32 69
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_040 132 58 stage_sel_040.png art 41 4 90 15 41 89 5 20 125 51 18 113
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_043 132 58 stage_sel_043.png art 41 4 90 15 41 89
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_052 376 70 stage_sel_052.png art 115 24 346 46 117 257
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_054 376 70 stage_sel_054.png art 115 24 346 46 118 316
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_056 376 70 stage_sel_056.png art 115 24 346 46 118 252
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_062 376 70 stage_sel_062.png art 115 24 346 46 118 235
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_064 376 70 stage_sel_064.png art 115 24 346 46 118 262
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_066 376 70 stage_sel_066.png art 115 24 346 46 118 260
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_068 376 70 stage_sel_068.png art 115 24 346 46 118 255
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_070 132 58 stage_sel_070.png art 41 4 90 15 41 89 5 20 125 51 22 111
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_072 132 58 stage_sel_072.png art 41 4 90 15 41 89
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_075 132 58 stage_sel_075.png art 41 4 90 15 41 89 5 20 125 51 21 109
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_078 132 58 stage_sel_078.png art 41 4 90 15 41 89
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_081 132 58 stage_sel_081.png art 41 4 90 15 41 89 5 20 125 51 6 125
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_084 132 58 stage_sel_084.png art 41 4 90 15 41 89
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_089 102 36 stage_sel_089.png art 5 3 96 30 7 94
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_098 134 46 stage_sel_098.png art 7 4 126 38 9 121
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_107 134 46 stage_sel_107.png art
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_114 376 70 stage_sel_114.png art 115 24 346 46 119 253
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_119 376 70 stage_sel_119.png art 115 24 346 46 118 316
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_121 376 70 stage_sel_121.png art 115 24 346 46 118 258
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_123 376 70 stage_sel_123.png art 115 24 346 46 118 255
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_125 376 70 stage_sel_125.png art 115 24 346 46 117 259
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_127 376 70 stage_sel_127.png art 115 24 346 46 117 259
+advertise/S/adv_story.one ADV_STORY.TXD stage_sel_129 376 70 stage_sel_129.png art 115 24 346 46 117 235
+game_disp2S.one GAME_DISP2.TXD start2p_001 512 64 start2p_001.png full
+game_disp2S.one GAME_DISP2.TXD start2p_003 512 64 start2p_003.png full
+stgtitle/stgtitle_dispS.one STGTILE2.TXD stgttl_028 64 16 stgttl_028.png full
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_004 512 64 team_bar1p_004.png art 24 21 150 36 33 98
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_007 512 64 team_bar1p_007.png art 24 21 150 36 33 98 160 23 284 40 190 257
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_010 137 22 team_bar1p_010.png art 3 2 133 19 36 103
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_013 512 64 team_bar1p_013.png art 24 21 150 36 33 98 160 23 284 40 191 255
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_016 137 22 team_bar1p_016.png art 3 2 133 19 37 101
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_019 512 64 team_bar1p_019.png art 24 21 150 36 33 98 160 23 284 40 192 254
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_022 137 22 team_bar1p_022.png art 3 2 133 19 38 100
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_025 512 64 team_bar1p_025.png art 24 21 150 36 33 98 160 23 284 40 177 265
+advertise/S/adv_2p.one ADV_2P.TXD team_bar1p_028 137 22 team_bar1p_028.png art 3 2 133 19 23 111
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_004 512 64 team_bar2p_004.png art 24 21 150 36 33 98
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_007 512 64 team_bar2p_007.png art 24 21 150 36 33 98 160 23 284 40 190 257
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_010 137 22 team_bar2p_010.png art 3 2 133 19 36 103
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_013 512 64 team_bar2p_013.png art 24 21 150 36 33 98 160 23 284 40 191 255
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_016 137 22 team_bar2p_016.png art 3 2 133 19 37 101
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_019 512 64 team_bar2p_019.png art 24 21 150 36 33 98 160 23 284 40 192 254
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_022 137 22 team_bar2p_022.png art 3 2 133 19 38 100
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_025 512 64 team_bar2p_025.png art 24 21 150 36 33 98 160 23 284 40 177 265
+advertise/S/adv_2p.one ADV_2P.TXD team_bar2p_028 137 22 team_bar2p_028.png art 3 2 133 19 23 111
+advertise/S/adv_2p.one ADV_2P.TXD title2_004 158 32 title2_004.png full
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD title_001 136 20 title_001.png full
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD title_003 500 38 title_003.png full
+advertise/S/adv_story.one ADV_STORY.TXD title_004 170 32 title_004.png full
+advertise/S/adv_challenge.one ADV_CHALLENGE.TXD title_006 408 156 title_006.png art 9 104 182 126 11 171 9 58 180 74 11 70 9 8 180 24 10 105
+advertise/S/adv_2p.one ADV_2P.TXD title_007 124 32 title_007.png full
+advertise/S/adv_2p.one ADV_2P.TXD title_010 250 34 title_010.png full
+advertise/S/adv_2p.one ADV_2P.TXD title_013 232 34 title_013.png full
+advertise/S/adv_title.one ADV_TITLE.TXD title_015 128 16 title_015.png full
+advertise/S/adv_2p.one ADV_2P.TXD title_016 336 34 title_016.png full
+advertise/S/adv_2p.one ADV_2P.TXD title_019 232 34 title_019.png full
+advertise/S/adv_2p.one ADV_2P.TXD title_022 332 34 title_022.png full
+advertise/S/adv_fileselect.one ADV_FILESELECT.TXD win1_006 132 42 win1_006.png full
+advertise/S/adv_fileselect.one ADV_FILESELECT.TXD win1_007 132 42 win1_007.png full
+advertise/S/adv_fileselect.one ADV_FILESELECT.TXD win1_008 132 42 win1_008.png full
+advertise/S/adv_fileselect.one ADV_FILESELECT.TXD win1_009 132 42 win1_009.png full
+advertise/S/adv_fileselect.one ADV_FILESELECT.TXD win2_007 132 42 win2_007.png full
+advertise/S/adv_fileselect.one ADV_FILESELECT.TXD win2_008 132 42 win2_008.png full
+game_disp2S.one GAME_DISP2.TXD win2p_001 512 64 win2p_001.png full
+game_disp2S.one GAME_DISP2.TXD win2p_003 512 64 win2p_003.png full

@@ -347,142 +347,98 @@ bool capture_step(double now, bool* changed) {
   return false;
 }
 
-// ---- Icons, in the flat style of the menu's button art (assets/pak/menu/buttons) ----
-const ImU32 kBody = IM_COL32(34, 36, 44, 255), kRing = IM_COL32(12, 12, 16, 255);
-
+// ---- Icons: the standard button art (assets/pak/menu/buttons/btn_*.png, tools/make_ctrl_glyphs.py) ----
 ImU32 with_alpha(ImU32 c, float a) {
   const int al = static_cast<int>(((c >> IM_COL32_A_SHIFT) & 0xFF) * std::clamp(a, 0.f, 1.f));
   return (c & ~IM_COL32_A_MASK) | (static_cast<ImU32>(al) << IM_COL32_A_SHIFT);
 }
 
-// Face button: dark disc with a black ring, the letter or the PlayStation shape in colour.
-float face(ImDrawList* dl, ImVec2 c, float h, const char* letter, ImU32 col, int shape, float a, bool measure) {
-  const float r = h * 0.5f;
-  if (measure)
-    return h;
-  dl->AddCircleFilled(c, r, with_alpha(kRing, a), 40);
-  dl->AddCircleFilled(c, r * 0.9f, with_alpha(kBody, a), 40);
-  const ImU32 cc = with_alpha(col, a);
-  const float th = std::max(2.f, h * 0.075f);
-  switch (shape) {
-  case 1: {  // cross
-    const float d = r * 0.36f;
-    dl->AddLine(ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), cc, th);
-    dl->AddLine(ImVec2(c.x - d, c.y + d), ImVec2(c.x + d, c.y - d), cc, th);
-    break;
-  }
-  case 2:  // circle
-    dl->AddCircle(c, r * 0.4f, cc, 32, th);
-    break;
-  case 3: {  // square
-    const float d = r * 0.34f;
-    dl->AddRect(ImVec2(c.x - d, c.y - d), ImVec2(c.x + d, c.y + d), cc, 0.f, 0, th);
-    break;
-  }
-  case 4: {  // triangle
-    const float d = r * 0.44f;
-    dl->AddTriangle(ImVec2(c.x, c.y - d), ImVec2(c.x + d * 0.95f, c.y + d * 0.62f),
-                    ImVec2(c.x - d * 0.95f, c.y + d * 0.62f), cc, th);
-    break;
-  }
-  default: {
-    const float k = h / 42.f;
-    text(dl, ImVec2(c.x - text_w(letter, k) * 0.5f, c.y - mid_off(k)), k, cc, letter, false);
-  }
-  }
-  return h;
-}
-
-// Shoulder / trigger / small button: a rounded dark pill with its label.
-float pill(ImDrawList* dl, ImVec2 c, float h, const char* label, bool trigger, float a, bool measure) {
-  const float k = h / 46.f;
-  const float w = std::max(h * 1.45f, text_w(label, k) + h * 0.7f);
-  if (measure)
-    return w;
-  const ImVec2 p0(c.x - w * 0.5f, c.y - h * 0.42f), p1(c.x + w * 0.5f, c.y + h * 0.42f);
-  const float rr = trigger ? h * 0.42f : h * 0.22f;
-  dl->AddRectFilled(p0, p1, with_alpha(kRing, a), rr);
-  const float in = h * 0.05f;
-  dl->AddRectFilled(ImVec2(p0.x + in, p0.y + in), ImVec2(p1.x - in, p1.y - in), with_alpha(kBody, a), rr - in);
-  text(dl, ImVec2(c.x - text_w(label, k) * 0.5f, c.y - mid_off(k)), k, with_alpha(IM_COL32(236, 236, 242, 255), a),
-       label, false);
+// Draws image `name` of height h centred at c; returns its width (0 while not loaded).
+float art(ImDrawList* dl, const char* name, ImVec2 c, float h, float a, bool measure) {
+  const Tex& t = image(name);
+  if (t.state != 2 || t.h <= 0.f)
+    return 0.f;
+  const float w = h * t.w / t.h;
+  if (!measure)
+    dl->AddImage(t.id, ImVec2(c.x - w * 0.5f, c.y - h * 0.5f), ImVec2(c.x + w * 0.5f, c.y + h * 0.5f), ImVec2(0, 0),
+                 ImVec2(1, 1), IM_COL32(255, 255, 255, static_cast<int>(255.f * std::clamp(a, 0.f, 1.f))));
   return w;
 }
 
-// D-pad: a dark cross with the pressed arm white.
-float dpad(ImDrawList* dl, ImVec2 c, float h, int dir, float a, bool measure) {
+// A blank cap (btn_kb_blank / btn_pill_blank) stretched to fit `label`: both ends kept, the middle
+// stretched, the label written in `ink`.
+float capped(ImDrawList* dl, const char* blank, const std::string& label, ImU32 ink, float edge, ImVec2 c, float h,
+             float kText, float yText, float a, bool measure) {
+  const Tex& t = image(blank);
+  if (t.state != 2 || t.h <= 0.f)
+    return 0.f;
+  const float k = h * kText;
+  const float end = h * t.w / t.h * edge;  // one end, on screen
+  const float w = std::max(h * t.w / t.h, text_w(label.c_str(), k) + end * 1.4f);
   if (measure)
-    return h;
-  const float r = h * 0.48f, t = h * 0.17f;
-  auto bar = [&](ImU32 col, float grow) {
-    dl->AddRectFilled(ImVec2(c.x - t - grow, c.y - r - grow), ImVec2(c.x + t + grow, c.y + r + grow), col, 3.f);
-    dl->AddRectFilled(ImVec2(c.x - r - grow, c.y - t - grow), ImVec2(c.x + r + grow, c.y + t + grow), col, 3.f);
-  };
-  bar(with_alpha(kRing, a), h * 0.04f);
-  bar(with_alpha(kBody, a), 0.f);
-  const ImU32 w = with_alpha(IM_COL32(240, 240, 246, 255), a);
-  const float m = t * 0.72f;
-  switch (dir) {
-  case 0: dl->AddRectFilled(ImVec2(c.x - m, c.y - r + m * 0.4f), ImVec2(c.x + m, c.y - t), w, 2.f); break;
-  case 1: dl->AddRectFilled(ImVec2(c.x - m, c.y + t), ImVec2(c.x + m, c.y + r - m * 0.4f), w, 2.f); break;
-  case 2: dl->AddRectFilled(ImVec2(c.x - r + m * 0.4f, c.y - m), ImVec2(c.x - t, c.y + m), w, 2.f); break;
-  default: dl->AddRectFilled(ImVec2(c.x + t, c.y - m), ImVec2(c.x + r - m * 0.4f, c.y + m), w, 2.f); break;
-  }
-  return h;
+    return w;
+  const ImU32 col = IM_COL32(255, 255, 255, static_cast<int>(255.f * std::clamp(a, 0.f, 1.f)));
+  const float x0 = c.x - w * 0.5f, y0 = c.y - h * 0.5f, y1 = c.y + h * 0.5f;
+  dl->AddImage(t.id, ImVec2(x0, y0), ImVec2(x0 + end, y1), ImVec2(0, 0), ImVec2(edge, 1), col);
+  dl->AddImage(t.id, ImVec2(x0 + end, y0), ImVec2(x0 + w - end, y1), ImVec2(edge, 0), ImVec2(1 - edge, 1), col);
+  dl->AddImage(t.id, ImVec2(x0 + w - end, y0), ImVec2(x0 + w, y1), ImVec2(1 - edge, 0), ImVec2(1, 1), col);
+  text(dl, ImVec2(c.x - text_w(label.c_str(), k) * 0.5f, c.y + h * yText - mid_off(k)), k, with_alpha(ink, a),
+       label.c_str(), false);
+  return w;
 }
 
-// Stick: a dark disc with a lighter cap and its letter.
-float stick(ImDrawList* dl, ImVec2 c, float h, const char* label, float a, bool measure) {
-  if (measure)
-    return h;
-  const float r = h * 0.5f;
-  dl->AddCircleFilled(c, r, with_alpha(kRing, a), 40);
-  dl->AddCircleFilled(c, r * 0.9f, with_alpha(kBody, a), 40);
-  dl->AddCircle(c, r * 0.62f, with_alpha(IM_COL32(120, 124, 140, 255), a), 40, std::max(2.f, h * 0.05f));
-  const float k = h / 52.f;
-  text(dl, ImVec2(c.x - text_w(label, k) * 0.5f, c.y - mid_off(k)), k, with_alpha(IM_COL32(236, 236, 242, 255), a),
-       label, false);
-  return h;
-}
-
-// A controller input in the prompt style (1 GameCube / Nintendo, 2 Xbox, 3 PlayStation).
-float pad_icon(ImDrawList* dl, int style, u32 native, ImVec2 c, float h, float a, bool measure = false) {
-  const bool ps = style == 3, xb = style == 2;
+// The art of a controller input in the prompt style (1 GameCube, 2 Xbox, 3 PlayStation).
+const char* pad_art(int style, u32 native) {
+  const bool gc = style == 1, ps = style == 3;
   switch (native) {
-  case SDL_GAMEPAD_BUTTON_SOUTH:
-    return ps ? face(dl, c, h, "", IM_COL32(124, 172, 255, 255), 1, a, measure)
-              : face(dl, c, h, "A", xb ? IM_COL32(106, 196, 80, 255) : IM_COL32(64, 200, 150, 255), 0, a, measure);
-  case SDL_GAMEPAD_BUTTON_EAST:
-    return ps ? face(dl, c, h, "", IM_COL32(240, 71, 63, 255), 2, a, measure)
-              : face(dl, c, h, xb ? "B" : "X", xb ? IM_COL32(240, 71, 63, 255) : IM_COL32(220, 220, 228, 255), 0, a,
-                     measure);
-  case SDL_GAMEPAD_BUTTON_WEST:
-    return ps ? face(dl, c, h, "", IM_COL32(240, 138, 214, 255), 3, a, measure)
-              : face(dl, c, h, xb ? "X" : "B", xb ? IM_COL32(61, 143, 240, 255) : IM_COL32(240, 71, 63, 255), 0, a,
-                     measure);
-  case SDL_GAMEPAD_BUTTON_NORTH:
-    return ps ? face(dl, c, h, "", IM_COL32(64, 214, 170, 255), 4, a, measure)
-              : face(dl, c, h, "Y", xb ? IM_COL32(250, 200, 50, 255) : IM_COL32(220, 220, 228, 255), 0, a, measure);
-  case SDL_GAMEPAD_BUTTON_BACK: return pill(dl, c, h, ps ? "SHARE" : xb ? "VIEW" : "-", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_START: return pill(dl, c, h, ps ? "OPTIONS" : xb ? "MENU" : "START", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_LEFT_STICK: return stick(dl, c, h, ps ? "L3" : "LS", a, measure);
-  case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return stick(dl, c, h, ps ? "R3" : "RS", a, measure);
-  case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return pill(dl, c, h, ps ? "L1" : xb ? "LB" : "L", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return pill(dl, c, h, ps ? "R1" : xb ? "RB" : "R", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_DPAD_UP: return dpad(dl, c, h, 0, a, measure);
-  case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return dpad(dl, c, h, 1, a, measure);
-  case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return dpad(dl, c, h, 2, a, measure);
-  case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return dpad(dl, c, h, 3, a, measure);
-  case PAD_NATIVE_TRIGGER_LEFT: return pill(dl, c, h, ps ? "L2" : xb ? "LT" : "ZL", true, a, measure);
-  case PAD_NATIVE_TRIGGER_RIGHT: return pill(dl, c, h, ps ? "R2" : xb ? "RT" : "ZR", true, a, measure);
-  case SDL_GAMEPAD_BUTTON_TOUCHPAD: return pill(dl, c, h, "TOUCH", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_MISC1: return pill(dl, c, h, "M1", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return pill(dl, c, h, "P1", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return pill(dl, c, h, "P2", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return pill(dl, c, h, "P3", false, a, measure);
-  case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return pill(dl, c, h, "P4", false, a, measure);
-  default: return 0.f;
+  case SDL_GAMEPAD_BUTTON_SOUTH: return gc ? "btn_gc_a" : ps ? "btn_ps_cross" : "btn_xb_a";
+  case SDL_GAMEPAD_BUTTON_WEST: return gc ? "btn_gc_b" : ps ? "btn_ps_square" : "btn_xb_x";
+  case SDL_GAMEPAD_BUTTON_EAST: return gc ? "btn_gc_x" : ps ? "btn_ps_circle" : "btn_xb_b";
+  case SDL_GAMEPAD_BUTTON_NORTH: return gc ? "btn_gc_y" : ps ? "btn_ps_triangle" : "btn_xb_y";
+  case SDL_GAMEPAD_BUTTON_START: return gc ? "btn_gc_start" : ps ? "btn_ps_options" : "btn_xb_menu";
+  case SDL_GAMEPAD_BUTTON_BACK: return ps ? "btn_ps_share" : "btn_xb_view";
+  case SDL_GAMEPAD_BUTTON_LEFT_STICK: return ps ? "btn_ps_l3" : "btn_xb_ls";
+  case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return ps ? "btn_ps_r3" : "btn_xb_rs";
+  case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return ps ? "btn_ps_l1" : "btn_xb_lb";
+  case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return gc ? "btn_gc_z" : ps ? "btn_ps_r1" : "btn_xb_rb";  // GC: Z
+  case PAD_NATIVE_TRIGGER_LEFT: return gc ? "btn_gc_l" : ps ? "btn_ps_l2" : "btn_xb_lt";
+  case PAD_NATIVE_TRIGGER_RIGHT: return gc ? "btn_gc_r" : ps ? "btn_ps_r2" : "btn_xb_rt";
+  case SDL_GAMEPAD_BUTTON_DPAD_UP: return gc ? "btn_gc_dpad_up" : "btn_dpad_up";
+  case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return gc ? "btn_gc_dpad_down" : "btn_dpad_down";
+  case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return gc ? "btn_gc_dpad_left" : "btn_dpad_left";
+  case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return gc ? "btn_gc_dpad_right" : "btn_dpad_right";
+  default: return nullptr;
   }
+}
+
+float pad_icon(ImDrawList* dl, int style, u32 native, ImVec2 c, float h, float a, bool measure = false) {
+  if (const char* n = pad_art(style, native)) {
+    // GameCube B is the small one next to the big A, as on the controller.
+    const float k = style == 1 && native == SDL_GAMEPAD_BUTTON_WEST ? 0.8f : 1.f;
+    const Tex& t = image(n);
+    const bool wide = t.state == 2 && t.w > t.h * 1.3f;  // shoulders, triggers, pills
+    return art(dl, n, c, h * k * (wide ? 0.8f : 1.f), a, measure);
+  }
+  const char* lab = native == SDL_GAMEPAD_BUTTON_TOUCHPAD        ? "TOUCH"
+                    : native == SDL_GAMEPAD_BUTTON_MISC1         ? "M1"
+                    : native == SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 ? "P1"
+                    : native == SDL_GAMEPAD_BUTTON_LEFT_PADDLE1  ? "P2"
+                    : native == SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2 ? "P3"
+                    : native == SDL_GAMEPAD_BUTTON_LEFT_PADDLE2  ? "P4"
+                                                                 : nullptr;
+  if (lab == nullptr)
+    return 0.f;
+  return capped(dl, "btn_pill_blank", lab, IM_COL32(232, 232, 238, 255), 0.18f, c, h * 0.6f, 1.f / 62.f, 0.f, a,
+                measure);
+}
+
+// The stick a movement / camera row is on (fixed on the controller).
+float stick_icon(ImDrawList* dl, int style, int action, ImVec2 c, float h, float a) {
+  const bool left = kActions[action].axis <= PAD_AXIS_LEFT_Y_NEG;
+  const char* n = style == 1   ? (left ? "btn_gc_stick" : "btn_gc_cstick")
+                  : style == 3 ? (left ? "btn_ps_l3" : "btn_ps_r3")
+                               : (left ? "btn_xb_ls" : "btn_xb_rs");
+  return art(dl, n, c, h, a, false);
 }
 
 // Short label of a key (SDL names are English and long).
@@ -515,37 +471,26 @@ std::string key_label(int sc) {
   return s;
 }
 
-// Keyboard key: a white key cap with a grey bottom edge (btn_kb_* art); arrows drawn as triangles.
+// Keyboard key: the standard key cap (btn_kb_*), stretched for long names, arrows as triangles.
 float key_icon(ImDrawList* dl, int sc, ImVec2 c, float h, float a, bool measure = false) {
   const bool arrow = sc == SDL_SCANCODE_UP || sc == SDL_SCANCODE_DOWN || sc == SDL_SCANCODE_LEFT ||
                      sc == SDL_SCANCODE_RIGHT;
   const std::string lab = arrow ? "" : key_label(sc);
-  const float k = h / 46.f;
-  const float w = std::max(h * 0.95f, text_w(lab.c_str(), k) + h * 0.55f);
-  if (measure)
+  const float kt = lab.size() <= 1 ? 1.f / 40.f : 1.f / 54.f;
+  const float w = capped(dl, "btn_kb_blank", lab, IM_COL32(16, 16, 22, 255), 0.3f, c, h, kt, -0.04f, a, measure);
+  if (measure || w <= 0.f || !arrow)
     return w;
-  const float r = h * 0.2f, edge = h * 0.1f;
-  const ImVec2 p0(c.x - w * 0.5f, c.y - h * 0.5f), p1(c.x + w * 0.5f, c.y + h * 0.5f);
-  dl->AddRectFilled(p0, p1, with_alpha(IM_COL32(150, 150, 158, 255), a), r);
-  dl->AddRectFilled(p0, ImVec2(p1.x, p1.y - edge), with_alpha(IM_COL32(238, 238, 242, 255), a), r);
-  const ImU32 ink = with_alpha(IM_COL32(30, 30, 38, 255), a);
-  const ImVec2 m(c.x, c.y - edge * 0.5f);
-  if (arrow) {
-    const float d = h * 0.2f;
-    switch (sc) {
-    case SDL_SCANCODE_UP: dl->AddTriangleFilled(ImVec2(m.x, m.y - d), ImVec2(m.x + d, m.y + d * 0.7f), ImVec2(m.x - d, m.y + d * 0.7f), ink); break;
-    case SDL_SCANCODE_DOWN: dl->AddTriangleFilled(ImVec2(m.x, m.y + d), ImVec2(m.x - d, m.y - d * 0.7f), ImVec2(m.x + d, m.y - d * 0.7f), ink); break;
-    case SDL_SCANCODE_LEFT: dl->AddTriangleFilled(ImVec2(m.x - d, m.y), ImVec2(m.x + d * 0.7f, m.y - d), ImVec2(m.x + d * 0.7f, m.y + d), ink); break;
-    default: dl->AddTriangleFilled(ImVec2(m.x + d, m.y), ImVec2(m.x - d * 0.7f, m.y + d), ImVec2(m.x - d * 0.7f, m.y - d), ink); break;
-    }
-  } else {
-    text(dl, ImVec2(m.x - text_w(lab.c_str(), k) * 0.5f, m.y - mid_off(k)), k, ink, lab.c_str(), false);
+  const ImU32 ink = with_alpha(IM_COL32(16, 16, 22, 255), a);
+  const ImVec2 m(c.x, c.y - h * 0.04f);
+  const float d = h * 0.17f;
+  switch (sc) {
+  case SDL_SCANCODE_UP: dl->AddTriangleFilled(ImVec2(m.x, m.y - d), ImVec2(m.x + d, m.y + d * 0.7f), ImVec2(m.x - d, m.y + d * 0.7f), ink); break;
+  case SDL_SCANCODE_DOWN: dl->AddTriangleFilled(ImVec2(m.x, m.y + d), ImVec2(m.x - d, m.y - d * 0.7f), ImVec2(m.x + d, m.y - d * 0.7f), ink); break;
+  case SDL_SCANCODE_LEFT: dl->AddTriangleFilled(ImVec2(m.x - d, m.y), ImVec2(m.x + d * 0.7f, m.y - d), ImVec2(m.x + d * 0.7f, m.y + d), ink); break;
+  default: dl->AddTriangleFilled(ImVec2(m.x + d, m.y), ImVec2(m.x - d * 0.7f, m.y + d), ImVec2(m.x - d * 0.7f, m.y - d), ink); break;
   }
   return w;
 }
-
-// The controller cell of a stick row: the stick it is on, fixed.
-const char* stick_note(int i) { return kActions[i].axis <= PAD_AXIS_LEFT_Y_NEG ? "L" : "R"; }
 
 }  // namespace ctl
 

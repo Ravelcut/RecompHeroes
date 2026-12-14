@@ -347,6 +347,8 @@ const char* FileOf(const std::string& name) {
         return "background_standard_4_3.png";
     if (name == "options_background")
         return "options_background.jpg";
+    if (name == "recomp_logo")  // the quit dialog on the title (README / launcher logo)
+        return "recomp_logo.png";
     return nullptr;
 }
 

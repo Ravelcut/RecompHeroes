@@ -161,10 +161,10 @@ bool ResolveGuest(void*, u32 address, u32 size, DolGuestAddressSpace space, DolG
         phys = address & 0x3FFFFFFFu;
     else
         phys = address & 0x3FFFFFFFu;
-    if (phys >= kMem1Size)
+    if (phys >= kGuestRamSize)
         return false;
     *data = g_base + 0x80000000u + phys;
-    *available = kMem1Size - phys;
+    *available = kGuestRamSize - phys;
     (void)size;
     return true;
 }
@@ -530,7 +530,7 @@ void LogGuestStack() {
         if (!IsGuestRam(sp) || (sp & 3u) != 0u)
             break;
         const uint32_t next = Read32(sp);
-        if (next <= sp || next >= 0x81800000u)
+        if (next <= sp || next >= kGuestRamEnd)
             break;
         Log("  guest #%d %s", i, SymbolName(Read32(next + 4u)));
         sp = next;
@@ -827,6 +827,8 @@ static int RunGameImpl() {
         const std::string& a = args[i];
         if (a == "--launcher" || a == "--LAUNCHER")
             show_launcher = true;
+        else if (a == "--update-preview")
+            update_preview = true;
         else if (a == "--disc" && i + 1 < args.size()) {
             disc = plat::PathFromUtf8(args[++i]);  // RecompLauncher Easy Setup: {input:game}
             if (disc.is_relative() && !g_start_dir.empty())
@@ -912,6 +914,7 @@ static int RunGameImpl() {
 #endif
     char arg0[] = "SonicHeroes";
     char* argv[] = {arg0, nullptr};
+    PerfDropsInit();  // before the renderer: the GPU timestamps are a device feature
     if (!dol_aurora_initialize(1, argv, &cfg))
         Fatal("Can't initialize the renderer (WebGPU)");
     {

@@ -127,6 +127,8 @@ void ApplySetAt(const std::string& changes) {
             g.subtitle_bg = i;
         else if (k == "subsize")
             g.subtitle_size = i;
+        else if (k == "hdfont")
+            g.hd_font = i != 0;
     }
     Log("SH_SETAT: %s", changes.c_str());
     SettingsApplyRenderer();
@@ -145,10 +147,7 @@ void PcMenuInit() {
 }
 
 void PcMenuFrame() {
-    bool options = false;
-    for (int i = 0; i < 2; i++)
-        if (gxc::g_watch_seen[i] != 0 && gxc::g_hud_frame - gxc::g_watch_seen[i] <= 3)
-            options = true;
+    OptionsHexTitleFrame();
     aurora_pcmenu_set_options_screen(false);  // the PC hexagon is the entry there now
     // PC menu up in a stage: the game's 2D (pause box, HUD) is left out of the frames, so the
     // menu's blurred backdrop is the scene alone. On the Options screen everything is 2D: kept.

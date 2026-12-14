@@ -318,7 +318,7 @@ void Rgb5a3(uint32_t v, uint8_t* d) {
     }
 }
 
-// A C4/C8 texture by name from a RenderWare GameCube texture dictionary.
+// A C4/C8 or RGB5A3 texture by name from a RenderWare GameCube texture dictionary.
 bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out) {
     bool found = false;
     auto walk = [&](auto&& self, size_t p, size_t end, int depth) -> void {
@@ -334,13 +334,14 @@ bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out) {
                 const uint8_t* s = &t[body];
                 const uint32_t w = Be16(s + 0x5C), h = Be16(s + 0x5E), fmt = s[0x62];
                 const uint32_t colors = fmt == 8u ? 16u : fmt == 9u ? 256u : 0u;
+                const bool direct = fmt == 5u || fmt == 4u;  // RGB5A3 (challenge team bars), RGB565 (CG theatre)
                 const size_t q = 0x68 + size_t(colors) * 2;
-                if (colors == 0 || w == 0 || h == 0 || q + 4 > size)
+                if ((colors == 0 && !direct) || w == 0 || h == 0 || q + 4 > size)
                     return;
                 const uint32_t dsz = Be32(s + q);
-                const uint32_t tw = 8, th = fmt == 8u ? 8u : 4u;
+                const uint32_t tw = direct ? 4u : 8u, th = fmt == 8u ? 8u : 4u;
                 const uint32_t W = (w + tw - 1) / tw * tw, H = (h + th - 1) / th * th;
-                if (q + 4 + dsz > size || dsz < (fmt == 8u ? W * H / 2 : W * H))
+                if (q + 4 + dsz > size || dsz < (fmt == 8u ? W * H / 2 : direct ? W * H * 2 : W * H))
                     return;
                 uint8_t pal[256][4];
                 for (uint32_t i = 0; i < colors; i++)
@@ -353,10 +354,19 @@ bool TxdTexture(const std::vector<uint8_t>& t, const char* name, Tex& out) {
                     for (uint32_t tx = 0; tx < W; tx += tw)
                         for (uint32_t y = 0; y < th; y++)
                             for (uint32_t x = 0; x < tw; x++, i++) {
-                                const uint32_t v = fmt == 8u ? ((i & 1) ? d[i / 2] & 15 : d[i / 2] >> 4) : d[i];
                                 const uint32_t X = tx + x, Y = ty + y;
-                                if (X < w && Y < h)
-                                    std::memcpy(&out.rgba[(size_t(Y) * w + X) * 4], pal[v], 4);
+                                if (X >= w || Y >= h)
+                                    continue;
+                                uint8_t* o = &out.rgba[(size_t(Y) * w + X) * 4];
+                                if (direct) {
+                                    if (fmt == 4u)
+                                        Rgb565(Be16(d + size_t(i) * 2), o);
+                                    else
+                                        Rgb5a3(Be16(d + size_t(i) * 2), o);
+                                    continue;
+                                }
+                                const uint32_t v = fmt == 8u ? ((i & 1) ? d[i / 2] & 15 : d[i / 2] >> 4) : d[i];
+                                std::memcpy(o, pal[v], 4);
                             }
                 found = true;
                 return;
@@ -597,6 +607,24 @@ const char* const kTitleText[5] = {"PC Settings", "PC-Einstellungen", "Options P
 std::vector<uint8_t> g_lang_title[5];
 uint32_t g_lang_title_w[5] = {}, g_lang_title_h[5] = {};
 int g_title_lang = -1;  // language slot 1 holds
+// With "Fuente HD" / a texture pack: pc_settings_title_hd_<lang>.png (tools/hd_pc_title_lang.py, the
+// English HD title's letters and style), loaded once; a custom\ one wins.
+const char* const kLangCode[5] = {"en", "de", "fr", "es", "it"};
+std::vector<uint8_t> g_lang_title_hd[5];
+uint32_t g_lang_title_hw[5] = {}, g_lang_title_hh[5] = {};
+bool g_lang_title_hd_tried[5] = {};
+
+bool LangTitleHd(int lang) {
+    if (!g_lang_title_hd_tried[lang]) {
+        g_lang_title_hd_tried[lang] = true;
+        const std::string name = std::string("pc_settings_title_hd_") + kLangCode[lang] + ".png";
+        if (CustomLoad(name, g_lang_title_hd[lang], g_lang_title_hw[lang], g_lang_title_hh[lang]))
+            Log("%s (%ux%u)", name.c_str(), g_lang_title_hw[lang], g_lang_title_hh[lang]);
+        else
+            g_lang_title_hd[lang].clear();
+    }
+    return !g_lang_title_hd[lang].empty();
+}
 }  // namespace
 
 void OptionsHexInit() {
