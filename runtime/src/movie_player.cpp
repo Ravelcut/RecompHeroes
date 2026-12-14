@@ -71,6 +71,8 @@ struct Player {
     int volume = 0;  // 0.1 dB
     bool paused = false;
     bool flushed = false;
+    uint64_t audio_end_ns = 0;
+    double audio_end_clock = 0.0;
     double last_time = 0.0;  // last frame's time
     // Clock without audio
     uint64_t t0 = 0, paused_at = 0, paused_total = 0;
@@ -403,7 +405,15 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
     uint32_t stat = Read32(h + 8);
     if (stat == kPlay && !p.paused) {
         PumpAudio(p);
-        const double clock = Clock(p);
+        double clock = Clock(p);
+        // Audio over (shorter than the video by a few frames): the clock goes on in real time.
+        if (p.flushed && SDL_GetAudioStreamQueued(p.stream) <= 0) {
+            if (p.audio_end_ns == 0) {
+                p.audio_end_ns = NowNs();
+                p.audio_end_clock = clock;
+            }
+            clock = p.audio_end_clock + double(NowNs() - p.audio_end_ns) * 1e-9;
+        }
         // The first frame at once, then each one whose time has come (late: a few in a row, the last stays).
         for (int n = 0; n < 4 && p.have_next && (p.shown < 0 || p.next_time <= clock); n++) {
             Present(ctx, base, p, m);
@@ -415,9 +425,7 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
                 SDL_FlushAudioStream(p.stream);  // the resampler's last samples
                 p.flushed = true;
             }
-            audio_left = SDL_GetAudioStreamQueued(p.stream) > 0 || !p.flushed;
-            if (p.flushed && clock > p.last_time + 1.0)  // a device that stops pulling
-                audio_left = false;
+            audio_left = !p.flushed || (SDL_GetAudioStreamQueued(p.stream) > 0 && clock < p.last_time + 1.0);
         }
         if (p.video_done && !p.have_next && !audio_left) {
             Write32(h + 8, kEnd);
