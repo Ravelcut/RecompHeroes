@@ -41,7 +41,6 @@ extern "C" struct AuroraRecompMenu {
   bool* skip_intro;           // Otros: boot past the logos and PRESS START, the save loaded, to the main menu
   bool* menus_4x3;            // 16:9: menus (outside levels) in 4:3 with side bars; pillarbox_2d = videos
   int* hud_layout;            // HUD mode 0 4:3, 1 16:10, 2 16:9 (replaces the hud_wide choice); null = hud_wide
-  int* keyboard_player;       // keyboard on player 1 or 2; null = hidden
   bool* two_player_60;        // Otros: 2P split screen at 60 FPS; null = hidden
   char* controls_pad;         // Controles: controller remap "id=name|..." (512 bytes), empty = defaults; null = hidden
   char* controls_keys;        // Controles: keyboard remap, same form

@@ -184,6 +184,17 @@ void PADSetPortForIndex(u32 index, u32 port);
 s32 PADGetIndexForPort(u32 port);
 void PADGetVidPid(u32 port, u32* vid, u32* pid);
 void PADClearPort(u32 port);
+/* Sonic Heroes: the connected controllers in index order, with the port each drives (-1 none) and
+   whether anything is pressed on it now (any button but Guide, a stick or trigger past halfway). */
+typedef struct PADControllerInfo {
+  u32 id; /* SDL instance id */
+  s32 port;
+  BOOL active;
+} PADControllerInfo;
+u32 PADListControllers(PADControllerInfo* out, u32 max);
+/* Puts a controller (SDL instance id) on a port for this run only (no saved preference, unlike
+   PADSetPortForIndex); a controller already on that port loses it. port -1: no port. */
+void PADSetPortForId(u32 id, s32 port);
 const char* PADGetName(u32 port);
 void PADSetButtonMapping(u32 port, PADButtonMapping mapping);
 void PADSetAllButtonMappings(u32 port, PADButtonMapping buttons[PAD_BUTTON_COUNT]);

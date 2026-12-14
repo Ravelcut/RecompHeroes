@@ -169,7 +169,6 @@ struct Settings {
     int subtitle_bg = 0;          // 0 none, 1 translucent, 2 black
     int subtitle_size = 100;      // percent, 50..100
     // Controls
-    int keyboard_player = 1;      // keyboard drives player 1 or 2
     int button_style = 0;         // 0 auto, 1 GameCube, 2 Xbox, 3 PlayStation
     std::string directinput = "auto";  // Windows pads via DirectInput: auto / on / off
     int deadzone_left = -1;       // percent 0..50 (radial); -1 original
@@ -220,12 +219,12 @@ void CameraInvert(int& cx, int& cy);
 bool StickRadial(bool c_stick);  // that stick uses our radial dead zone
 void PadLedFrame();              // pad_led.cpp
 void PadLedNoteStory(uint32_t task);
-void ApplyKeyboardPlayer();      // game thread, before PADRead
-int KeyboardPort();              // 0 or 1
 void CoopInit();                 // coop.cpp: before the game starts
 void CoopFrame();
-void CoopApplyPending();         // game thread, before PADRead
-int CoopIniKeyboardPlayer();
+void ApplyPlayerDevices();       // game thread, before PADRead: who drives ports 0 and 1
+void CoopApplyPending();         // (called by it) a new assignment from the Co-op menu
+void CoopLock(bool lock);        // 2P: the pair of players stays until unlocked
+int KeyboardPort();              // 0 or 1
 void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
 uint16_t SkipIntroButtons();     // pad-1 buttons it presses
 void ButtonIconsUpdate();        // button_icons.cpp: apply style (and auto-detect)

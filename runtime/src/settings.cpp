@@ -68,7 +68,6 @@ struct AuroraRecompMenu {
     bool* skip_intro;
     bool* menus_4x3;
     int* hud_layout;       // replaces the hud_wide choice: 4:3 / 16:10 / 16:9
-    int* keyboard_player;  // 1 or 2
     bool* two_player_60;
     char* controls_pad;
     char* controls_keys;
@@ -181,9 +180,6 @@ const char kDefaultIni[] =
     "voice_volume = 100\n"
     "; language: idioma del juego: en, de, fr, es, it o auto (el de Windows)\n"
     "language = auto\n"
-    "; keyboard_player: jugador que maneja el teclado: 1, o 2 (teclado + mando = dos jugadores; el\n"
-    ";                  mando pasa a ser el jugador 1). Con dos mandos, cada uno es un jugador.\n"
-    "keyboard_player = 1\n"
     "; buttons: iconos de botones: auto (segun el mando), gamecube, xbox o playstation\n"
     "buttons = auto\n"
     "; controls_pad / controls_keys: botones del mando y teclas cambiados en Opciones PC > Controles\n"
@@ -383,8 +379,6 @@ void SettingsLoad(const std::filesystem::path& path) {
     if (auto it = kv.find("hud"); it != kv.end())
         s.hud_layout = it->second == "16:9" ? 2 : it->second == "16:10" ? 1 : 0;
     s.hud_wide = s.hud_layout != 0;
-    if (auto it = kv.find("keyboard_player"); it != kv.end())
-        s.keyboard_player = std::atoi(it->second.c_str()) == 2 ? 2 : 1;
     if (auto it = kv.find("pillarbox_2d"); it != kv.end())
         s.pillarbox_2d = ParseBool(it->second);
     if (auto it = kv.find("menus_4_3"); it != kv.end())
@@ -510,7 +504,6 @@ void SettingsSave() {
         {"update_check", s.update_check ? "true" : "false"},
         {"directinput", s.directinput},
         {"hud", std::array<const char*, 3>{"4:3", "16:10", "16:9"}[std::clamp(s.hud_layout, 0, 2)]},
-        {"keyboard_player", std::to_string(CoopIniKeyboardPlayer())},
         {"model_shine", s.model_shine ? "true" : "false"},
         {"hud_filter", s.hud_filter == 0 ? "original" : s.hud_filter == 2 ? "scale2x" : "bilinear"},
         {"texture_filter", s.texture_smooth ? "smooth" : "original"},
@@ -549,9 +542,16 @@ void SettingsSave() {
     {
         std::ifstream in(g_settings_path);
         std::string line;
+        bool retired = false;  // keyboard_player (now coop.cpp: the last device used): its line and comment go
         while (std::getline(in, line)) {
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
+            if (line.rfind("; keyboard_player:", 0) == 0 || (retired && line.rfind(";     ", 0) == 0) ||
+                line.rfind("keyboard_player", 0) == 0) {
+                retired = true;
+                continue;
+            }
+            retired = false;
             const size_t eq = line.find('=');
             if (eq != std::string::npos && line[0] != ';') {
                 std::string k = Trim(line.substr(0, eq));
@@ -647,7 +647,7 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,
                 &g_settings.nitpick_ring_lod, &g_settings.frame_rate, &g_settings.pad_led,
                 &g_settings.skip_intro, &g_settings.menus_4x3, &g_settings.hud_layout,
-                &g_settings.keyboard_player, &g_settings.two_player_60, g_settings.controls_pad,
+                &g_settings.two_player_60, g_settings.controls_pad,
                 g_settings.controls_keys, &g_settings.deadzone_left,
                 &g_settings.deadzone_right, &g_settings.invert_camera_x, &g_settings.invert_camera_y,
                 &g_settings.main_menu_exit, &g_settings.menu_east_back,

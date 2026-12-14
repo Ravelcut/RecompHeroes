@@ -464,6 +464,39 @@ void PADClearPort(const u32 port) {
   SDL_SetGamepadPlayerIndex(ctrl->m_controller, -1);
 }
 
+static bool controller_active(SDL_Gamepad* g) {
+  for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b)
+    if (b != SDL_GAMEPAD_BUTTON_GUIDE && SDL_GetGamepadButton(g, static_cast<SDL_GamepadButton>(b)))
+      return true;
+  for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a)
+    if (std::abs(static_cast<int>(SDL_GetGamepadAxis(g, static_cast<SDL_GamepadAxis>(a)))) > 16384)
+      return true;
+  return false;
+}
+
+u32 PADListControllers(PADControllerInfo* out, const u32 max) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
+  u32 n = 0;
+  for (auto& [id, ctrl] : aurora::input::g_GameControllers) {
+    if (n >= max)
+      break;
+    out[n].id = id;
+    out[n].port = SDL_GetGamepadPlayerIndex(ctrl.m_controller);
+    out[n].active = controller_active(ctrl.m_controller) ? TRUE : FALSE;
+    ++n;
+  }
+  return n;
+}
+
+void PADSetPortForId(const u32 id, const s32 port) {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
+  for (auto& [other, ctrl] : aurora::input::g_GameControllers)
+    if (other != id && port >= 0 && SDL_GetGamepadPlayerIndex(ctrl.m_controller) == port)
+      SDL_SetGamepadPlayerIndex(ctrl.m_controller, -1);
+  if (auto it = aurora::input::g_GameControllers.find(id); it != aurora::input::g_GameControllers.end())
+    SDL_SetGamepadPlayerIndex(it->second.m_controller, port);
+}
+
 void __PADSetDefaultMapping(aurora::input::GameController* controller) /*  NOLINT(*-reserved-identifier) */
 {
   switch (SDL_GetGamepadType(controller->m_controller)) {

@@ -205,7 +205,11 @@ int TitleQuitPhase() {
 void SkipIntroFrame(PPCContext& ctx, uint8_t* base) {
     static const bool log = std::getenv("SH_TITLE_LOG") != nullptr;
     static const bool registered = (aurora_quitdlg_set_query(&TitleQuitPhase),
-                                    aurora_quitdlg_set_east_query([]() -> int { return MenuEastIsBackForPort(0) ? 1 : 0; }), true);
+                                    aurora_quitdlg_set_east_query([]() -> int {
+                                        // port 0 may be the keyboard alone (coop.cpp): then player 2's pad
+                                        return MenuEastIsBackForPort(0) || MenuEastIsBackForPort(1) ? 1 : 0;
+                                    }),
+                                    true);
     (void)registered;
     g_buttons = 0;
     static const bool wanted = Wanted();  // decided at boot: turning the option on later does nothing

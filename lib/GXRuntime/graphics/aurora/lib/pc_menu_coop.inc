@@ -110,11 +110,11 @@ float kb_icon(ImDrawList* dl, ImVec2 c, float h, float a, bool measure = false) 
 
 // Pad style (1 GameCube, 2 Xbox, 3 PlayStation) for the START label: the setting, else the first
 // controller's kind (GameCube without any).
-int pad_style(const AuroraRecompMenu& m, const AuroraCoopState& st) {
+int pad_style(const AuroraRecompMenu& m, const AuroraCoopState& st, int k = 0) {
   const int s = m.button_style != nullptr ? *m.button_style : 0;
   if (s >= 1 && s <= 3)
     return s;
-  switch (st.pads > 0 ? st.pad_type[0] : PAD_TYPE_UNKNOWN) {
+  switch (k < st.pads ? st.pad_type[k] : PAD_TYPE_UNKNOWN) {
   case PAD_TYPE_XBOX360:
   case PAD_TYPE_XBOXONE:
   case PAD_TYPE_STANDARD:
@@ -161,7 +161,11 @@ float art(ImDrawList* dl, const char* name, ImVec2 c, float h, float a, bool mea
   return w;
 }
 
-// The button that opens the Co-op menu: east face button (style 1..3) or the key of GameCube X.
+// With "Back with East" (menu_east_back) an Xbox / PS pad's East is Back: the Co-op menu opens with
+// West there (the game's X too, as East was: nothing on this screen).
+bool coop_west(int style) { return g_eastBack && style >= 2; }
+
+// The button that opens the Co-op menu: east face button (west, coop_west) or the key of GameCube X.
 float east_icon(ImDrawList* dl, int style, int xkey, ImVec2 c, float h, float a, bool measure = false) {
   if (style == 0) {
     if (xkey == SDL_SCANCODE_U || xkey <= 0)
@@ -169,7 +173,10 @@ float east_icon(ImDrawList* dl, int style, int xkey, ImVec2 c, float h, float a,
         return w;
     return key_cap(dl, c, h * 0.8f, key_name(xkey).c_str(), a, measure);
   }
-  const char* n = style == 3 ? "btn_ps_circle" : style == 2 ? "btn_xb_b" : "btn_gc_x";
+  const bool west = coop_west(style);
+  const char* n = style == 3 ? (west ? "btn_ps_square" : "btn_ps_circle")
+                  : style == 2 ? (west ? "btn_xb_x" : "btn_xb_b")
+                               : "btn_gc_x";
   if (const float w = art(dl, n, c, h, a, measure); w > 0.f)
     return w;
   return face_icon(dl, c, h * 0.45f, style, false, rgba(255, 255, 255, a), std::max(1.f, h * 0.06f), measure);
@@ -384,14 +391,16 @@ void coop_panel(ImDrawList* dl, const AuroraRecompMenu& m, ImVec2 ds, double now
   }
 }
 
-// Opening from the panel: the east face button on any controller, or the keyboard's GameCube X key.
-bool coop_open_pressed(const AuroraCoopState& st) {
+// Opening from the panel: the east face button on any controller (west, coop_west), or the
+// keyboard's GameCube X key.
+bool coop_open_pressed(const AuroraRecompMenu& m, const AuroraCoopState& st) {
   bool any = false;
   for (int k = 0; k < 4; ++k) {
     bool held = false;
     if (k < st.pads)
       if (SDL_Gamepad* g = SDL_GetGamepadFromID(static_cast<SDL_JoystickID>(st.pad_id[k])); g != nullptr)
-        held = SDL_GetGamepadButton(g, SDL_GAMEPAD_BUTTON_EAST);
+        held = SDL_GetGamepadButton(g, coop_west(pad_style(m, st, k)) ? SDL_GAMEPAD_BUTTON_WEST
+                                                                       : SDL_GAMEPAD_BUTTON_EAST);
     any |= held && !g_coopPrevX[k];
     g_coopPrevX[k] = held;
   }

@@ -37,10 +37,21 @@ ADV_2P (decomp adv_2p.cpp): +0x28 mode (5 the mode list, 6 the players' screen, 
 replaced at run time (SetRelOverride), no recompiler [wrap].
 
 Devices: "controller 1 / 2" are the connected controllers by connection order (SDL instance ids
-grow with every connection). A controller goes to its player's port with aurora's
-PADSetPortForIndex (aurora keeps it while the game runs, also across a reconnection, but no longer
-saves it: input.cpp); the keyboard follows keyboard_player (pad_led.cpp ApplyKeyboardPlayer), not
-saved either (CoopIniKeyboardPlayer). A new run starts with the default order again.
+grow with every connection).
+
+Who drives ports 0 and 1 (ApplyPlayerDevices, every frame before PADRead): outside 2P the last
+device something was pressed on (a controller: any button but Guide, a stick or trigger past
+halfway; the keyboard: a bound key) is player 1, and player 2 is the next one: the controller
+pressed last after it, else the keyboard (never pressed: the first controller connected). With a
+controller and the keyboard the game therefore sees two pads and 2P starts without "connect the
+second controller"; with the keyboard alone it still asks. Controllers move with aurora's
+PADSetPortForId (session only, no file write); the keyboard's bindings move between ports 0 and 1
+(Controles rebinds them on the first of those that has them). Others get no port.
+A on 2P on the main menu (mode 5 handler wrap_fn_1_47D8: cell 1, +0x2C 1, +0x60 10; the game's
+"2 pads?" check, obj+0x3B4 from fn_1_3AC0, ran this frame on the pads already there) locks the pair
+(CoopLock), as does ADV_2P's Exec; the main menu's cursor running again unlocks it. The Co-op menu
+sets a new locked pair. A locked controller that is unplugged hands its player to one nobody has.
+The old ini keyboard_player is gone (SettingsSave drops its line).
 ```
 
 ## hd_font

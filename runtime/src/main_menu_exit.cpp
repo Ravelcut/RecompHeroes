@@ -450,6 +450,7 @@ PPC_EXTERN_FUNC(sub_900048C4_orig);
 void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     const uint32_t lr = ctx.lr;
     const uint32_t obj = ctx.r[3];
+    sh::CoopLock(false);  // back on the main menu: the last device used is player 1 again
     if (!ExitCardReady(obj)) {
         g_exit_selected = false;
     } else {
@@ -461,5 +462,8 @@ void wrap_fn_1_47D8(PPCContext& ctx, uint8_t* base) {
     }
     ctx.r[3] = obj;
     sub_900048C4_orig(ctx, base);
+    // A on 2P (cell 1) went through (+0x2C 1, +0x60 10: into the submenu): lock who is who.
+    if (sh::Read32(obj + 0x90u) == 1u && sh::Read32(obj + 0x2Cu) == 1u && sh::Read32(obj + 0x60u) == 10u)
+        sh::CoopLock(true);
     ctx.lr = lr;
 }

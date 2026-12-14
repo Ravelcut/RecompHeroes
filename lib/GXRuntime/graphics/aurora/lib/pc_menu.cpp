@@ -294,7 +294,6 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                        "mando conectado."),
                        Kind::Choice, g, s, {T("Automático"), "GameCube", "Xbox", "PlayStation"}, 0, 0, 1});
   }
-  // keyboard_player has no row: the Co-op (2P) menu assigns the controllers and the keyboard.
   if (m.deadzone_left != nullptr && m.deadzone_right != nullptr) {
     // A slider: its left end is Original (-1: aurora's own, 24 % per axis), then a radial dead zone
     // of 0..50 % in steps of 1.
@@ -1425,12 +1424,13 @@ void draw(const AuroraRecompMenu* mp) {
       return;
     toast(1.f);
     // 2P mode list: who is who, and the Co-op settings on the east button.
+    g_eastBack = m.menu_east_back != nullptr && *m.menu_east_back;  // the panel's button (coop_west)
     coop_panel(dl, m, ds, now);
     {
       const AuroraCoopState st = coop_state();
       bool testOpen = false;
       coop_test(mp, st, now, &testOpen);
-      const bool press = coop_open_pressed(st);
+      const bool press = coop_open_pressed(m, st);
       if (st.panel && (press || testOpen) && !g_unblock) {
         coop_begin(mp, now);
         return;

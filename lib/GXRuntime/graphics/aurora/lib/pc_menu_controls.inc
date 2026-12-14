@@ -3,7 +3,7 @@
 // recompilations do). A on a cell waits for the new button or key ("Pulsa..."); Esc or 5 s cancel;
 // a button or key already used by another action swaps with it. Saved in SonicHeroes.ini as
 // controls_pad / controls_keys ("id=name|...", ';' starts an ini comment), empty = the defaults. One controller mapping for every
-// controller (pad.cpp PADSetUserButtonMapping); the keyboard on the port that has it (keyboard_player).
+// controller (pad.cpp PADSetUserButtonMapping); the keyboard on the port that has it (coop.cpp).
 
 namespace ctl {
 

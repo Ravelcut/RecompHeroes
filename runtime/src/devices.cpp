@@ -105,7 +105,7 @@ uint32_t ConnectedMask(const DolPadState pads[4]) {
 
 // Test automation: SH_AUTOINPUT="13:S;15:S;19:A;24:A,R" presses pad-1 buttons at the given
 // seconds after launch for ~150 ms (A B X Y S=start Z L R U D <=left >=right), no host input needed.
-// SH_AUTOINPUT2: same for pad 2 (only while port 2 has a controller, e.g. keyboard_player = 2).
+// SH_AUTOINPUT2: same for pad 2 (only while port 2 has a device: with SH_AUTOINPUT, the keyboard).
 uint16_t AutoInputButtons(int port = 0) {
     struct Step {
         double t;
@@ -241,7 +241,7 @@ void SiLatchPads() {
     DolPadState pads[4] = {};
     uint32_t connected = 1u;
     if (dol_platform_available()) {
-        ApplyKeyboardPlayer();
+        ApplyPlayerDevices();
         StickOptionsBefore();  // Controles: stick dead zones (aurora applies them)
         dol_platform_pad_read(pads);
         connected = ConnectedMask(pads);
