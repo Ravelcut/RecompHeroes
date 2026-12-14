@@ -17,6 +17,7 @@
 #include <iterator>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -79,8 +80,38 @@ struct GxEvent {
     bool early = false;          // Fence completed ahead of its chunk (early_fences)
 };
 
+// The FIFO bytes of a chunk, appended 1-4 bytes at a time (every GX write of the game): a plain
+// buffer written in place. std::vector::insert was an out-of-line call per write (~2 % of the game
+// thread in levels).
+struct FifoBytes {
+    std::unique_ptr<std::uint8_t[]> p;
+    std::size_t n = 0, cap = 0;
+    void grow(std::size_t c) {
+        std::unique_ptr<std::uint8_t[]> q(new std::uint8_t[c]);
+        if (n != 0)
+            std::memcpy(q.get(), p.get(), n);
+        p = std::move(q);
+        cap = c;
+    }
+    void reserve(std::size_t c) {
+        if (c > cap)
+            grow(c);
+    }
+    std::uint8_t* append(std::size_t k) {
+        if (cap - n < k)
+            grow(std::max(cap * 2, n + k));
+        std::uint8_t* w = p.get() + n;
+        n += k;
+        return w;
+    }
+    std::size_t size() const { return n; }
+    const std::uint8_t* data() const { return p.get(); }
+    std::uint8_t operator[](std::size_t i) const { return p[i]; }
+    void clear() { n = 0; }
+};
+
 struct GxChunk {
-    std::vector<std::uint8_t> fifo;
+    FifoBytes fifo;
     std::vector<std::uint8_t> data;
     std::vector<GxEvent> events;
 };
@@ -433,11 +464,10 @@ bool gx_game_blocked() {
 }
 
 void gx_thread_write(u64 value, u8 size) {
-    std::vector<std::uint8_t>& f = g_cur->fifo;
-    std::uint8_t be[8];
+    FifoBytes& f = g_cur->fifo;
+    std::uint8_t* w = f.append(size);  // capacity reserved: no realloc
     for (unsigned i = 0; i < size; ++i)
-        be[i] = static_cast<std::uint8_t>(value >> ((size - 1u - i) * 8u));
-    f.insert(f.end(), be, be + size);  // capacity reserved: no zero-fill, no realloc
+        w[i] = static_cast<std::uint8_t>(value >> ((size - 1u - i) * 8u));
     if (f.size() >= g_publish_bytes)
         publish();
 }

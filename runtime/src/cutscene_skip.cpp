@@ -13,11 +13,13 @@ extern "C" bool aurora_pcmenu_is_open();
 extern "C" void aurora_skiphold_set(float progress, bool held);
 extern "C" double aurora_burst_elapsed();  // tests: the SH_BURST clock  // aurora pc_menu.cpp: Back icon + ring
 namespace sh {
+
+bool g_cutscene_skip_test_hold = false;
 namespace {
 
 constexpr uint32_t kModeSwitchPtr = 0x8042C180u;  // MODESWITCH*: +0x38 mode (5 = movie)
 constexpr uint32_t kPadPort = 0x802408F8u;        // controller port of player 1
-constexpr uint32_t kPadState = 0x8029BBD0u;       // pad state per port (0x4C bytes), +0x50 pressed
+constexpr uint32_t kPadState = 0x8029BBD0u;       // pad state per port (0x4C bytes): +0x48 held, +0x50 pressed
 constexpr uint32_t kEventMgr = 0x8042C6E4u;       // EventManager*
 constexpr uint32_t kMovie = 0x803EC340u;          // +4 movie id
 constexpr uint32_t kStart = 0x1000u, kAOrB = 0x0300u;  // pad button bits
@@ -33,7 +35,10 @@ uint32_t PressedButtons() {
     return aurora_pcmenu_is_open() ? 0u : Read32(kPadState + Port() * 0x4Cu + 0x50u);
 }
 
-// Jumps the event to its last scene (the game's own end of the cutscene).
+// Ends the event the game's own way: EventManager +0x2C = next scene to load, +0x30 frame, +0x40 scene
+// length; scene table +0xE70 (stride 0x14, ARAM copy, filled in order at load). With +0x2C past the
+// last scene and the frame at the end, the next Exec finds no scene and runs the normal end (release,
+// SetModeSwitch(0x32, -1), players restored).
 void SkipActiveEvent(uint32_t ev) {
     const uint32_t scene_len = Read32(ev + 0x40u);
     if (scene_len == 0u)
@@ -121,7 +126,7 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
         aurora_skiphold_set(0.f, false);
         return;
     }
-    if (!in_event)
+    if (!in_event) {
         in_event = true, hold = 0, cooldown = 15u;
         uint32_t mask = 0;
         for (uint32_t i = 0; i < 16u; ++i)
@@ -131,13 +136,12 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
     }
     if (cooldown > 0u)
         --cooldown;
-    // The game's Back: GameCube B, or B / Circle (GameCube X in a stage) with menu_east_back.
+    // Back under either layout: GameCube B (keyboard Back too) or GameCube X (B / Circle on Xbox / PS
+    // pads, east face). Nothing is playable during an event, so both count, whatever menu_east_back or
+    // the detected pad type say. The pad as the game sees it (+0x48 held) as well as the host's.
     const uint32_t port = Port();
-    const uint16_t back = MenuEastIsBackForPort(port) ? 0x0400u : 0x0200u;
-    const uint16_t pad = HostPadButtons(port);
-    bool down = (pad & back) != 0u;
-    if (!down && port == uint32_t(KeyboardPort()))
-        down = (pad & 0x0200u) != 0u;  // the keyboard's Back key
+    const uint32_t held_buttons = HostPadButtons(port) | Read32(kPadState + port * 0x4Cu + 0x48u);
+    const bool down = (held_buttons & 0x0600u) != 0u || g_cutscene_skip_test_hold;
     const bool held = !aurora_pcmenu_is_open() && cooldown == 0u && down;
     hold = held ? hold + 1 : std::max(0, hold - 3);
     aurora_skiphold_set(std::min(1.f, float(hold) / kHoldFrames), held);
@@ -145,7 +149,8 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
         hold = 0;
         cooldown = 30u;
         SkipActiveEvent(ev);
-        Log("cutscene_skip: event %d skipped (hold Back)", int32_t(Read32(ev + 0x28u)));
+        Log("cutscene_skip: event %d skipped (hold Back) -> scene %u frame %u", int32_t(Read32(ev + 0x28u)),
+            Read32(ev + 0x2Cu), Read32(ev + 0x30u));
     }
 }
 

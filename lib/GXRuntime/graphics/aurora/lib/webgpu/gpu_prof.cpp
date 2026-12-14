@@ -462,6 +462,10 @@ Zone::~Zone() {
 
 #else
 
+namespace aurora::gfx {
+const wgpu::PassTimestampWrites* gpu_time_pass_writes();  // gfx/common.cpp (SH_GPU_TIME, drop profiler)
+}
+
 namespace aurora::webgpu::gpu_prof {
 void initialize() {}
 void shutdown() {}
@@ -469,7 +473,7 @@ void frame_begin(const wgpu::CommandEncoder&) {}
 void frame_end(const wgpu::CommandEncoder&) {}
 void after_submit() {}
 bool enabled() { return false; }
-const wgpu::PassTimestampWrites* pass_writes(std::string_view) { return nullptr; }
+const wgpu::PassTimestampWrites* pass_writes(std::string_view) { return gfx::gpu_time_pass_writes(); }
 Zone::Zone(const wgpu::CommandEncoder&, std::string_view) {}
 Zone::~Zone() = default;
 } // namespace aurora::webgpu::gpu_prof

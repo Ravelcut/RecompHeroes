@@ -1833,9 +1833,14 @@ void after_submit() noexcept {
 // frame y al acabar el blit de present), media cada 2000 presents en el log. Solo en el render worker.
 namespace {
 constexpr uint32_t GpuTimeSlots = 8;
+// Per slot: the start of the frame's first render pass and the end of up to 63 passes (timestamps
+// written by the passes themselves: encoder-level ones are not ordered with the passes' work and read
+// about 0 ms on Vulkan). GPU time = last pass end - first pass start.
+constexpr uint32_t GpuTimeQueries = 64;
 struct GpuTimeSlot {
   wgpu::Buffer readback;
   std::atomic<int> state{0};  // 0 libre, 1 grabando, 2 en vuelo, 3 mapeado, 4 fallo
+  uint32_t count = 0;
 };
 struct GpuTime {
   bool init = false, on = false;
@@ -1844,15 +1849,20 @@ struct GpuTime {
   std::array<GpuTimeSlot, GpuTimeSlots> slots;
   uint32_t rec = 0, emit = 0;
   bool active = false;
+  uint32_t passes = 0;
+  std::array<wgpu::PassTimestampWrites, 4> writes{};
   double sumMs = 0.0, maxMs = 0.0;
   uint64_t n = 0;
   std::chrono::steady_clock::time_point t0{};
 };
 GpuTime* g_gpuTime = nullptr;
+std::atomic<float> g_gpuLastMs{-1.f};  // last frame measured (read back a few presents later)
 }  // namespace
 
-void gpu_time_begin(const wgpu::CommandEncoder& enc) {
-  static const bool want = std::getenv("SH_GPU_TIME") != nullptr;
+double gpu_time_last_ms() { return g_gpuLastMs.load(std::memory_order_relaxed); }
+
+void gpu_time_begin(const wgpu::CommandEncoder&) {
+  static const bool want = std::getenv("SH_GPU_TIME") != nullptr || aurora_gpu_time_force;
   if (!want)
     return;
   if (g_gpuTime == nullptr) {
@@ -1864,12 +1874,13 @@ void gpu_time_begin(const wgpu::CommandEncoder& enc) {
       Log.warn("SH_GPU_TIME: sin TimestampQuery");
       return;
     }
-    const wgpu::QuerySetDescriptor qd{.type = wgpu::QueryType::Timestamp, .count = GpuTimeSlots * 2};
+    const wgpu::QuerySetDescriptor qd{.type = wgpu::QueryType::Timestamp, .count = GpuTimeSlots * GpuTimeQueries};
     g.qs = g_device.CreateQuerySet(&qd);
     const wgpu::BufferDescriptor rd{.usage = wgpu::BufferUsage::QueryResolve | wgpu::BufferUsage::CopySrc,
-                                    .size = GpuTimeSlots * 256};
+                                    .size = GpuTimeSlots * GpuTimeQueries * 8};
     g.resolve = g_device.CreateBuffer(&rd);
-    const wgpu::BufferDescriptor bd{.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst, .size = 16};
+    const wgpu::BufferDescriptor bd{.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst,
+                                    .size = GpuTimeQueries * 8};
     for (auto& s : g.slots)
       s.readback = g_device.CreateBuffer(&bd);
     g.t0 = std::chrono::steady_clock::now();
@@ -1880,42 +1891,84 @@ void gpu_time_begin(const wgpu::CommandEncoder& enc) {
     return;
   g.slots[g.rec].state.store(1, std::memory_order_release);
   g.active = true;
-  enc.WriteTimestamp(g.qs, g.rec * 2);
+  g.passes = 0;
 }
 
-void gpu_time_end(const wgpu::CommandEncoder& enc) {
+// Every render pass of the frame (webgpu::gpu_prof::pass_writes without Tracy).
+const wgpu::PassTimestampWrites* gpu_time_pass_writes() {
   if (g_gpuTime == nullptr || !g_gpuTime->active)
-    return;
+    return nullptr;
   auto& g = *g_gpuTime;
-  enc.WriteTimestamp(g.qs, g.rec * 2 + 1);
-  enc.ResolveQuerySet(g.qs, g.rec * 2, 2, g.resolve, g.rec * 256);
-  enc.CopyBufferToBuffer(g.resolve, g.rec * 256, g.slots[g.rec].readback, 0, 16);
+  if (g.passes + 1 >= GpuTimeQueries)
+    return nullptr;
+  const uint32_t base = g.rec * GpuTimeQueries;
+  auto& w = g.writes[g.passes % g.writes.size()];
+  w = wgpu::PassTimestampWrites{
+      .querySet = g.qs,
+      .beginningOfPassWriteIndex = g.passes == 0 ? base : wgpu::kQuerySetIndexUndefined,
+      .endOfPassWriteIndex = base + 1 + g.passes,
+  };
+  ++g.passes;
+  return &w;
 }
 
-void gpu_time_after_submit() {
+// Worker, at the end of the frame's encoding: the slot to map once its command buffer is submitted
+// (-1: none). The worker begins the next frame before the submit thread submits this one, so the slot
+// is closed here, not at the submit.
+int gpu_time_end(const wgpu::CommandEncoder& enc) {
+  if (g_gpuTime == nullptr || !g_gpuTime->active)
+    return -1;
+  auto& g = *g_gpuTime;
+  auto& s = g.slots[g.rec];
+  g.active = false;
+  if (g.passes == 0) {  // nothing timed: the slot stays free
+    s.state.store(0, std::memory_order_release);
+    return -1;
+  }
+  s.count = 1 + g.passes;
+  const uint64_t off = uint64_t(g.rec) * GpuTimeQueries * 8;
+  enc.ResolveQuerySet(g.qs, g.rec * GpuTimeQueries, s.count, g.resolve, off);
+  enc.CopyBufferToBuffer(g.resolve, off, s.readback, 0, uint64_t(s.count) * 8);
+  s.state.store(5, std::memory_order_release);  // waiting for its submit
+  const int slot = int(g.rec);
+  g.rec = (g.rec + 1) % GpuTimeSlots;
+  return slot;
+}
+
+// Submit thread, after the Submit of the frame whose gpu_time_end returned `slot`.
+void gpu_time_after_submit(int slot) {
   if (g_gpuTime == nullptr || !g_gpuTime->on)
     return;
   auto& g = *g_gpuTime;
-  if (g.active) {
-    g.active = false;
-    auto& s = g.slots[g.rec];
+  if (slot >= 0 && slot < int(GpuTimeSlots)) {
+    auto& s = g.slots[size_t(slot)];
     s.state.store(2, std::memory_order_release);
-    s.readback.MapAsync(wgpu::MapMode::Read, 0, 16, wgpu::CallbackMode::AllowSpontaneous,
+    s.readback.MapAsync(wgpu::MapMode::Read, 0, uint64_t(s.count) * 8, wgpu::CallbackMode::AllowSpontaneous,
                         [&s](wgpu::MapAsyncStatus st, wgpu::StringView) {
                           s.state.store(st == wgpu::MapAsyncStatus::Success ? 3 : 4, std::memory_order_release);
                         });
-    g.rec = (g.rec + 1) % GpuTimeSlots;
   }
+  // The read-backs complete only when Dawn's events are processed (AllowSpontaneous alone left every
+  // slot in flight after the first few frames: the GPU time froze at its menu value).
+  if (g.slots[g.emit].state.load(std::memory_order_acquire) == 2)
+    process_events();
   while (true) {
     auto& s = g.slots[g.emit];
     const int st = s.state.load(std::memory_order_acquire);
     if (st == 3) {
-      const auto* ts = static_cast<const uint64_t*>(s.readback.GetConstMappedRange(0, 16));
-      if (ts != nullptr && ts[1] > ts[0]) {
-        const double ms = double(ts[1] - ts[0]) * 1e-6;
-        g.sumMs += ms;
-        g.maxMs = std::max(g.maxMs, ms);
-        ++g.n;
+      const auto* ts = static_cast<const uint64_t*>(s.readback.GetConstMappedRange(0, uint64_t(s.count) * 8));
+      if (ts != nullptr && ts[0] != 0) {
+        uint64_t end = 0;
+        for (uint32_t i = 1; i < s.count; ++i)  // unwritten (pass not begun) = 0; a second at most
+          if (ts[i] > ts[0] && ts[i] - ts[0] < UINT64_C(1'000'000'000))
+            end = std::max(end, ts[i]);
+        if (end != 0) {
+          const double ms = double(end - ts[0]) * 1e-6;
+          g.sumMs += ms;
+          g.maxMs = std::max(g.maxMs, ms);
+          ++g.n;
+          g_gpuLastMs.store(static_cast<float>(ms), std::memory_order_relaxed);
+        }
       }
       s.readback.Unmap();
     } else if (st != 4) {
@@ -1924,11 +1977,13 @@ void gpu_time_after_submit() {
     s.state.store(0, std::memory_order_release);
     g.emit = (g.emit + 1) % GpuTimeSlots;
   }
+  static const bool s_log = std::getenv("SH_GPU_TIME") != nullptr;  // not for the drop profiler alone
   if (g.n >= 2000) {
     const auto now = std::chrono::steady_clock::now();
     const double wall = std::chrono::duration<double, std::milli>(now - g.t0).count();
-    Log.info("gpu time/present: {:.3f} ms (max {:.3f}), {} presents in {:.0f} ms, busy {:.1f} %", g.sumMs / g.n,
-             g.maxMs, g.n, wall, 100.0 * g.sumMs / wall);
+    if (s_log)
+      Log.info("gpu time/present: {:.3f} ms (max {:.3f}), {} presents in {:.0f} ms, busy {:.1f} %", g.sumMs / g.n,
+               g.maxMs, g.n, wall, 100.0 * g.sumMs / wall);
     g.sumMs = g.maxMs = 0.0;
     g.n = 0;
     g.t0 = now;

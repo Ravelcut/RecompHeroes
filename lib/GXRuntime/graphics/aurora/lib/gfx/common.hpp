@@ -291,8 +291,10 @@ void after_submit() noexcept;
 bool submit_async() noexcept;
 // SH_GPU_TIME=1 (medición): tiempo de GPU por present en el log.
 void gpu_time_begin(const wgpu::CommandEncoder& enc);
-void gpu_time_end(const wgpu::CommandEncoder& enc);
-void gpu_time_after_submit();
+int gpu_time_end(const wgpu::CommandEncoder& enc);  // slot for gpu_time_after_submit
+void gpu_time_after_submit(int slot);
+double gpu_time_last_ms();
+const wgpu::PassTimestampWrites* gpu_time_pass_writes();  // each render pass (no Tracy)  // last GPU frame time read back, -1 when not measured
 void gpu_synchronize();
 void after_present() noexcept;
 float calculate_fps() noexcept;

@@ -2397,6 +2397,11 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     c.projection[2][2] = pr[4];
     c.projection[2][3] = pr[5];
     c.projection[3][2] = -1.f;
+    // XF 0x104E (reserved): the runtime's depth bias for these draws (sh::GxDepthBias, float bits,
+    // 0 = none). z += bias * z_eye keeps it a constant NDC offset (w = -z_eye); negative = closer.
+    if (const std::uint32_t xr = 0x104Eu - 0x1018u;
+        (draw.xf_reg_mask & (1ull << xr)) != 0u && draw.xf_regs[xr] != 0u)
+      c.projection[2][2] += std::bit_cast<float>(draw.xf_regs[xr]);
   }
   if (g_prof_on) {
     const std::uint64_t t = prof_now();

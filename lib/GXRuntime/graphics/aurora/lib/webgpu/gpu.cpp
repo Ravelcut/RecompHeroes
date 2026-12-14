@@ -1,5 +1,7 @@
 #include "gpu.hpp"
 
+extern "C" bool aurora_gpu_time_force;  // gfx/common.cpp
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -958,7 +960,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
       }
 #else
       // SH_GPU_TIME=1 (medición del tiempo de GPU por present, gfx::gpu_time_*).
-      if (feature == wgpu::FeatureName::TimestampQuery && std::getenv("SH_GPU_TIME") != nullptr) {
+      if (feature == wgpu::FeatureName::TimestampQuery &&
+          (std::getenv("SH_GPU_TIME") != nullptr || aurora_gpu_time_force)) {
         requiredFeatures.push_back(feature);
       }
 #endif

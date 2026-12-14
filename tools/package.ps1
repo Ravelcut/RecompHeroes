@@ -1,6 +1,8 @@
 ﻿# Builds the shareable folder dist\SonicHeroes (+ dist\SonicHeroes-PC.zip).
 # Contains only the recomp program and its libraries: no game data, no saves, no settings.
 # On first launch SonicHeroes.exe asks for the player's own disc image and exports it to game\.
+# -Out: another folder, never the tester's own.
+param([string]$Out = "dist\SonicHeroes")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $bin = Join-Path $root "build\main\bin"
@@ -16,7 +18,7 @@ if (Test-Path $out) {
 
 $files = "SonicHeroes.exe", "SDL3.dll", "webgpu_dawn.dll", "dxcompiler.dll", "dxil.dll", "libpng16.dll", "zlib1.dll"
 foreach ($f in $files) { Copy-Item (Join-Path $bin $f) $out }
-# Pipeline seed (GX state configs only): compiled in the background
+# Pipeline seed (GX state configs only, made by tools\pipeline_seed_sweep.ps1): compiled in the background
 # at every launch and by the launcher's "--precompile" step, so menus and stages don't wait for shaders.
 Copy-Item (Join-Path $root "assets\pipelines\initial_pipeline_cache.db") $out
 # RecompLauncher (recomplauncher.com): install, settings and saves of this build, read from the zip's top level.

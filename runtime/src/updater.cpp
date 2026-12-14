@@ -285,6 +285,20 @@ std::string Shown(const std::string& tag) { return tag.size() > 1 && (tag[0] == 
 
 }  // namespace
 
+void UpdatePreview() {
+    const std::vector<int> v = Version(SH_VERSION);
+    const std::string next = std::to_string(v[0]) + "." + std::to_string(v[1]) + "." + std::to_string(v[2] + 1);
+    static const char* names[] = {"Sí / Yes", "No", "No preguntar de nuevo / Don't ask again"};
+    // The real window; Yes only pretends (2 s of "downloading"), the language is not saved.
+    const int c = UpdateWindow(next, "https://github.com/projectarchangelrecomped/RecompHeroes/releases/latest",
+                               [] { plat::SleepMs(2000); return std::getenv("SH_PREVIEW_FAIL") ? 1 : 0; }, true);
+    if (std::getenv("SH_UPDATE_SHOT") != nullptr)
+        return;  // offscreen render only
+    const std::string msg = std::string("Preview: elegido \"") + names[c >= 0 && c <= 2 ? c : 1] +
+                            "\".\nNo se descarga nada ni se cambia el ini.";
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "debugUpdate", msg.c_str(), nullptr);
+}
+
 bool UpdateCheck(const std::filesystem::path& exe_dir) {
     // RecompLauncher installs and updates the game itself: no check while it started us. The ini
     // is not touched, so the game started by hand still checks.

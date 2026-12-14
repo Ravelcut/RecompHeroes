@@ -3,6 +3,7 @@
 // what happened in it (pipelines compiled, texture upload, REL linked, game mode). Cheap: two
 // clock reads per frame, output only on hitches.
 #include "runtime.h"
+#include "platform.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,7 +11,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
 #include <mutex>
+#include <vector>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -26,6 +30,10 @@ extern "C" void dol_aurora_perf_take(double ms[2]);
 extern "C" void dol_aurora_fence_perf_take(unsigned* count, double* total_ms, double* max_ms);
 extern "C" void sh_pipeline_perf_take(unsigned* count, double* totalMs, double* maxMs);
 extern "C" unsigned sh_uber_draws_take();  // draws drawn with the ubershader (hybrid mode)
+extern "C" void dol_aurora_interp_perf_take(unsigned* n, double* ms, double* max, unsigned* slot, unsigned* blocked);
+extern "C" void (*aurora_present_perf_hook)(double submit_ms, double present_ms, double gpu_ms);
+extern "C" bool aurora_gpu_time_force;
+extern "C" int aurora_display_refresh_hz(void);
 
 namespace sh {
 namespace {
@@ -456,6 +464,8 @@ void PerfTargetHz(int hz) {
 void PerfRel(const char* what, const char* name) {
     std::snprintf(g_rel, sizeof g_rel, "%s", name);
     Line("%8.2f ---- %s %s", Now(), what, name);
+    if (g_drops)
+        DLine("%9.3f ---- %s %s", Now(), what, name), DFlush();
 }
 
 double g_game_last = 0;
@@ -547,6 +557,24 @@ void PerfGameFrame() {
                 a_n = 0;
             }
         }
+        if (g_drops) {
+            DropEv e;
+            e.t = t;
+            e.k = 'G';
+            e.v[0] = float(ms);
+            e.v[1] = float(ms - (idle - last_idle) * 1000.0);
+            e.v[2] = float(dvd_ms);
+            e.v[3] = float(fence_ms);
+            const uint32_t pl = Read32(0x802AD070u);  // leader
+            if (pl >= 0x80000000u && pl < 0x81800000u) {
+                uint32_t b[3] = {Read32(pl + 0x708u), Read32(pl + 0x70Cu), Read32(pl + 0x710u)};
+                std::memcpy(&e.v[4], b, sizeof b);
+            }
+            e.u[0] = dvd_reads;
+            const uint32_t ms_ptr = Read32(0x8042C180u);
+            e.u[2] = ms_ptr ? Read32(ms_ptr + 0x38u) : 99u;
+            DropPush(e);
+        }
         last_retrace = retrace;
         last_idle = idle;
         Track(sec, "juego ", t, ms, 0);
@@ -615,6 +643,26 @@ void PerfPresent() {
             uber_draws = 0;
             ptotal = pmax = 0;
         }
+    }
+    if (g_drops) {
+        unsigned in = 0, slot = 0, blk = 0;
+        double ims = 0, imax = 0;
+        dol_aurora_interp_perf_take(&in, &ims, &imax, &slot, &blk);
+        DropEv e;
+        e.t = t;
+        e.k = 'R';
+        e.v[0] = float(rms[0]);
+        e.v[1] = float(rms[1]);
+        e.v[2] = float(menu);
+        e.v[3] = float(tms[0] + tms[1] + tms[2]);
+        e.v[4] = float(ims);
+        e.v[5] = float(imax);
+        e.u[0] = pipes;
+        e.u[1] = ntex;
+        e.u[2] = st ? st->draws : 0;
+        e.u[3] = std::min(in, 0xFFFu) << 20 | std::min(slot, 0x3FFu) << 10 | std::min(blk, 0x3FFu);
+        DropPush(e);
+        DropAnalyze();
     }
     if (last != 0) {
         const double ms = (t - last) * 1000.0;

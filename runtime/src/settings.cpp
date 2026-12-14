@@ -428,9 +428,6 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.pad_led = ParseBool(it->second);
     if (auto it = kv.find("clear_cache_on_exit"); it != kv.end())
         s.clear_cache_on_exit = ParseBool(it->second);
-    // Read only, never written back: players' ini files don't get it (custom/ is off in releases).
-    if (auto it = kv.find("use_custom_folder"); it != kv.end())
-        s.use_custom_folder = ParseBool(it->second);
     if (auto it = kv.find("directinput"); it != kv.end())
         s.directinput = it->second;
 #ifdef _WIN32
@@ -595,6 +592,7 @@ void ApplyFrameRate(bool reask) {
     if (hz != applied || (reask && hz > 60)) {
         applied = hz;
         dol_aurora_set_frame_rate(hz);
+        PerfTargetHz(hz);
     }
 }
 

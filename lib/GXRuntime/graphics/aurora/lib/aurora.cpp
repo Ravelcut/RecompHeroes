@@ -40,6 +40,10 @@
 #include "pc_menu.hpp"
 static const AuroraRecompMenu* g_recompMenu = nullptr;
 extern "C" void aurora_set_recomp_menu(const AuroraRecompMenu* menu) { g_recompMenu = menu; }
+// Drop profiler (runtime perf.cpp): every present to the screen, from the thread that submits it.
+extern "C" {
+void (*aurora_present_perf_hook)(double submit_ms, double present_ms, double gpu_ms) = nullptr;
+}
 
 namespace aurora {
 
@@ -740,7 +744,7 @@ void end_frame() noexcept {
       Log.info("Skipping present; window not presentable");
     }
     webgpu::gpu_prof::frame_end(encoder);
-    gfx::gpu_time_end(encoder);
+    const int gpuTimeSlot = gfx::gpu_time_end(encoder);
     const wgpu::CommandBufferDescriptor cmdBufDescriptor{.label = "Redraw command buffer"};
     const auto buffer = encoder.Finish(&cmdBufDescriptor);
     gfx::ptrace_mark(ptId, 5);
@@ -766,7 +770,7 @@ void end_frame() noexcept {
           const auto pf1 = std::chrono::steady_clock::now();
           gfx::ptrace_mark(ptId, 7);
           webgpu::gpu_prof::after_submit();
-          gfx::gpu_time_after_submit();
+          gfx::gpu_time_after_submit(gpuTimeSlot);
           burst::after_submit();
           if (canPresent && g_surface) {
             ZoneScopedN("Present");
@@ -780,6 +784,11 @@ void end_frame() noexcept {
             if (status) {
               gfx::ptrace_mark(ptId, 8);
               gfx::after_present();
+              if (aurora_present_perf_hook != nullptr)
+                aurora_present_perf_hook(
+                    std::chrono::duration<double, std::milli>(pf1 - pf0).count(),
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pf1).count(),
+                    gfx::gpu_time_last_ms());
             } else {
               Log.warn("Surface present failed");
               webgpu::release_surface();

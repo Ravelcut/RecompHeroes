@@ -228,6 +228,9 @@ double g_iv_sum = 0, g_iv_sq = 0, g_iv_max = 0;
 std::uint64_t g_iv_n = 0, g_iv_long = 0, g_blk_n[4] = {};
 bool g_blk_noted = false;
 std::uint64_t g_iv_long_k[2] = {};  // largos tras un intermedio / tras el primer present
+// Drop profiler (dol_aurora_interp_perf_take): in-between presents since the last take.
+unsigned g_pf_n = 0, g_pf_slot = 0, g_pf_blk = 0;
+double g_pf_ms = 0, g_pf_max = 0;
 int g_last_kind = 0;
 double g_prom_ms = 0, g_prom_max = 0;
 std::uint64_t g_prom_n = 0;
@@ -2465,8 +2468,10 @@ void pump_body() {
     if (!g_first_pending && (!g_done || repeat)) {
         const int bk = gx_game_blocked_kind() & (s_backlog_first ? 7 : 3) & s_hold;
         if (bk != 0) {
-            if (!g_blk_noted)
+            if (!g_blk_noted) {
                 ++g_blk_n[bk & 3];
+                ++g_pf_blk;
+            }
             g_blk_noted = true;
             return;
         }
@@ -2476,6 +2481,7 @@ void pump_body() {
     g_retry = !g_first_pending && (!g_done || repeat) && !aurora::gfx::frame_slot_free();
     if (g_retry) {
         ++g_skip_slot;
+        ++g_pf_slot;
         return;
     }
     // Cadence: ticks a little faster than the display, so FIFO back-pressure (no free frame slot)
@@ -2541,7 +2547,12 @@ void pump_body() {
         g_snap_n += g_snap_frame ? 1 : 0;
         const Clock::time_point d0 = Clock::now();
         draw_first(alpha);
-        const double ms = ms_between(now, Clock::now());
+        const Clock::time_point d1 = Clock::now();
+        g_cost_first += (ms_between(d0, d1) - g_cost_first) * 0.1;
+        g_fp_ms[g_cur_prehashed ? 1 : 0] += ms_between(d0, d1);
+        ++g_fp_n[g_cur_prehashed ? 1 : 0];
+        const double ms = ms_between(now, d1);
+        ++g_pf_n, g_pf_ms += ms, g_pf_max = std::max(g_pf_max, ms);
         g_first_ms += ms;
         g_first_max = std::max(g_first_max, ms);
         ++g_first_n;
@@ -2620,6 +2631,15 @@ void dol_aurora_set_frame_rate(int hz) {
 const char* dol_aurora_interp_note() {
     return gx_aurora::interp::g_note_ready.exchange(0, std::memory_order_acquire) != 0 ? gx_aurora::interp::g_note
                                                                                        : nullptr;
+}
+
+// Render thread: presents drawn by the interpolation (count, ms, worst), ticks put off for want of a
+// free frame slot (GPU / submit behind) and ticks held while the game thread was blocked.
+void dol_aurora_interp_perf_take(unsigned* n, double* ms, double* max, unsigned* slot, unsigned* blocked) {
+    using namespace gx_aurora::interp;
+    *n = g_pf_n, *ms = g_pf_ms, *max = g_pf_max, *slot = g_pf_slot, *blocked = g_pf_blk;
+    g_pf_n = g_pf_slot = g_pf_blk = 0;
+    g_pf_ms = g_pf_max = 0;
 }
 
 void dol_aurora_interp_stats(unsigned long long* frames, unsigned long long* eligible, unsigned long long* paired) {
