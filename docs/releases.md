@@ -14,7 +14,7 @@ Objetivo: que cualquiera pueda verificar un paquete descargado antes de ejecutar
    - Verificación del usuario: `sha256sum -c SHA256SUMS.txt` (Linux) o `Get-FileHash` (Windows),
      y opcionalmente `cosign verify-blob --signature SHA256SUMS.txt.sig SHA256SUMS.txt`.
 3. **El updater del juego ya verifica solo:** solo descarga de hosts de GitHub por https
-   (`github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`) y exige
+   (`github.com`, `api.github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`) y exige
    el digest `sha256:` del asset que devuelve la API de GitHub; si falta o no coincide, rechaza
    la actualización (`runtime/src/updater.cpp`, `ApplyUpdate`).
 4. Publicar el release con los assets: `SonicHeroes-PC.zip`, `SonicHeroes-Linux.tar.gz`,

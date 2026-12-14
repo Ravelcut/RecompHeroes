@@ -37,9 +37,11 @@ namespace {
 constexpr const char* kLatestApi = "https://api.github.com/repos/projectarchangelrecomped/RecompHeroes/releases/latest";
 
 // Only https URLs on GitHub's own hosts may serve an update package: the release page on github.com
-// and the asset CDN (objects./release-assets.githubusercontent.com). Anything else is rejected.
+// the asset API (api.github.com, used with "Accept: application/octet-stream") and the asset CDN
+// (objects./release-assets.githubusercontent.com). Anything else is rejected.
 bool IsAllowedDownloadUrl(const std::string& url) {
-    static const char* kHosts[] = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"};
+    static const char* kHosts[] = {"github.com", "api.github.com", "objects.githubusercontent.com",
+                                   "release-assets.githubusercontent.com"};
     if (url.rfind("https://", 0) != 0)
         return false;
     const size_t path = url.find('/', 8);
