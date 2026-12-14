@@ -404,6 +404,8 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
     Player& p = *it->second;
     const uint32_t h = p.h;
     uint32_t stat = Read32(h + 8);
+    if (Logging() && (stat != kPlay || p.paused) && (++p.late_ticks % 60) == 1)
+        Log("video: estado %u, pausa %d", stat, p.paused);
     if (stat == kPlay && !p.paused) {
         PumpAudio(p);
         double clock = Clock(p);
@@ -428,7 +430,7 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
             }
             audio_left = !p.flushed || (SDL_GetAudioStreamQueued(p.stream) > 0 && clock < p.last_time + 1.0);
         }
-        if (Logging() && clock > p.src.Duration() && (++p.late_ticks % 60) == 1)
+        if (Logging() && (p.video_done || clock > p.src.Duration()) && (++p.late_ticks % 60) == 1)
             Log("video: espera fin: reloj %.2f, siguiente %d %.2f, vídeo acabado %d, flush %d, fuente acabada %d, "
                 "pcm %zu, sdl %d", clock, p.have_next, p.next_time, p.video_done, p.flushed, p.src.Ended(),
                 p.src.AudioQueued(), p.stream ? SDL_GetAudioStreamQueued(p.stream) : -1);
