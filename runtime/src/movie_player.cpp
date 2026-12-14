@@ -284,7 +284,7 @@ void VtStop(PPCContext& ctx, uint8_t*) {
 }
 void VtStat(PPCContext& ctx, uint8_t*) { ctx.r[3] = Read32(ctx.r[3] + 8); }
 void VtTime(PPCContext& ctx, uint8_t*) {  // (H, int* count, int* scale)
-    const Player* p = ByH(ctx.r[3]);
+    Player* p = ByH(ctx.r[3]);
     const double t = p != nullptr ? Clock(*p) : 0.0;
     if (ctx.r[4] != 0)
         Write32(ctx.r[4], uint32_t(int64_t(t * 29970.0)));
