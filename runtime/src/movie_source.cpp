@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <type_traits>
@@ -40,6 +41,7 @@ struct Api {
     AVPacket* (*av_packet_alloc)();
     void (*av_packet_free)(AVPacket**);
     void (*av_packet_unref)(AVPacket*);
+    void (*av_packet_move_ref)(AVPacket*, AVPacket*);
     AVFrame* (*av_frame_alloc)();
     void (*av_frame_free)(AVFrame**);
     void (*av_log_set_level)(int);
@@ -88,6 +90,7 @@ bool Load() {
     get(codec, g_api.av_packet_alloc, "av_packet_alloc");
     get(codec, g_api.av_packet_free, "av_packet_free");
     get(codec, g_api.av_packet_unref, "av_packet_unref");
+    get(codec, g_api.av_packet_move_ref, "av_packet_move_ref");
     get(util, g_api.av_frame_alloc, "av_frame_alloc");
     get(util, g_api.av_frame_free, "av_frame_free");
     get(util, g_api.av_log_set_level, "av_log_set_level");
@@ -129,6 +132,8 @@ struct Source::Impl {
     AVCodecContext* adec = nullptr;
     int vstream = -1, astream = -1;
     AVPacket* pkt = nullptr;
+    std::deque<AVPacket*> vq;  // video packets read ahead (audio filling) not yet sent
+    bool vflushed = false;
     AVFrame* vframe = nullptr;
     AVFrame* aframe = nullptr;
     double vtb = 0.0;
@@ -150,6 +155,10 @@ void Source::Close() {
             g_api.av_frame_free(&m.aframe);
         if (m.pkt)
             g_api.av_packet_free(&m.pkt);
+        for (AVPacket* q : m.vq)
+            g_api.av_packet_free(&q);
+        m.vq.clear();
+        m.vflushed = false;
         if (m.vdec)
             g_api.avcodec_free_context(&m.vdec);
         if (m.adec)
@@ -222,8 +231,7 @@ bool Source::ReadPacket() {
         return false;
     for (;;) {
         if (g_api.av_read_frame(m.fmt, m.pkt) < 0) {
-            ended_ = true;
-            g_api.avcodec_send_packet(m.vdec, nullptr);
+            ended_ = true;  // the video decoder is flushed by NextVideo once its queue is sent
             if (m.adec) {
                 g_api.avcodec_send_packet(m.adec, nullptr);
                 DrainAudio();
@@ -232,7 +240,12 @@ bool Source::ReadPacket() {
         }
         const int s = m.pkt->stream_index;
         if (s == m.vstream) {
-            g_api.avcodec_send_packet(m.vdec, m.pkt);
+            // Queued: sent when the decoder takes it (a second packet before a receive gets EAGAIN).
+            AVPacket* q = g_api.av_packet_alloc();
+            if (q != nullptr) {
+                g_api.av_packet_move_ref(q, m.pkt);
+                m.vq.push_back(q);
+            }
             g_api.av_packet_unref(m.pkt);
             return true;
         }
@@ -282,9 +295,24 @@ bool Source::NextVideo(VideoFrame& out) {
         const int r = g_api.avcodec_receive_frame(m.vdec, m.vframe);
         if (r >= 0)
             break;
-        if (r == AVERROR(EAGAIN) && !ended_) {
-            ReadPacket();
-            continue;
+        if (r == AVERROR(EAGAIN)) {
+            if (!m.vq.empty()) {
+                AVPacket* q = m.vq.front();
+                if (g_api.avcodec_send_packet(m.vdec, q) == AVERROR(EAGAIN))
+                    continue;  // not taken (cannot happen after EAGAIN on receive)
+                m.vq.pop_front();
+                g_api.av_packet_free(&q);
+                continue;
+            }
+            if (!ended_) {
+                ReadPacket();
+                continue;
+            }
+            if (!m.vflushed) {
+                g_api.avcodec_send_packet(m.vdec, nullptr);
+                m.vflushed = true;
+                continue;
+            }
         }
         video_done_ = true;  // AVERROR_EOF after the flush, or a broken stream
         return false;
