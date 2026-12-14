@@ -36,6 +36,27 @@ namespace {
 
 constexpr const char* kLatestApi = "https://api.github.com/repos/projectarchangelrecomped/RecompHeroes/releases/latest";
 
+// Only https URLs on GitHub's own hosts may serve an update package: the release page on github.com
+// the asset API (api.github.com, used with "Accept: application/octet-stream") and the asset CDN
+// (objects./release-assets.githubusercontent.com). Anything else is rejected.
+bool IsAllowedDownloadUrl(const std::string& url) {
+    static const char* kHosts[] = {"github.com", "api.github.com", "objects.githubusercontent.com",
+                                   "release-assets.githubusercontent.com"};
+    if (url.rfind("https://", 0) != 0)
+        return false;
+    const size_t path = url.find('/', 8);
+    std::string host = url.substr(8, path == std::string::npos ? std::string::npos : path - 8);
+    const size_t colon = host.find(':');
+    if (colon != std::string::npos)
+        host.erase(colon);  // ignore any :port
+    for (char& c : host)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (const char* h : kHosts)
+        if (host == h)
+            return true;
+    return false;
+}
+
 // --- SHA-256 (FIPS 180-4) ----------------------------------------------------------------------
 struct Sha256 {
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
@@ -259,18 +280,23 @@ bool StartApply(const std::filesystem::path& dir, const std::filesystem::path& p
 }
 
 // Downloads the package, checks its SHA-256 and starts the script that applies it once this process
-// has closed. 0 ok, 1 download failed, 2 damaged, 3 could not start the update.
+// has closed. 0 ok, 1 download failed, 2 rejected (non-GitHub URL, or missing/mismatched sha256
+// digest), 3 could not start the update. Fail closed: only an https URL on a GitHub host plus a
+// matching sha256 digest from the release JSON are accepted; anything else is rejected before the
+// package is touched.
 // `auth`: extra curl arguments. `exe`: started once applied.
 int ApplyUpdate(const std::filesystem::path& exe_dir, const std::string& url, const std::string& digest,
                 const char* asset = nullptr, const std::string& auth = {}, const char* exe = "SonicHeroes") {
     const std::filesystem::path pkg = exe_dir / (std::string(asset != nullptr ? asset : AssetName()) + ".download");
     std::error_code ec;
     std::filesystem::remove(pkg, ec);
+    if (!IsAllowedDownloadUrl(url))
+        return 2;
     if (Curl("-fsSL --retry 2 -A SonicHeroesRecomp " + auth + " -o " + Q(pkg) + " \"" + url + "\"", nullptr) != 0) {
         std::filesystem::remove(pkg, ec);
         return 1;
     }
-    if (digest.rfind("sha256:", 0) == 0 && FileSha256(pkg) != digest.substr(7)) {
+    if (digest.rfind("sha256:", 0) != 0 || FileSha256(pkg) != digest.substr(7)) {
         std::filesystem::remove(pkg, ec);
         return 2;
     }
@@ -320,7 +346,7 @@ bool UpdateCheck(const std::filesystem::path& exe_dir) {
     size_t url_at = std::string::npos;
     const std::string url = JsonStr(json, "browser_download_url", at, std::string::npos, &url_at);
     const std::string digest = JsonStr(json, "digest", at, url_at);
-    if (url.empty())
+    if (url.empty() || !IsAllowedDownloadUrl(url))
         return false;
     auto apply = [&] { return ApplyUpdate(exe_dir, url, digest); };
     int choice;
