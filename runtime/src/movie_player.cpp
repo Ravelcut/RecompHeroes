@@ -91,6 +91,10 @@ struct Player {
     uint64_t audio_end_ns = 0;
     double audio_end_clock = 0.0;
     std::atomic<double> end_time{0.0};
+    std::atomic<double> clock_val{0.0};
+    std::atomic<uint64_t> clock_at{0};
+    std::atomic<bool> clock_moving{false};  // the reading changed since the previous one
+    std::atomic<bool> audio_drained{false};
     // Clock without audio
     uint64_t t0 = 0, paused_at = 0, paused_total = 0;
     int late_ticks = 0, cost_n = 0;
@@ -147,22 +151,32 @@ SDL_AudioDeviceID AudioDevice() {
     return dev;
 }
 
-// Seconds of the movie the player has heard (or, without audio, seen).
+// Audio clock as SDL reports it (thread: every loop, <= 4 ms apart).
+double AudioClock(Player& p) {
+    const int queued = SDL_GetAudioStreamQueued(p.stream);
+    const uint64_t q = queued > 0 ? uint64_t(queued) / (2u * uint64_t(p.channels)) : 0;
+    const uint64_t pushed = p.pushed.load();
+    double c = pushed > q ? double(pushed - q) / p.rate : 0.0;
+    // Audio over (shorter than the video by a few frames): the clock goes on in real time.
+    if (p.flushed && queued <= 0) {
+        if (p.audio_end_ns == 0) {
+            p.audio_end_ns = NowNs();
+            p.audio_end_clock = c;
+        }
+        c = p.audio_end_clock + double(NowNs() - p.audio_end_ns) * 1e-9;
+    }
+    return c;
+}
+
+// Seconds of the movie the player has heard (or, without audio, seen). Game thread: no SDL call, the
+// thread's last reading moved on by the time since (while it plays).
 double Clock(Player& p) {
     if (p.stream != nullptr) {
-        const int queued = SDL_GetAudioStreamQueued(p.stream);
-        const uint64_t q = queued > 0 ? uint64_t(queued) / (2u * uint64_t(p.channels)) : 0;
-        const uint64_t pushed = p.pushed.load();
-        double c = pushed > q ? double(pushed - q) / p.rate : 0.0;
-        // Audio over (shorter than the video by a few frames): the clock goes on in real time.
-        if (p.flushed && queued <= 0) {
-            if (p.audio_end_ns == 0) {
-                p.audio_end_ns = NowNs();
-                p.audio_end_clock = c;
-            }
-            c = p.audio_end_clock + double(NowNs() - p.audio_end_ns) * 1e-9;
-        }
-        return c;
+        const uint64_t at = p.clock_at.load(std::memory_order_acquire);
+        const double c = p.clock_val.load(std::memory_order_relaxed);
+        if (at == 0 || p.paused || !p.clock_moving)
+            return c;
+        return c + std::min(double(NowNs() - at) * 1e-9, 0.05);
     }
     const uint64_t now = p.paused ? p.paused_at : NowNs();
     return double(now - p.t0 - p.paused_total) * 1e-9;
@@ -219,6 +233,13 @@ void Worker(Player* pp) {
                     p.flushed = true;
                 }
             }
+        }
+        if (p.stream != nullptr) {
+            const double c = AudioClock(p);
+            p.clock_moving = c != p.clock_val.load();
+            p.clock_val = c;
+            p.clock_at.store(NowNs(), std::memory_order_release);
+            p.audio_drained = p.flushed && SDL_GetAudioStreamQueued(p.stream) <= 0;
         }
         Frame fr;
         bool room = false;
@@ -509,7 +530,7 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
             p.pool.push_back(std::move(show));
         }
         const bool audio_left =
-            p.stream != nullptr && (!p.flushed || (SDL_GetAudioStreamQueued(p.stream) > 0 && clock < p.end_time + 1.0));
+            p.stream != nullptr && (!p.audio_drained && clock < p.end_time + 1.0 || !p.flushed);
         if (p.video_done && left == 0 && !audio_left) {
             Write32(h + 8, kEnd);
             if (Logging())
