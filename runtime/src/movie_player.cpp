@@ -87,6 +87,7 @@ struct Player {
     uint32_t pixels = 0;                   // guest address of the raster's texels (the renderer's key)
     uint64_t gen = 0;
     bool full_range = false, range_known = false;  // thread
+    bool xbox_grade = false;               // Xbox/PC copy: levels mapped back to the disc's (set at open)
     int64_t shown = -1;                    // index of the frame on screen
     // Shared with the thread (mu)
     std::mutex mu;
@@ -210,11 +211,82 @@ bool LooksFullRange(const movie::VideoFrame& f) {
     return n > 0 && dark * 20 > n;
 }
 
+// Xbox/PC copies of the movies (720x480; the disc's are 320x448, S1 640x448) carry the same
+// footage graded brighter: mid-tones lifted, ends clipped, chroma pushed out by ~16. These
+// tables map their Y/Cb/Cr back to the disc's levels (matched per channel over E0009, E0100,
+// E0300 and E0401, both versions) and the result is read as limited range, like the disc.
+// SH_MOVIE_XBOX_RAW=1: as stored.
+const uint8_t kXbY[256] = {
+    16, 18, 19, 20, 21, 23, 24, 25, 27, 28, 29, 30, 32, 33, 34, 35,
+    36, 37, 37, 38, 39, 39, 40, 40, 40, 41, 41, 42, 42, 43, 43, 44,
+    44, 45, 45, 45, 46, 46, 47, 47, 48, 48, 49, 49, 49, 50, 50, 51,
+    51, 52, 52, 53, 53, 54, 54, 54, 55, 55, 56, 56, 57, 57, 58, 58,
+    58, 59, 59, 60, 60, 60, 61, 61, 62, 62, 63, 63, 64, 64, 65, 65,
+    65, 66, 66, 67, 67, 68, 68, 68, 69, 70, 70, 70, 71, 72, 72, 72,
+    73, 73, 73, 74, 74, 75, 75, 76, 76, 76, 78, 78, 78, 78, 79, 79,
+    80, 80, 80, 81, 81, 82, 82, 82, 83, 84, 84, 84, 85, 86, 86, 86,
+    87, 88, 88, 88, 88, 89, 89, 90, 91, 91, 91, 91, 92, 93, 93, 94,
+    94, 94, 95, 95, 96, 96, 97, 98, 98, 98, 98, 99, 100, 100, 100, 101,
+    102, 102, 102, 103, 104, 104, 105, 105, 106, 106, 106, 106, 108, 108, 109, 109,
+    110, 110, 111, 111, 112, 113, 114, 115, 116, 117, 118, 118, 120, 120, 120, 122,
+    123, 123, 126, 128, 129, 131, 132, 134, 136, 137, 139, 140, 142, 144, 145, 147,
+    149, 150, 152, 153, 155, 156, 159, 161, 162, 164, 166, 166, 169, 170, 172, 174,
+    175, 176, 179, 180, 182, 183, 185, 186, 188, 190, 192, 193, 195, 197, 198, 200,
+    202, 204, 205, 206, 208, 208, 212, 213, 214, 216, 218, 219, 222, 224, 225, 231};
+const uint8_t kXbU[256] = {
+    19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 32, 33,
+    34, 35, 35, 36, 37, 38, 40, 41, 42, 42, 44, 45, 45, 47, 48, 48,
+    48, 50, 51, 52, 52, 53, 54, 56, 56, 57, 59, 60, 61, 62, 63, 63,
+    64, 66, 66, 68, 68, 69, 71, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+    80, 80, 82, 83, 84, 85, 86, 87, 89, 89, 90, 91, 92, 92, 93, 94,
+    96, 96, 97, 98, 99, 100, 102, 102, 103, 104, 105, 106, 108, 109, 110, 111,
+    112, 113, 114, 115, 116, 117, 118, 119, 120, 120, 121, 121, 122, 122, 122, 123,
+    123, 123, 124, 124, 124, 125, 125, 125, 126, 126, 126, 126, 127, 127, 127, 128,
+    128, 128, 129, 129, 129, 130, 130, 130, 131, 131, 131, 132, 132, 132, 132, 133,
+    133, 133, 134, 134, 134, 135, 135, 136, 136, 137, 138, 139, 140, 141, 142, 142,
+    143, 145, 145, 146, 148, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158,
+    159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 172, 172, 173, 174,
+    175, 176, 178, 179, 179, 180, 181, 182, 183, 184, 184, 185, 186, 187, 189, 190,
+    190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 199, 200, 202, 202, 204, 206,
+    206, 206, 207, 209, 210, 210, 211, 213, 214, 215, 216, 216, 218, 219, 220, 221,
+    222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237};
+const uint8_t kXbV[256] = {
+    18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
+    34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 60, 61, 62, 63, 64,
+    65, 65, 66, 67, 68, 69, 70, 71, 72, 74, 76, 76, 76, 76, 76, 77,
+    78, 80, 81, 82, 84, 86, 87, 87, 90, 90, 90, 90, 94, 94, 94, 96,
+    97, 98, 98, 99, 101, 101, 103, 103, 105, 106, 106, 108, 109, 109, 111, 112,
+    112, 114, 114, 116, 117, 117, 118, 120, 120, 120, 121, 122, 122, 122, 123, 123,
+    123, 124, 124, 124, 124, 125, 125, 125, 126, 126, 126, 127, 127, 127, 128, 128,
+    128, 129, 129, 129, 129, 130, 130, 130, 131, 131, 131, 132, 132, 132, 132, 133,
+    133, 133, 134, 134, 135, 135, 135, 136, 136, 137, 138, 139, 140, 141, 142, 143,
+    144, 145, 146, 147, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 158, 159,
+    160, 161, 162, 163, 165, 166, 166, 167, 169, 169, 170, 171, 172, 173, 173, 175,
+    176, 177, 178, 178, 180, 180, 182, 182, 184, 186, 186, 187, 187, 188, 188, 192,
+    192, 194, 194, 195, 196, 196, 199, 199, 199, 200, 204, 204, 204, 206, 206, 206,
+    206, 208, 210, 211, 212, 213, 214, 215, 215, 216, 217, 219, 220, 221, 222, 223,
+    224, 224, 225, 226, 226, 227, 230, 230, 231, 231, 232, 233, 234, 235, 236, 238};
+
+const uint8_t* Identity() {
+    static uint8_t t[256];
+    static const bool init = [] {
+        for (int i = 0; i < 256; ++i)
+            t[i] = uint8_t(i);
+        return true;
+    }();
+    (void)init;
+    return t;
+}
+
 // YUV 4:2:0 (BT.601) to RGBA8 rows of hw pixels; the padding stays black.
 void ToRGBA(const movie::VideoFrame& f, const Player& p, uint8_t* out) {
     const int w = std::min(f.width, p.hw), h = std::min(f.height, p.hh);
     // Fixed point (8 bits): limited range expands luma by 255/219 and chroma by 255/224.
     const bool full = p.full_range;
+    const uint8_t* ly = p.xbox_grade ? kXbY : Identity();
+    const uint8_t* lu = p.xbox_grade ? kXbU : Identity();
+    const uint8_t* lv = p.xbox_grade ? kXbV : Identity();
     const int ky = full ? 256 : 298, ko = full ? 0 : 16;
     const int kr = full ? 359 : 409, kgu = full ? 88 : 100, kgv = full ? 183 : 208, kb = full ? 454 : 516;
     for (int y = 0; y < h; y++) {
@@ -223,8 +295,8 @@ void ToRGBA(const movie::VideoFrame& f, const Player& p, uint8_t* out) {
         const uint8_t* vr = f.cr + size_t(y / 2) * f.c_stride;
         uint8_t* o = out + size_t(y) * p.hw * 4;
         for (int x = 0; x < w; x++) {
-            const int c = ky * (int(yr[x]) - ko);
-            const int d = int(ur[x / 2]) - 128, e = int(vr[x / 2]) - 128;
+            const int c = ky * (int(ly[yr[x]]) - ko);
+            const int d = int(lu[ur[x / 2]]) - 128, e = int(lv[vr[x / 2]]) - 128;
             o[0] = uint8_t(std::clamp((c + kr * e + 128) >> 8, 0, 255));
             o[1] = uint8_t(std::clamp((c - kgu * d - kgv * e + 128) >> 8, 0, 255));
             o[2] = uint8_t(std::clamp((c + kb * d + 128) >> 8, 0, 255));
@@ -520,9 +592,14 @@ void wrap_fn_17_4EC(PPCContext& ctx, uint8_t* base) {
         if (p->stream != nullptr)
             SDL_SetAudioStreamGain(p->stream, Gain(*p));
     }
+    static const bool s_xb_raw = std::getenv("SH_MOVIE_XBOX_RAW") != nullptr;
+    p->xbox_grade = !s_xb_raw && p->src.Width() == 720 && p->src.Height() == 480;
+    if (p->xbox_grade)
+        p->full_range = false, p->range_known = true;
     p->worker = std::thread(Worker, p.get());
-    Log("video: %s nativo %dx%d %.3f fps, audio %d Hz %d canales%s", name.c_str(), p->src.Width(),
-        p->src.Height(), p->src.FrameRate(), p->rate, p->channels, p->stream ? "" : " (sin salida)");
+    Log("video: %s nativo %dx%d %.3f fps, audio %d Hz %d canales%s%s", name.c_str(), p->src.Width(),
+        p->src.Height(), p->src.FrameRate(), p->rate, p->channels, p->stream ? "" : " (sin salida)",
+        p->xbox_grade ? ", niveles Xbox->disco" : "");
     g_by_h[block] = m;
     g_players[m] = std::move(p);
     ctx.r[3] = 1;
