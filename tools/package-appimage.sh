@@ -35,6 +35,9 @@ for d in "$ROOT"/assets/pak/menu_words/*/; do  # HD menu words, one pak per lang
 done
 python3 -I "$ROOT/tools/make_pak.py" "$APPDIR/usr/bin/Launcher.pak" "$ROOT/assets/launcher"  # installer + update window art and font
 cp "$ROOT/assets/pak/fonts/OFL-Nunito.txt" "$ROOT/assets/pak/fonts/OFL-LiberationSans.txt" "$APPDIR/usr/bin/"
+# Native movie player: minimal LGPL FFmpeg in usr/lib (found through the rpath set below).
+cp "$ROOT"/res/ffmpeg/linux/*.so.* "$APPDIR/usr/lib/"
+cp "$ROOT/res/ffmpeg/COPYING.LGPLv2.1" "$APPDIR/usr/bin/LGPL-FFmpeg.txt"
 
 # Bundled libraries (and theirs).
 KEEP='^(libpng16|libfreetype|libbz2|libbrotlidec|libbrotlicommon)\.so'

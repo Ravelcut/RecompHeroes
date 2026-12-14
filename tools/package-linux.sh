@@ -14,6 +14,9 @@ cp "$BUILD/bin/SonicHeroes" "$OUT/"
 strip --strip-debug "$OUT/SonicHeroes" 2>/dev/null || true
 cp "$ROOT/assets/pipelines/initial_pipeline_cache.db" "$OUT/"
 cp "$ROOT/recomplauncher.json" "$OUT/"  # RecompLauncher (recomplauncher.com) metadata
+# Native movie player: minimal LGPL FFmpeg, dlopen'd next to the binary (rpath $ORIGIN); without it, Sofdec.
+cp "$ROOT"/res/ffmpeg/linux/*.so.* "$OUT/"
+cp "$ROOT/res/ffmpeg/COPYING.LGPLv2.1" "$OUT/LGPL-FFmpeg.txt"
 python3 -I "$ROOT/tools/make_pak.py" "$OUT/SonicHeroes.pak" "$ROOT/assets/pak" --skip menu_words
 HDPAKS=""
 for d in "$ROOT"/assets/pak/menu_words/*/; do  # HD menu words, one pak per language (read on demand)
@@ -42,7 +45,8 @@ EOF
 # updater.cpp) extracts with --strip-components=1, which only drops that ./.
 tar -C "$OUT" -czf "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz" \
     ./SonicHeroes ./SonicHeroes.pak ./Launcher.pak $HDPAKS ./initial_pipeline_cache.db \
-    ./OFL-Nunito.txt ./OFL-LiberationSans.txt ./LEEME.txt ./recomplauncher.json
+    ./OFL-Nunito.txt ./OFL-LiberationSans.txt ./LEEME.txt ./recomplauncher.json \
+    ./libavcodec.so.61 ./libavformat.so.61 ./libavutil.so.59 ./LGPL-FFmpeg.txt
 ls -la "$ROOT/dist-linux/SonicHeroes-Linux.tar.gz"
 
 # Release checksums: upload dist-linux/SHA256SUMS.txt as a release asset next to the tar.gz and

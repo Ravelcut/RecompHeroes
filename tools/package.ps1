@@ -23,6 +23,9 @@ foreach ($f in $files) { Copy-Item (Join-Path $bin $f) $out }
 Copy-Item (Join-Path $root "assets\pipelines\initial_pipeline_cache.db") $out
 # RecompLauncher (recomplauncher.com): install, settings and saves of this build, read from the zip's top level.
 Copy-Item (Join-Path $root "recomplauncher.json") $out
+# Native movie player: minimal LGPL FFmpeg (tools/build_ffmpeg.sh), loaded at run time; without it, Sofdec.
+Copy-Item (Join-Path $root "res\ffmpeg\win\*.dll") $out
+Copy-Item (Join-Path $root "res\ffmpeg\COPYING.LGPLv2.1") (Join-Path $out "LGPL-FFmpeg.txt")
 
 # Our own default art (PC Settings logo/title, button icons): assets\pak -> SonicHeroes.pak.
 $py = "C:\Users\alexa\AppData\Local\Programs\Python\Python311\python.exe"
