@@ -609,10 +609,21 @@ const Tex& word(const char* id, const char* text) {
   if (a == nullptr || a->word == nullptr)
     return kNone;
   const int lang = g_lang;
-  return request("w|" + std::to_string(lang) + "|" + id + "|" + text,
-                 [a, lang, i = std::string(id), t = std::string(text)](AuroraMenuImage* o) {
-                   return a->word(lang, i.c_str(), t.c_str(), o);
-                 });
+  const Tex& tex = request("w|" + std::to_string(lang) + "|" + id + "|" + text,
+                         [a, lang, i = std::string(id), t = std::string(text)](AuroraMenuImage* o) {
+                           return a->word(lang, i.c_str(), t.c_str(), o);
+                         });
+  // While a word is still being drawn (new language), the last one made for that id stays on
+  // screen instead of an empty tab.
+  static std::map<std::string, Tex> s_last;
+  if (tex.state == 2) {
+    s_last[id] = tex;
+    return tex;
+  }
+  if (tex.state == 1)
+    if (auto it = s_last.find(id); it != s_last.end())
+      return it->second;
+  return tex;
 }
 
 // The game's subtitle font: atlases (4x, 2x) and glyph boxes.
@@ -1416,6 +1427,19 @@ void draw(const AuroraRecompMenu* mp) {
     text(dl, ImVec2(p.x, p.y + th * 0.5f - mid_off(k)), k, rgba(255, 255, 255, alpha), g_status.c_str());
   };
 
+  // The title and section tab words of the current language are made ahead, on their own thread,
+  // as soon as the language is known or changes: opening the menu, switching sections or changing
+  // the language no longer shows empty tabs for a few frames while they are drawn.
+  {
+    static int s_wordsLang = -1;
+    if (s_wordsLang != g_lang && g_assets.load() != nullptr) {
+      s_wordsLang = g_lang;
+      for (const Category& c : build(m))
+        word(c.id, c.name);
+      word("title", T("Opciones PC"));
+      word("title_coop", T("Opciones Co-op"));
+    }
+  }
   if (g_open)
     g_quitRequest = false;  // the PC menu is up: no quit dialog behind it
   if (!g_open) {
