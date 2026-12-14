@@ -307,6 +307,15 @@ bool DvdInit(const std::filesystem::path& game_dir) {
     return true;
 }
 
+// Host file of a disc file, by name ("E0000_GC.sfd", any case; mods included). Empty if none.
+std::filesystem::path DvdHostPath(const std::string& name) {
+    const std::wstring want = LowerW(FstName(name).filename().wstring());
+    for (const DiscFile& f : g_files)
+        if (LowerW(f.path.filename().wstring()) == want)
+            return f.path;
+    return {};
+}
+
 bool DvdRead(uint64_t offset, void* out, uint32_t length) {
     // SH_DVD_DELAY_MS=<n> (tests): every read waits n ms first, a slow card / disc.
     static const int s_delay_ms = [] { const char* v = std::getenv("SH_DVD_DELAY_MS"); return v ? std::atoi(v) : 0; }();

@@ -33,6 +33,8 @@ typedef struct AuroraBackendConfig {
 bool dol_aurora_initialize(int argc, char** argv,
                            const AuroraBackendConfig* config);
 void dol_aurora_shutdown(void);
+// SDL audio device of the game's output (0 = none): other streams (movies) play on it.
+unsigned dol_aurora_audio_device(void);
 
 // Threaded GX: runs game_main on a new thread (stack_size bytes reserved) while
 // the calling thread, which owns the window, parses the GX FIFO and presents.

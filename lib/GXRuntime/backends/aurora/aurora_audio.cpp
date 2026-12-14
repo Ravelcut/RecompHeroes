@@ -87,6 +87,10 @@ void aurora_backend_audio_set_sample_rate(u32 sample_rate) {
                      gx_aurora::g_audio_sample_rate);
 }
 
+unsigned dol_aurora_audio_device(void) {
+    return gx_aurora::g_audio_stream != nullptr ? SDL_GetAudioStreamDevice(gx_aurora::g_audio_stream) : 0;
+}
+
 void aurora_backend_audio_push(const s16* samples, u32 frames) {
     if (gx_aurora::g_audio_stream == nullptr || samples == nullptr || frames == 0)
         return;

@@ -135,6 +135,8 @@ void FuncTableInit() {
         g_func_table[(m->address - lo) / 4] = m->func;
 }
 
+void RegisterNativeFunc(uint32_t address, PPCFunc* func) { g_func_extra[address] = func; }
+
 PPCFunc* LookupFunc(uint32_t address) {
     const uint32_t idx = (address - g_func_base) / 4;
     if (!(address & 3) && address >= g_func_base && idx < g_func_table.size() && g_func_table[idx])

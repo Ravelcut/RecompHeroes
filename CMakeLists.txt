@@ -136,6 +136,8 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         runtime/src/dvd.cpp
         runtime/src/dsp.cpp
         runtime/src/hle.cpp
+        runtime/src/movie_player.cpp
+        runtime/src/movie_source.cpp
         runtime/src/settings.cpp
         runtime/src/perf.cpp
         runtime/src/hd_font.cpp
@@ -177,7 +179,7 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         else()
             add_executable(${name} ${SH_RUNTIME_SOURCES} ${ARGN})
         endif()
-        target_include_directories(${name} PRIVATE runtime/include runtime/src)
+        target_include_directories(${name} PRIVATE runtime/include runtime/src runtime/src/third_party/ffmpeg/include)
         # Release version (updater.cpp compares it with the latest GitHub release): bump per release.
         target_compile_definitions(${name} PRIVATE SH_VERSION="0.9.6")
         target_link_libraries(${name} PRIVATE sh_ppc sh_disc GXRuntime::runtime GXRuntime::aurora zstd::libzstd xxhash)

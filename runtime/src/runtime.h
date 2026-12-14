@@ -59,6 +59,7 @@ void FuncTableInit();
 // A REL function reached only indirectly runs `func` instead (vaddr: its 0x9000xxxx address).
 void SetRelOverride(uint32_t vaddr, PPCFunc* func);
 PPCFunc* LookupFunc(uint32_t address);
+void RegisterNativeFunc(uint32_t address, PPCFunc* func);  // a guest address that calls native code
 void CallGuest(PPCContext& ctx, uint32_t address);
 const char* SymbolName(uint32_t address);
 bool StageLoaded();                // a level (stageNND REL) is linked
@@ -112,6 +113,7 @@ const std::vector<uint8_t>& DvdFst();
 bool DvdInit(const std::filesystem::path& game_dir);
 extern std::filesystem::path g_game_dir;  // the exported disc (game/)
 bool DvdRead(uint64_t disc_offset, void* out, uint32_t length);
+std::filesystem::path DvdHostPath(const std::string& name);
 void DvdPerfTake(uint32_t* reads, double* ms);
 
 // ---- dsp.cpp ----
