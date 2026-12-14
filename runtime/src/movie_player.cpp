@@ -6,7 +6,6 @@
 #include "runtime.h"
 #include "movie_source.h"
 #include "gxruntime/aurora_backend.h"
-#include "gxruntime/gxcore/gxcore.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -24,6 +23,17 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+// gxcore (lib/GXRuntime/graphics/gxcore/include/gxruntime/gxcore/gxcore.hpp; the runtime does not see
+// that include path): the renderer's movie frame.
+namespace gxruntime::gxcore {
+struct MovieFrame {
+    std::uint32_t address = 0, w = 0, h = 0;
+    std::uint64_t gen = 0;
+    std::shared_ptr<const std::vector<std::uint8_t>> rgba;
+};
+void set_movie_frame(const MovieFrame& frame);
+}  // namespace gxruntime::gxcore
 
 PPC_EXTERN_FUNC(sub_904005E8_orig);
 PPC_EXTERN_FUNC(sub_90400318_orig);
