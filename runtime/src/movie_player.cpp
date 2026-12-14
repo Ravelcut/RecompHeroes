@@ -197,18 +197,17 @@ double Clock(Player& p) {
     return double(now - p.t0 - p.paused_total) * 1e-9;
 }
 
-// Range not said by the file (SFD): the GameCube originals are limited (16-235); Xbox SFDs (mods) are
-// full (0-255, a tenth of the picture below 16). Decided by the first frame with clear evidence: more
-// than 2 % of the luma outside 16-235 (limited material stays under 0.1 %).
+// Range not said by the file (SFD): the GameCube originals are limited (black at 16); Xbox SFDs (mods)
+// are full (black at 0). A frame with more than 5 % of its luma below 8 says full: the 22 originals
+// never pass 0.07 %, Xbox black frames are all below.
 bool LooksFullRange(const movie::VideoFrame& f) {
-    long long out = 0, n = 0;
+    long long dark = 0, n = 0;
     for (int y = 0; y < f.height; y += 4)
         for (int x = 0; x < f.width; x += 4) {
-            const uint8_t v = f.y[size_t(y) * f.y_stride + x];
-            out += v < 16 || v > 235;
+            dark += f.y[size_t(y) * f.y_stride + x] < 8;
             n++;
         }
-    return n > 0 && out * 50 > n;
+    return n > 0 && dark * 20 > n;
 }
 
 // YUV 4:2:0 (BT.601) to RGBA8 rows of hw pixels; the padding stays black.
