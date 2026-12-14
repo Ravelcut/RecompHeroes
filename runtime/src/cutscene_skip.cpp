@@ -14,7 +14,6 @@ extern "C" void aurora_skiphold_set(float progress, bool held);
 extern "C" double aurora_burst_elapsed();  // tests: the SH_BURST clock  // aurora pc_menu.cpp: Back icon + ring
 namespace sh {
 
-bool g_cutscene_skip_test_hold = false;
 namespace {
 
 constexpr uint32_t kModeSwitchPtr = 0x8042C180u;  // MODESWITCH*: +0x38 mode (5 = movie)
@@ -141,7 +140,7 @@ void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base) {
     // the detected pad type say. The pad as the game sees it (+0x48 held) as well as the host's.
     const uint32_t port = Port();
     const uint32_t held_buttons = HostPadButtons(port) | Read32(kPadState + port * 0x4Cu + 0x48u);
-    const bool down = (held_buttons & 0x0600u) != 0u || g_cutscene_skip_test_hold;
+    const bool down = (held_buttons & 0x0600u) != 0u;
     const bool held = !aurora_pcmenu_is_open() && cooldown == 0u && down;
     hold = held ? hold + 1 : std::max(0, hold - 3);
     aurora_skiphold_set(std::min(1.f, float(hold) / kHoldFrames), held);

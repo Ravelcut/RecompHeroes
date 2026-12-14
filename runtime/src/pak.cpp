@@ -1,5 +1,4 @@
-// .pak reader shared by the game (custom_assets.cpp) and the small debug exes (debug_ui.cpp): whole
-// (ParsePak) or on demand (PakReader).
+// .pak reader of the game (custom_assets.cpp): whole (ParsePak) or on demand (PakReader).
 // Format, built by tools/make_pak.py, all little-endian:
 //   "SHPK", u32 version, u32 count, then per file: u16 name length, name (UTF-8, '/' separators),
 //   v1: u32 size, bytes

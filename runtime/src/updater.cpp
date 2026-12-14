@@ -296,7 +296,7 @@ void UpdatePreview() {
         return;  // offscreen render only
     const std::string msg = std::string("Preview: elegido \"") + names[c >= 0 && c <= 2 ? c : 1] +
                             "\".\nNo se descarga nada ni se cambia el ini.";
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "debugUpdate", msg.c_str(), nullptr);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Update preview", msg.c_str(), nullptr);
 }
 
 bool UpdateCheck(const std::filesystem::path& exe_dir) {

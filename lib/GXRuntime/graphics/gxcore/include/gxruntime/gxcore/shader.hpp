@@ -484,7 +484,6 @@ enum : std::uint8_t {
   kPauseHead,       // pause menu box art (drawn one line taller)
   kPauseQuit,       // pause menu Quit word ("Options" drawn in its place, Quit one line lower)
   kPauseBar,        // pause menu selection bar (one line lower while Quit is selected)
-  kExtraBtn,        // EXTRA menu button (266x116 art): the Achievements button is cloned from it
 };
 struct DrawPlan {
   bool ok = false;
