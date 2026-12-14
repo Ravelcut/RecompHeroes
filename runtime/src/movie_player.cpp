@@ -10,6 +10,12 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <thread>
+#include <mutex>
+#include <deque>
+#include <condition_variable>
+#include <chrono>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -53,33 +59,50 @@ constexpr uint32_t kBlock = 0x80, kVtable = 0x40;
 enum : uint32_t { kStop = 0, kStart = 1, kPlay = 2, kEnd = 3, kError = 4 };
 constexpr uint32_t kFuncBase = 0x81FFF000u;  // addresses of the native vtable functions
 
+// A converted frame ready to show (GX RGBA8 tiles of the used area: rows of w/4 blocks, w2/4 apart).
+struct Frame {
+    std::vector<uint8_t> tiles;
+    double time = 0.0;
+    int64_t index = 0;
+};
+
+// Decoding, conversion and audio run on the player's own thread; the game's tick only takes the frame
+// whose time has come and copies it into the raster.
 struct Player {
     movie::Source src;
     uint32_t m = 0, h = 0;
     int w = 0, hgt = 0, w2 = 0, h2 = 0;  // frame shown, raster
-    std::vector<uint8_t> tiles;           // next frame, GX RGBA8 tiles (w2 x h2)
-    bool have_next = false;
-    double next_time = 0.0;
-    int64_t shown = -1;  // index of the frame on screen
-    int64_t decoded = 0;
-    bool video_done = false;
+    int64_t shown = -1;                    // index of the frame on screen
+    // Shared with the thread (mu)
+    std::mutex mu;
+    std::condition_variable cv;
+    std::deque<Frame> ready, pool;
+    bool quit = false;
+    std::atomic<bool> video_done{false}, flushed{false}, paused{false};
+    std::atomic<uint64_t> pushed{0};  // audio frames given to SDL
+    std::atomic<int64_t> decoded{0};
+    double last_time = 0.0;  // thread: last frame's time
+    std::thread worker;
     // Audio
     SDL_AudioStream* stream = nullptr;
     int rate = 0, channels = 0;
-    uint64_t pushed = 0;  // frames given to SDL
-    std::vector<int16_t> pcm;
-    int volume = 0;  // 0.1 dB
-    bool paused = false;
-    bool flushed = false;
-    int late_ticks = 0;
-    int cost_n = 0;
-    double cost_sum = 0.0, cost_max = 0.0;
+    std::vector<int16_t> pcm;  // thread
+    int volume = 0;            // 0.1 dB
     uint64_t audio_end_ns = 0;
     double audio_end_clock = 0.0;
-    double last_time = 0.0;  // last frame's time
+    std::atomic<double> end_time{0.0};
     // Clock without audio
     uint64_t t0 = 0, paused_at = 0, paused_total = 0;
+    int late_ticks = 0, cost_n = 0;
+    double cost_sum = 0.0, cost_max = 0.0;
     ~Player() {
+        {
+            std::lock_guard<std::mutex> l(mu);
+            quit = true;
+        }
+        cv.notify_all();
+        if (worker.joinable())
+            worker.join();
         if (stream != nullptr)
             SDL_DestroyAudioStream(stream);
     }
@@ -125,46 +148,40 @@ SDL_AudioDeviceID AudioDevice() {
 }
 
 // Seconds of the movie the player has heard (or, without audio, seen).
-double Clock(const Player& p) {
+double Clock(Player& p) {
     if (p.stream != nullptr) {
         const int queued = SDL_GetAudioStreamQueued(p.stream);
         const uint64_t q = queued > 0 ? uint64_t(queued) / (2u * uint64_t(p.channels)) : 0;
-        return p.pushed > q ? double(p.pushed - q) / p.rate : 0.0;
+        const uint64_t pushed = p.pushed.load();
+        double c = pushed > q ? double(pushed - q) / p.rate : 0.0;
+        // Audio over (shorter than the video by a few frames): the clock goes on in real time.
+        if (p.flushed && queued <= 0) {
+            if (p.audio_end_ns == 0) {
+                p.audio_end_ns = NowNs();
+                p.audio_end_clock = c;
+            }
+            c = p.audio_end_clock + double(NowNs() - p.audio_end_ns) * 1e-9;
+        }
+        return c;
     }
     const uint64_t now = p.paused ? p.paused_at : NowNs();
     return double(now - p.t0 - p.paused_total) * 1e-9;
 }
 
-void PumpAudio(Player& p) {
-    if (p.stream == nullptr || p.paused)
-        return;
-    const int queued = SDL_GetAudioStreamQueued(p.stream);
-    const int want = p.rate / 4 * 2 * p.channels;  // 250 ms
-    if (queued >= want)
-        return;
-    const size_t frames = size_t(want - std::max(queued, 0)) / (2u * p.channels);
-    p.src.FillAudio(frames);
-    p.pcm.resize(frames * p.channels);
-    const size_t got = p.src.TakeAudio(p.pcm.data(), frames);
-    if (got > 0) {
-        SDL_PutAudioStreamData(p.stream, p.pcm.data(), int(got * 2 * p.channels));
-        p.pushed += got;
-    }
-}
-
 // YUV 4:2:0 (BT.601, limited range) to GX RGBA8 tiles: 4x4 blocks of 64 bytes, A R x16 then G B x16.
-void ToTiles(const movie::VideoFrame& f, Player& p) {
+// Only the used area: block rows of w/4 blocks (bytes w*16 per block row).
+void ToTiles(const movie::VideoFrame& f, const Player& p, uint8_t* out) {
     const int w = p.w, h = p.hgt;
-    std::fill(p.tiles.begin(), p.tiles.end(), uint8_t(0));
-    const int bw = p.w2 / 4;
+    const size_t row_bytes = size_t(w / 4) * 64;
+    const int32_t sx_step = int32_t((int64_t(f.width) << 16) / w), sy_step = int32_t((int64_t(f.height) << 16) / h);
     for (int y = 0; y < h; y++) {
-        const int sy = f.height == h ? y : int(int64_t(y) * f.height / h);
+        const int sy = int((int64_t(y) * sy_step) >> 16);
         const uint8_t* yr = f.y + size_t(sy) * f.y_stride;
         const uint8_t* ur = f.cb + size_t(sy / 2) * f.c_stride;
         const uint8_t* vr = f.cr + size_t(sy / 2) * f.c_stride;
-        uint8_t* row = p.tiles.data() + size_t(y / 4) * bw * 64 + (y & 3) * 8;
+        uint8_t* row = out + size_t(y / 4) * row_bytes + (y & 3) * 8;
         for (int x = 0; x < w; x++) {
-            const int sx = f.width == w ? x : int(int64_t(x) * f.width / w);
+            const int sx = int((int64_t(x) * sx_step) >> 16);
             const int c = 298 * (int(yr[sx]) - 16);
             const int d = int(ur[sx / 2]) - 128, e = int(vr[sx / 2]) - 128;
             const int r = std::clamp((c + 409 * e + 128) >> 8, 0, 255);
@@ -179,19 +196,65 @@ void ToTiles(const movie::VideoFrame& f, Player& p) {
     }
 }
 
-bool DecodeNext(Player& p) {
-    movie::VideoFrame f;
-    if (!p.src.NextVideo(f)) {
-        p.have_next = false;
-        p.video_done = true;
-        return false;
+// The player's thread: audio ~250 ms ahead in SDL, up to 3 frames converted ahead.
+void Worker(Player* pp) {
+    Player& p = *pp;
+    const size_t bytes = size_t(p.w / 4) * 64 * size_t((p.hgt + 3) / 4);
+    for (;;) {
+        bool work = false;
+        if (p.stream != nullptr && !p.paused && !p.flushed) {
+            const int queued = SDL_GetAudioStreamQueued(p.stream);
+            const int want = p.rate / 4 * 2 * p.channels;
+            if (queued < want) {
+                const size_t frames = size_t(want - std::max(queued, 0)) / (2u * p.channels);
+                p.src.FillAudio(frames);
+                p.pcm.resize(frames * p.channels);
+                const size_t got = p.src.TakeAudio(p.pcm.data(), frames);
+                if (got > 0) {
+                    SDL_PutAudioStreamData(p.stream, p.pcm.data(), int(got * 2 * p.channels));
+                    p.pushed += got;
+                    work = true;
+                } else if (p.src.InputEnded() && p.src.AudioQueued() == 0) {
+                    SDL_FlushAudioStream(p.stream);  // the resampler's last samples
+                    p.flushed = true;
+                }
+            }
+        }
+        Frame fr;
+        bool room = false;
+        {
+            std::lock_guard<std::mutex> l(p.mu);
+            if (p.quit)
+                return;
+            if (!p.video_done && p.ready.size() < 3) {
+                room = true;
+                if (!p.pool.empty()) {
+                    fr = std::move(p.pool.front());
+                    p.pool.pop_front();
+                }
+            }
+        }
+        if (room) {
+            movie::VideoFrame f;
+            if (p.src.NextVideo(f)) {
+                fr.tiles.resize(bytes);
+                ToTiles(f, p, fr.tiles.data());
+                fr.time = f.time;
+                fr.index = p.decoded++;
+                p.last_time = f.time;
+                std::lock_guard<std::mutex> l(p.mu);
+                p.ready.push_back(std::move(fr));
+            } else {
+                p.end_time = p.last_time;
+                p.video_done = true;
+            }
+            work = true;
+        }
+        if (!work) {
+            std::unique_lock<std::mutex> l(p.mu);
+            p.cv.wait_for(l, std::chrono::milliseconds(4));
+        }
     }
-    ToTiles(f, p);
-    p.next_time = f.time;
-    p.last_time = f.time;
-    p.have_next = true;
-    p.decoded++;
-    return true;
 }
 
 uint32_t Alloc(PPCContext& ctx, uint8_t* base, uint32_t size) {
@@ -231,7 +294,7 @@ void VtTime(PPCContext& ctx, uint8_t*) {  // (H, int* count, int* scale)
 void VtPause(PPCContext& ctx, uint8_t*) {  // (H, on)
     Player* p = ByH(ctx.r[3]);
     const bool on = ctx.r[4] != 0;
-    if (p == nullptr || p->paused == on)
+    if (p == nullptr || p->paused.load() == on)
         return;
     p->paused = on;
     if (p->stream != nullptr) {
@@ -275,9 +338,11 @@ std::string GuestString(uint32_t ea, size_t max) {
     return s;
 }
 
-// Copies the frame shown to the game's raster, and its description to M+74 (the 0x4C bytes 00318 copies).
-void Present(PPCContext& ctx, uint8_t* base, Player& p, uint32_t m) {
+// Copies a frame to the game's raster (used area only), and its description to M+74 (the 0x4C bytes
+// 00318 copies; F+20 = frame index: subtitles and music).
+void Present(PPCContext& ctx, uint8_t* base, Player& p, uint32_t m, const Frame& fr) {
     uint32_t raster = Read32(m + kRaster);
+    const size_t full = size_t(p.w2) * p.h2 * 4;
     if (raster == 0) {
         ctx.r[3] = uint32_t(p.w2);
         ctx.r[4] = uint32_t(p.h2);
@@ -290,16 +355,26 @@ void Present(PPCContext& ctx, uint8_t* base, Player& p, uint32_t m) {
             return;
         sub_801A4874(ctx, base);
         Write32(m + kTexture, ctx.r[3]);
+        ctx.r[3] = raster;
+        ctx.r[4] = 0;
+        ctx.r[5] = 9;
+        sub_801A1AC8(ctx, base);
+        if (uint8_t* px = GuestPtr(ctx.r[3], uint32_t(full)))
+            std::memset(px, 0, full);
+        ctx.r[3] = raster;
+        sub_801A16A0(ctx, base);
     }
     ctx.r[3] = raster;
     ctx.r[4] = 0;
     ctx.r[5] = 9;
     sub_801A1AC8(ctx, base);
-    if (uint8_t* px = GuestPtr(ctx.r[3], uint32_t(p.tiles.size())))
-        std::memcpy(px, p.tiles.data(), p.tiles.size());
+    const size_t row = size_t(p.w / 4) * 64, stride = size_t(p.w2 / 4) * 64;
+    if (uint8_t* px = GuestPtr(ctx.r[3], uint32_t(full)))
+        for (int by = 0; by < (p.hgt + 3) / 4; by++)
+            std::memcpy(px + by * stride, fr.tiles.data() + by * row, row);
     ctx.r[3] = raster;
     sub_801A16A0(ctx, base);
-    p.shown++;
+    p.shown = fr.index;
     for (uint32_t o = 0; o < 0x4C; o += 4)
         Write32(m + kFrame + o, 0);
     Write32(m + kFrame + 0x00, 1);
@@ -370,7 +445,6 @@ void wrap_fn_17_4EC(PPCContext& ctx, uint8_t* base) {
     p->hgt = std::min(p->src.Height(), kMaxH);
     p->w2 = Pow2(p->w);
     p->h2 = Pow2(p->hgt);
-    p->tiles.assign(size_t(p->w2) * p->h2 * 4, 0);
     p->t0 = NowNs();
     if (p->src.AudioRate() > 0) {
         p->rate = p->src.AudioRate();
@@ -386,7 +460,7 @@ void wrap_fn_17_4EC(PPCContext& ctx, uint8_t* base) {
         if (p->stream != nullptr)
             SDL_SetAudioStreamGain(p->stream, Gain(*p));
     }
-    DecodeNext(*p);
+    p->worker = std::thread(Worker, p.get());
     Log("video: %s nativo %dx%d %.3f fps, audio %d Hz %d canales%s", name.c_str(), p->src.Width(),
         p->src.Height(), p->src.FrameRate(), p->rate, p->channels, p->stream ? "" : " (sin salida)");
     g_by_h[block] = m;
@@ -407,41 +481,40 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
     const uint32_t h = p.h;
     uint32_t stat = Read32(h + 8);
     if (Logging() && (stat != kPlay || p.paused) && (++p.late_ticks % 60) == 1)
-        Log("video: estado %u, pausa %d", stat, p.paused);
+        Log("video: estado %u, pausa %d", stat, int(p.paused.load()));
     const uint64_t tick0 = NowNs();
     if (stat == kPlay && !p.paused) {
-        PumpAudio(p);
-        double clock = Clock(p);
-        // Audio over (shorter than the video by a few frames): the clock goes on in real time.
-        if (p.flushed && SDL_GetAudioStreamQueued(p.stream) <= 0) {
-            if (p.audio_end_ns == 0) {
-                p.audio_end_ns = NowNs();
-                p.audio_end_clock = clock;
+        const double clock = Clock(p);
+        // The frame whose time has come (the first one at once); late ones are dropped, the newest due shown.
+        Frame show;
+        bool have = false;
+        size_t left = 0;
+        {
+            std::lock_guard<std::mutex> l(p.mu);
+            while (!p.ready.empty() && (p.shown < 0 || p.ready.front().time <= clock)) {
+                if (have)
+                    p.pool.push_back(std::move(show));
+                show = std::move(p.ready.front());
+                p.ready.pop_front();
+                have = true;
+                if (p.shown < 0)
+                    break;
             }
-            clock = p.audio_end_clock + double(NowNs() - p.audio_end_ns) * 1e-9;
+            left = p.ready.size();
         }
-        // The first frame at once, then each one whose time has come (late: a few in a row, the last stays).
-        for (int n = 0; n < 4 && p.have_next && (p.shown < 0 || p.next_time <= clock); n++) {
-            Present(ctx, base, p, m);
-            DecodeNext(p);
+        if (have) {
+            p.cv.notify_one();
+            Present(ctx, base, p, m, show);
+            std::lock_guard<std::mutex> l(p.mu);
+            p.pool.push_back(std::move(show));
         }
-        bool audio_left = false;
-        if (p.stream != nullptr) {
-            if (p.src.InputEnded() && p.src.AudioQueued() == 0 && !p.flushed) {
-                SDL_FlushAudioStream(p.stream);  // the resampler's last samples
-                p.flushed = true;
-            }
-            audio_left = !p.flushed || (SDL_GetAudioStreamQueued(p.stream) > 0 && clock < p.last_time + 1.0);
-        }
-        if (Logging() && (p.video_done || clock > p.src.Duration()) && (++p.late_ticks % 60) == 1)
-            Log("video: espera fin: reloj %.2f, siguiente %d %.2f, vídeo acabado %d, flush %d, fuente acabada %d, "
-                "pcm %zu, sdl %d", clock, p.have_next, p.next_time, p.video_done, p.flushed, p.src.Ended(),
-                p.src.AudioQueued(), p.stream ? SDL_GetAudioStreamQueued(p.stream) : -1);
-        if (p.video_done && !p.have_next && !audio_left) {
+        const bool audio_left =
+            p.stream != nullptr && (!p.flushed || (SDL_GetAudioStreamQueued(p.stream) > 0 && clock < p.end_time + 1.0));
+        if (p.video_done && left == 0 && !audio_left) {
             Write32(h + 8, kEnd);
             if (Logging())
                 Log("video: fin, %lld fotogramas mostrados de %lld", (long long)p.shown + 1,
-                    (long long)p.decoded);
+                    (long long)p.decoded.load());
         }
         stat = Read32(h + 8);
     }
@@ -450,7 +523,7 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
         p.cost_sum += ms;
         p.cost_max = std::max(p.cost_max, ms);
         if (++p.cost_n == 300) {
-            Log("video: tick %.2f ms de media, %.2f ms el peor (300 ticks)", p.cost_sum / 300, p.cost_max);
+            Log("video: tick %.3f ms de media, %.3f ms el peor (300 ticks)", p.cost_sum / 300, p.cost_max);
             p.cost_n = 0;
             p.cost_sum = p.cost_max = 0.0;
         }
