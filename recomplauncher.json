@@ -138,9 +138,7 @@
       "advanced": true,
       "choices": [
         { "label": "Off", "set": { "msaa": "1" } },
-        { "label": "2x", "set": { "msaa": "2" } },
-        { "label": "4x", "set": { "msaa": "4" } },
-        { "label": "8x", "set": { "msaa": "8" } }
+        { "label": "4x", "set": { "msaa": "4" } }
       ],
       "defaults": { "msaa": "1" }
     },
