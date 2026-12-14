@@ -49,6 +49,7 @@ public:
     // Reads ahead until at least `frames` of audio are queued or the file ends.
     void FillAudio(std::size_t frames);
     bool Ended() const { return ended_ && video_done_; }
+    bool InputEnded() const { return ended_; }  // whole file read (audio: nothing more to come)
     int Error() const { return error_; }  // last Open() failure: FFmpeg AVERROR, -2 no video, -3 no decoder
 
     struct Impl;

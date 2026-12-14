@@ -72,7 +72,6 @@ struct Player {
     bool paused = false;
     bool flushed = false;
     int late_ticks = 0;
-    int trace = 0;
     uint64_t audio_end_ns = 0;
     double audio_end_clock = 0.0;
     double last_time = 0.0;  // last frame's time
@@ -407,11 +406,8 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
     uint32_t stat = Read32(h + 8);
     if (Logging() && (stat != kPlay || p.paused) && (++p.late_ticks % 60) == 1)
         Log("video: estado %u, pausa %d", stat, p.paused);
-#define TR(x) if (Logging() && p.shown >= 296 && p.trace < 60) { p.trace++; Log("video: traza %s shown %lld next %d vd %d", x, (long long)p.shown, p.have_next, p.video_done); }
     if (stat == kPlay && !p.paused) {
-        TR("a");
         PumpAudio(p);
-        TR("b");
         double clock = Clock(p);
         // Audio over (shorter than the video by a few frames): the clock goes on in real time.
         if (p.flushed && SDL_GetAudioStreamQueued(p.stream) <= 0) {
@@ -424,13 +420,11 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
         // The first frame at once, then each one whose time has come (late: a few in a row, the last stays).
         for (int n = 0; n < 4 && p.have_next && (p.shown < 0 || p.next_time <= clock); n++) {
             Present(ctx, base, p, m);
-            TR("c");
             DecodeNext(p);
-            TR("d");
         }
         bool audio_left = false;
         if (p.stream != nullptr) {
-            if (p.src.Ended() && p.src.AudioQueued() == 0 && !p.flushed) {
+            if (p.src.InputEnded() && p.src.AudioQueued() == 0 && !p.flushed) {
                 SDL_FlushAudioStream(p.stream);  // the resampler's last samples
                 p.flushed = true;
             }
