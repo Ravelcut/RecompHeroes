@@ -72,6 +72,8 @@ struct Player {
     bool paused = false;
     bool flushed = false;
     int late_ticks = 0;
+    int cost_n = 0;
+    double cost_sum = 0.0, cost_max = 0.0;
     uint64_t audio_end_ns = 0;
     double audio_end_clock = 0.0;
     double last_time = 0.0;  // last frame's time
@@ -406,6 +408,7 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
     uint32_t stat = Read32(h + 8);
     if (Logging() && (stat != kPlay || p.paused) && (++p.late_ticks % 60) == 1)
         Log("video: estado %u, pausa %d", stat, p.paused);
+    const uint64_t tick0 = NowNs();
     if (stat == kPlay && !p.paused) {
         PumpAudio(p);
         double clock = Clock(p);
@@ -441,6 +444,16 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
                     (long long)p.decoded);
         }
         stat = Read32(h + 8);
+    }
+    if (Logging()) {  // cost of the tick (decode + conversion + copy)
+        const double ms = double(NowNs() - tick0) * 1e-6;
+        p.cost_sum += ms;
+        p.cost_max = std::max(p.cost_max, ms);
+        if (++p.cost_n == 300) {
+            Log("video: tick %.2f ms de media, %.2f ms el peor (300 ticks)", p.cost_sum / 300, p.cost_max);
+            p.cost_n = 0;
+            p.cost_sum = p.cost_max = 0.0;
+        }
     }
     if (stat == kEnd || stat == kError) {
         ctx.r[3] = 0;
