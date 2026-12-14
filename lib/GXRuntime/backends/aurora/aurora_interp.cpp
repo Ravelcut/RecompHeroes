@@ -1949,8 +1949,8 @@ void update_rate() {
     g_rate = r > 60 ? r : 0;
     // Below the refresh too (120 on 144 Hz): under FIFO the steady clock fought the vblank waits and
     // lost ticks (the counter at 108 for 120 asked, user 2026-12-08); without vsync it keeps the rate.
-    g_uncapped = free_present && g_rate > 60 && g_display_hz >= 30 &&
-                 (g_rate > g_display_hz + 2 || g_rate + 2 < g_display_hz);
+    // At the refresh too (2026-12-14, #29): vsync off / fast is the user's, never forced FIFO.
+    g_uncapped = free_present && g_rate > 60 && g_display_hz >= 30;
 }
 
 void note_display_hz(int hz) {

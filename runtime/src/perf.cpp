@@ -174,7 +174,7 @@ void DropPresentHook(double submit_ms, double present_ms, double gpu_ms) {
 
 int DropTargetHz() {
     int hz = std::max(60, g_target_hz.load(std::memory_order_relaxed));
-    if (g_settings.vsync) {
+    if (g_settings.vsync == 0) {
         static int s_display = 0;
         static double s_asked = -10;
         if (Now() - s_asked > 5.0) {  // render (SDL) thread

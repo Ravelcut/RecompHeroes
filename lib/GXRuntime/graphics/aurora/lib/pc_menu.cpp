@@ -124,11 +124,13 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
                            Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
   }
   if (m.vsync != nullptr) {
-    auto [g, s] = toggle(m.vsync);
+    auto [g, s] = integer(m.vsync);
     screen.opts.push_back({T("Sincronización vertical"),
-                           T("Desactivada (recomendado): imagen sin bloqueos ni tearing, el juego mantiene su ritmo. "
-                           "Activada: vsync clásico, puede añadir retardo."),
-                           Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+                           T("Activada: vsync clásico, sin tearing, al ritmo de la pantalla; puede añadir retardo. "
+                           "Desactivada: sin vsync, cada imagen sale al momento; puede haber tearing; la mejor con "
+                           "FreeSync / G-Sync (VRR). Rápida: sin tearing ni bloqueos, la pantalla muestra la imagen "
+                           "más reciente en cada refresco; no aprovecha el VRR."),
+                           Kind::Choice, g, s, {T("Activada"), T("Desactivada"), T("Rápida")}, 0, 0, 1});
   }
   {
     auto [g, s] = toggle(m.pillarbox_2d);

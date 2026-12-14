@@ -29,6 +29,7 @@ void aurora_set_side_bars(float fraction);
 void aurora_set_logo_counter(const volatile std::uint32_t* counter);
 void aurora_set_fullscreen(bool enabled);
 void aurora_enable_vsync(bool enabled);
+void aurora_set_vsync_mode(int mode);
 void dol_aurora_set_present_pacing(int on);
 struct AuroraRecompMenu {
     int* aspect;
@@ -40,7 +41,7 @@ struct AuroraRecompMenu {
     bool* show_fps;
     bool* fullscreen;
     bool* hud_wide;
-    bool* vsync;
+    int* vsync;
     int* volume;
     int* language;
     int* button_style;
@@ -162,8 +163,9 @@ const char kDefaultIni[] =
     "window_width = 0\n"
     "window_height = 0\n"
     "fullscreen = false\n"
-    "; vsync: false = presentacion sin bloqueo y sin tearing (recomendado); true = vsync clasico\n"
-    "vsync = false\n"
+    "; vsync: on = vsync clasico; off = sin vsync (tearing, para FreeSync/G-Sync);\n"
+    ";   fast = sin bloqueo y sin tearing, la imagen mas reciente en cada refresco\n"
+    "vsync = fast\n"
     "; msaa: 1 o 4 (WebGPU no admite otros; 2 y 8 se toman como 4)\n"
     "msaa = 1\n"
     "; renderer: auto, d3d12, d3d11 (experimental) o vulkan (experimental); se aplica al reiniciar\n"
@@ -438,8 +440,10 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.sfx_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
     if (auto it = kv.find("voice_volume"); it != kv.end())
         s.voice_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
-    if (auto it = kv.find("vsync"); it != kv.end())
-        s.vsync = ParseBool(it->second);
+    if (auto it = kv.find("vsync"); it != kv.end()) {  // true / false: the old switch, false being fast (mailbox)
+        const std::string& v = it->second;
+        s.vsync = v == "on" ? 0 : v == "off" ? 1 : v == "fast" ? 2 : ParseBool(v) ? 0 : 2;
+    }
     if (auto it = kv.find("mods"); it != kv.end())
         s.mods = ParseBool(it->second);
     if (auto it = kv.find("mods_disabled"); it != kv.end())
@@ -510,7 +514,7 @@ void SettingsSave() {
         {"anisotropy", std::to_string(s.anisotropy)},
         {"show_fps", s.show_fps ? "true" : "false"},
         {"frame_rate", std::to_string(s.frame_rate)},
-        {"vsync", s.vsync ? "true" : "false"},
+        {"vsync", std::array<const char*, 3>{"on", "off", "fast"}[std::clamp(s.vsync, 0, 2)]},
         {"volume", std::to_string(s.volume)},
         {"music_volume", std::to_string(s.music_volume)},
         {"sfx_volume", std::to_string(s.sfx_volume)},
@@ -608,13 +612,13 @@ void SettingsApplyRenderer() {
         aurora_set_fullscreen(g_settings.fullscreen);
     applied_fullscreen = (int)g_settings.fullscreen;
     static int applied_vsync = -1;
-    if (applied_vsync != -1 && applied_vsync != (int)g_settings.vsync)
-        aurora_enable_vsync(g_settings.vsync);
-    applied_vsync = (int)g_settings.vsync;
+    if (applied_vsync != -1 && applied_vsync != g_settings.vsync)
+        aurora_set_vsync_mode(g_settings.vsync);
+    applied_vsync = g_settings.vsync;
     // Without vsync (mailbox) presents are paced on the game's retrace (#70). SH_PRESENT_PACING=0/1.
     {
         const char* e = std::getenv("SH_PRESENT_PACING");
-        dol_aurora_set_present_pacing(e != nullptr && *e ? std::atoi(e) : !g_settings.vsync);
+        dol_aurora_set_present_pacing(e != nullptr && *e ? std::atoi(e) : g_settings.vsync != 0);
     }
     gxruntime::gxcore::g_texgen_normal_source = g_settings.model_shine;
     ApplyHudMode();

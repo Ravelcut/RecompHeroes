@@ -32,6 +32,10 @@ const AuroraStats* aurora_get_stats();
 float aurora_get_fps();
 
 void aurora_enable_vsync(bool enabled);
+/* Vsync mode: 0 on (FIFO), 1 off (immediate first: tears, follows VRR), 2 fast (mailbox first: no
+   tearing, the newest image at each refresh). _init before the window exists (no surface refresh). */
+void aurora_vsync_mode_init(int mode);
+void aurora_set_vsync_mode(int mode);
 /* Classic vsync (FIFO) regardless of the user's choice while force is set: frame interpolation
    presents one image per display refresh; without it (mailbox) its own clock drifted against the
    refreshes and an in-between image was now and then dropped or shown twice (jumps at 180 FPS). */

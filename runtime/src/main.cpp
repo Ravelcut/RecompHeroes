@@ -46,6 +46,7 @@ extern "C" {
 #include <thread>
 #include <vector>
 
+extern "C" void aurora_vsync_mode_init(int mode);  // gpu.cpp: vsync off = immediate, fast = mailbox
 extern "C" void dol_aurora_render_status(unsigned long long* beat, int* phase);  // aurora_gx_thread.cpp
 extern "C" unsigned long dol_aurora_render_tid();
 extern "C" unsigned long dol_aurora_game_tid();
@@ -893,7 +894,8 @@ static int RunGameImpl() {
     // The game paces itself on the emulated 60 Hz retrace. A blocking host vsync inside the frame
     // halves the frame rate, so the swap chain uses a non-blocking tear-free mode (mailbox)
     // unless the user forces classic vsync.
-    cfg.vsync = g_settings.vsync;
+    cfg.vsync = g_settings.vsync == 0;
+    aurora_vsync_mode_init(g_settings.vsync);
     cfg.start_fullscreen = g_settings.fullscreen;
     // Play pressed in RecompLauncher's Big Picture mode (a controller, the couch): full screen for
     // this run; the ini keeps the player's own choice.

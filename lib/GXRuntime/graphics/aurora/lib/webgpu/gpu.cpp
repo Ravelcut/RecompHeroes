@@ -211,6 +211,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
 bool g_userVsync = false;   // the user's vsync setting
 bool g_forceVsync = false;  // aurora_force_vsync (frame interpolation)
+bool g_userTearing = false; // vsync off: immediate (tears, VRR) before mailbox
 
 wgpu::PresentMode best_present_mode(bool vsync) {
   const auto supports = [](const wgpu::PresentMode candidate) {
@@ -226,6 +227,9 @@ wgpu::PresentMode best_present_mode(bool vsync) {
       return wgpu::PresentMode::FifoRelaxed;
     }
   } else {
+    if (g_userTearing && supports(wgpu::PresentMode::Immediate)) {
+      return wgpu::PresentMode::Immediate;
+    }
     // Dawn only disables CAMetalLayer displaySyncEnabled for Immediate on Metal
     if (g_backendType != wgpu::BackendType::Metal && supports(wgpu::PresentMode::Mailbox)) {
       return wgpu::PresentMode::Mailbox;
@@ -1239,6 +1243,15 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t nativeWidth, uin
   resize_swapchain_internal(width, height, nativeWidth, nativeHeight, force);
 }
 } // namespace aurora::webgpu
+
+void aurora_vsync_mode_init(const int mode) {
+  aurora::webgpu::g_userTearing = mode == 1;
+}
+
+void aurora_set_vsync_mode(const int mode) {
+  aurora::webgpu::g_userTearing = mode == 1;
+  aurora_enable_vsync(mode == 0);
+}
 
 void aurora_enable_vsync(const bool enabled) {
   aurora::webgpu::g_userVsync = enabled;

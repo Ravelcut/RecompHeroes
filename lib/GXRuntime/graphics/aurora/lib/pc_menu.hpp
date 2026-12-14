@@ -13,7 +13,7 @@ extern "C" struct AuroraRecompMenu {
   bool* show_fps;
   bool* fullscreen;
   bool* hud_wide;
-  bool* vsync;
+  int* vsync;  // 0 on, 1 off, 2 fast
   int* volume;        // 0..100
   int* language;      // game language 0 en, 1 de, 2 fr, 3 es, 4 it (applies on restart)
   int* button_style;  // 0 auto, 1 GameCube, 2 Xbox, 3 PlayStation

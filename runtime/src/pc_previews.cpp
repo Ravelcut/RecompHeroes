@@ -88,7 +88,7 @@ void ApplySetAt(const std::string& changes) {
         else if (k == "fs")
             g.fullscreen = i != 0;
         else if (k == "vsync")
-            g.vsync = i != 0;
+            g.vsync = i;
         else if (k == "hud")
             g.hud_layout = i, g.hud_wide = i != 0;
         else if (k == "hudf")

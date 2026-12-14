@@ -144,7 +144,7 @@ struct Settings {
     float internal_scale = 0.f;  // 0 window pixels, < 0 fraction of them, else multiple of 640x480
     unsigned window_width = 0, window_height = 0;
     bool fullscreen = false;
-    bool vsync = false;
+    int vsync = 2;  // 0 on (FIFO), 1 off (immediate: tears, follows VRR), 2 fast (mailbox: no tearing)
     int frame_rate = 60;          // 60 original, more = frame interpolation
     bool show_fps = true;
     int renderer = 0;             // 0 auto, 2 D3D12, 1 D3D11, 4 Vulkan
