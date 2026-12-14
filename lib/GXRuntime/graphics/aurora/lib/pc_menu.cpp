@@ -7,6 +7,8 @@
 // the section names are words in the game's title font. All that art comes from the game runtime
 // (AuroraMenuAssets: the player's files, SonicHeroes.pak, and the player's own disc).
 // It opens from the game's Options screen (PC hexagon) and from the in-stage pause menu (Options).
+#include <aurora/key_prompt.hpp>
+#include <aurora/pad_prompt.hpp>
 #include "pc_menu.hpp"
 
 #include <aurora/gfx.h>
@@ -1323,7 +1325,7 @@ void open_menu(const AuroraRecompMenu* m) {
   g_capFrames = 0;
   g_capRedo = false;
   ++g_capGen;
-  g_pad = (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad) != 0;
+  // g_pad stays the last device used (track_last_device): opening with the keyboard shows keys.
 }
 
 void finish_close(const AuroraRecompMenu* m) {
@@ -1351,6 +1353,28 @@ void set_open(const AuroraRecompMenu* m, bool open) {
   }
 }
 
+// Last device used, for every prompt (PC menu, its hint, Co-op, quit dialog), every frame and not
+// only inside the menu: any key on the keyboard (SDL state: also while the game has the input) or a
+// pad button / stick. Until the first press: a pad if one is connected.
+void track_last_device() {
+  static bool pressed = false;
+  static std::vector<uint8_t> prev;
+  int n = 0;
+  if (const bool* keys = SDL_GetKeyboardState(&n); keys != nullptr && n > 0) {
+    prev.resize(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      if (keys[i] && prev[i] == 0)
+        g_pad = false, pressed = true;
+      prev[i] = keys[i] ? 1 : 0;
+    }
+  }
+  for (int k = ImGuiKey_GamepadStart; k <= ImGuiKey_GamepadRStickDown; ++k)
+    if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false))
+      g_pad = true, pressed = true;
+  if (!pressed)
+    g_pad = (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_HasGamepad) != 0;
+}
+
 void draw(const AuroraRecompMenu* mp) {
   if (mp == nullptr)
     return;
@@ -1364,6 +1388,7 @@ void draw(const AuroraRecompMenu* mp) {
   const double now = ImGui::GetTime();
   take_loaded();
   test_keys(aurora_burst_elapsed());
+  track_last_device();
 
   if (!g_testDone) {
     if (const char* t = std::getenv("SH_PCMENU")) {

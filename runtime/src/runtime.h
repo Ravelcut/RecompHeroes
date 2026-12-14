@@ -227,6 +227,8 @@ void ApplyPlayerDevices();       // game thread, before PADRead: who drives port
 void CoopApplyPending();         // (called by it) a new assignment from the Co-op menu
 void CoopLock(bool lock);        // 2P: the pair of players stays until unlocked
 int KeyboardPort();              // 0 or 1
+bool Player1Keyboard();          // coop.cpp: player 1 is on the keyboard (last device used)
+std::string KeyNameFor(uint32_t pad_button);  // coop.cpp: key bound to a GameCube button ("" none)
 void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
 uint16_t SkipIntroButtons();     // pad-1 buttons it presses
 void ButtonIconsUpdate();        // button_icons.cpp: apply style (and auto-detect)

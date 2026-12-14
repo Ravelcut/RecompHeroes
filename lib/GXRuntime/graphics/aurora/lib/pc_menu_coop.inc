@@ -142,13 +142,6 @@ float key_cap(ImDrawList* dl, ImVec2 c, float h, const char* name, float a, bool
   return w;
 }
 
-std::string key_name(int sc) {
-  if (sc == SDL_SCANCODE_RETURN || sc <= 0)
-    return "Enter";
-  const char* n = SDL_GetScancodeName(static_cast<SDL_Scancode>(sc));
-  return n != nullptr && *n ? n : "?";
-}
-
 // Button art by name, height h centred at c (our menu/buttons PNGs); 0 while it is not loaded.
 float art(ImDrawList* dl, const char* name, ImVec2 c, float h, float a, bool measure) {
   const Tex& t = image(name);
@@ -168,10 +161,13 @@ bool coop_west(int style) { return g_eastBack && style >= 2; }
 // The button that opens the Co-op menu: east face button (west, coop_west) or the key of GameCube X.
 float east_icon(ImDrawList* dl, int style, int xkey, ImVec2 c, float h, float a, bool measure = false) {
   if (style == 0) {
-    if (xkey == SDL_SCANCODE_U || xkey <= 0)
-      if (const float w = art(dl, "btn_kb_u", c, h, a, measure); w > 0.f)
+    const auto lab = key_prompt::label(xkey > 0 ? xkey : SDL_SCANCODE_U);
+    const auto name = key_prompt::art(lab);
+    if (!name.empty()) {
+      if (const float w = art(dl, name.c_str(), c, h, a, measure); w > 0.f)
         return w;
-    return key_cap(dl, c, h * 0.8f, key_name(xkey).c_str(), a, measure);
+    }
+    return key_cap(dl, c, h * 0.8f, lab.c_str(), a, measure);
   }
   const bool west = coop_west(style);
   const char* n = style == 3 ? (west ? "btn_ps_square" : "btn_ps_circle")
@@ -190,10 +186,13 @@ float start_icon(ImDrawList* dl, int style, ImVec2 c, float h, float a, bool mea
 }
 
 float enter_icon(ImDrawList* dl, int skey, ImVec2 c, float h, float a, bool measure = false) {
-  if (skey == SDL_SCANCODE_RETURN || skey <= 0)
-    if (const float w = art(dl, "btn_kb_enter", c, h, a, measure); w > 0.f)
+  const auto lab = key_prompt::label(skey > 0 ? skey : SDL_SCANCODE_RETURN);
+  const auto name = key_prompt::art(lab);
+  if (!name.empty()) {
+    if (const float w = art(dl, name.c_str(), c, h, a, measure); w > 0.f)
       return w;
-  return key_cap(dl, c, h * 0.8f, key_name(skey).c_str(), a, measure);
+  }
+  return key_cap(dl, c, h * 0.8f, lab.c_str(), a, measure);
 }
 
 const char* lang_dir() {
@@ -303,7 +302,7 @@ void coop_preload(double now) {
     return;
   s_done = true;
   for (const char* n : {"btn_pad_1", "btn_pad_2", "btn_keyboard", "btn_ps_circle", "btn_xb_b", "btn_gc_x",
-                        "btn_kb_u", "btn_ps_options", "btn_xb_menu", "btn_gc_start", "btn_kb_enter"})
+                        "btn_kb_u", "btn_ps_options", "btn_xb_menu", "btn_gc_start", "btn_kb_hud_enter"})
     image(n);
   for (int p = 0; p < 2; ++p)
     image((std::string("coop_") + (p ? "2" : "1") + "p_" + lang_dir()).c_str());

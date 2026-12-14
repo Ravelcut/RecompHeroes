@@ -1,6 +1,7 @@
 // 2P mode: device panel on ADV_2P and the Co-op settings menu (aurora draws both); assignment
 // applied on the game thread before PADRead.
 // Notas: docs/notas_codigo.md#coop
+#include <aurora/key_prompt.hpp>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
 #include <dolphin/pad.h>
@@ -217,6 +218,16 @@ const char* Name(int32_t dev) { return dev == kKeyboard ? "teclado" : dev == kNo
 
 int KeyboardPort() { return g_kb_port; }
 
+bool Player1Keyboard() { return g_cur[0] == kKeyboard; }
+
+// Name of the key bound to a GameCube button on the keyboard's port ("" if none): "X", "Esc", "Enter".
+std::string KeyNameFor(uint32_t pad_button) {
+    const int sc = KeyFor(u32(g_kb_port), PADButton(pad_button));
+    if (sc <= 0)
+        return {};
+    return key_prompt::label(sc);
+}
+
 void ApplyPlayerDevices() {
     CoopApplyPending();
     PADControllerInfo pads[kMaxPads];
@@ -287,7 +298,10 @@ void ApplyPlayerDevices() {
         g_logged = true;
         Log("input: J1 = %s %d, J2 = %s %d%s", Name(j1), int(j1), Name(j2), int(j2), g_locked ? " (2J, fijo)" : "");
     }
+    const bool kb_changed = (j1 == kKeyboard) != (g_cur[0] == kKeyboard);
     g_cur[0] = j1, g_cur[1] = j2;
+    if (kb_changed)
+        ButtonIconsUpdate();  // the game's button prompts follow player 1's device (keys / pad)
 }
 
 void CoopLock(bool lock) {

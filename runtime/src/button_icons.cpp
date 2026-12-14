@@ -1,6 +1,9 @@
 // Controller button icons: GameCube prompts (by texture hash) swapped for Xbox / PlayStation ones,
 // drawn at 4x (GDI+ on Windows, own rasterizer on Linux).
 // Notas: docs/notas_codigo.md#button_icons
+#include <array>
+#include <aurora/key_prompt.hpp>
+#include <aurora/pad_prompt.hpp>
 #include "runtime.h"
 
 #ifdef _WIN32
@@ -23,6 +26,7 @@
 #include <dolphin/pad.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -72,7 +76,7 @@ const uint64_t kShoulderBacks[] = {0x3b7e3de870fe60f2ull, 0x6af5870b36c742a3ull}
 constexpr uint64_t kShoulderHash = 0x21a880eda0fe8354ull;
 
 constexpr uint64_t kButtonBHash = 0xcb8650ce2252de5bull;
-int g_style = 0;  // resolved: 1 GameCube, 2 Xbox, 3 PlayStation
+int g_style = 0;  // resolved: 1 GameCube, 2 Xbox, 3 PlayStation, 4 keyboard (player 1 on the keyboard)
 bool g_in_stage = false;
 #ifdef _WIN32
 ULONG_PTR g_gdiplus = 0;
@@ -80,6 +84,9 @@ ULONG_PTR g_gdiplus = 0;
 bool g_hooked = false;
 #endif
 std::mutex g_draw_mutex;
+constexpr uint32_t kPromptButtons[] = {PAD_BUTTON_B, PAD_BUTTON_X, PAD_BUTTON_Y, PAD_TRIGGER_Z};
+using KeyLabels = std::array<std::string, 4>;
+KeyLabels g_key_labels;
 
 int ResolveStyleForIndex(int setting, int32_t pad_index) {
     if (setting != 0)
@@ -118,10 +125,12 @@ int ResolveStyle(int setting) { return ResolveStyleForIndex(setting, 0); }
 // body colour, no shine or shadow.
 constexpr uint32_t kRim = 0x0C0C10, kBody = 0x22242C, kLabel = 0xDEDEE4;
 constexpr float kRimK = 0.055f;  // rim width / diameter
+constexpr uint32_t kKeyInk = 0x101016;  // key name on the keyboard caps (as the PC menu's)
 
 uint32_t FaceColor(int style, Face f) {
     if (style == 2) {
         switch (f) {
+        case Face::RightShoulder: return 0xFFFFFF;
         case Face::South: return 0x5BD84F;  // A green
         case Face::East: return 0xF0473F;   // B red
         case Face::West: return 0x3D8FF0;   // X blue
@@ -129,6 +138,7 @@ uint32_t FaceColor(int style, Face f) {
         }
     }
     switch (f) {
+    case Face::RightShoulder: return 0xFFFFFF;
     case Face::South: return 0x8EB4FF;  // cross
     case Face::East: return 0xFF6464;   // circle
     case Face::West: return 0xF08AD6;   // square
@@ -173,6 +183,7 @@ void DrawButton(Graphics& g, float cx, float cy, float d, int style, Face face) 
     pen.SetStartCap(LineCapRound);
     pen.SetEndCap(LineCapRound);
     switch (face) {
+    case Face::RightShoulder: break;
     case Face::South:
         g.DrawLine(&pen, cx - s, cy - s, cx + s, cy + s);
         g.DrawLine(&pen, cx - s, cy + s, cx + s, cy - s);
@@ -192,7 +203,7 @@ void DrawButton(Graphics& g, float cx, float cy, float d, int style, Face face) 
 }
 
 // Shoulder button (GameCube Z -> RB / R1): dark capsule with its label, filling w x h.
-void DrawShoulder(Graphics& g, float w, float h, int style) {
+void DrawShoulder(Graphics& g, float w, float h, const char* text) {
     const float m = h * 0.06f, x = m, y = m, cw = w - 2 * m, ch = h - 2 * m, r = ch / 2.f;
     GraphicsPath body;
     body.AddArc(x, y, 2 * r, ch, 90.f, 180.f);
@@ -208,8 +219,22 @@ void DrawShoulder(Graphics& g, float w, float h, int style) {
     fmt.SetAlignment(StringAlignmentCenter);
     fmt.SetLineAlignment(StringAlignmentCenter);
     SolidBrush brush(Argb(kLabel));
-    const wchar_t* label = style == 2 ? L"RB" : L"R1";
-    g.DrawString(label, 2, &font, RectF(x, y + ch * 0.02f, cw, ch), &fmt, &brush);
+    const std::string s8(text);
+    const std::wstring label(s8.begin(), s8.end());
+    Font label_font(&family, ch * (label.size() <= 2 ? 0.62f : 0.44f), FontStyleBold, UnitPixel);
+    g.DrawString(label.c_str(), (INT)label.size(), &label_font, RectF(x, y + ch * 0.02f, cw, ch), &fmt, &brush);
+}
+
+// Key name on a key cap (keyboard prompts): dark ink, centred in the rect.
+void DrawKeyText(Graphics& g, const std::string& s, float em, float x, float y, float w, float h) {
+    std::wstring ws(s.begin(), s.end());
+    FontFamily family(L"Segoe UI");
+    Font font(&family, em, FontStyleBold, UnitPixel);
+    StringFormat fmt;
+    fmt.SetAlignment(StringAlignmentCenter);
+    fmt.SetLineAlignment(StringAlignmentCenter);
+    SolidBrush brush(Argb(kKeyInk));
+    g.DrawString(ws.c_str(), (INT)ws.size(), &font, RectF(x, y, w, h), &fmt, &brush);
 }
 
 // Renders into a 32-bit ARGB bitmap and copies out as RGBA8.
@@ -452,14 +477,19 @@ void DrawButton(Canvas& g, float cx, float cy, float d, int style, Face face) {
 }
 
 // Shoulder button (GameCube Z -> RB / R1): dark capsule with its label, filling w x h.
-void DrawShoulder(Canvas& g, float w, float h, int style) {
+void DrawShoulder(Canvas& g, float w, float h, const char* text) {
     const float m = h * 0.06f, x = m, y = m, cw = w - 2 * m, ch = h - 2 * m, r = ch / 2.f;
     const float ax = x + r, bx = (std::max)(x + cw - r, x + r), ay = y + r;
     auto body = [&](float px, float py) { return SegDist(px, py, ax, ay, bx, ay) - r; };
     g.Fill(body, Argb(kBody));
     const float hw = h * 0.03f;
     g.Fill([&](float px, float py) { return std::fabs(body(px, py)) - hw; }, Argb(kRim));
-    DrawLabel(g, style == 2 ? "RB" : "R1", ch * 0.62f, x, y + ch * 0.02f, cw, ch, Argb(kLabel));
+    DrawLabel(g, text, ch * (std::strlen(text) <= 2 ? 0.62f : 0.44f), x, y + ch * 0.02f, cw, ch, Argb(kLabel));
+}
+
+// Key name on a key cap (keyboard prompts): dark ink, centred in the rect.
+void DrawKeyText(Canvas& g, const std::string& s, float em, float x, float y, float w, float h) {
+    DrawLabel(g, s.c_str(), em, x, y, w, h, Argb(kKeyInk));
 }
 
 template <typename Fn>
@@ -492,22 +522,162 @@ std::vector<uint8_t> Upscale(const uint8_t* src, uint32_t w, uint32_t h, uint32_
     return out;
 }
 
+// GameCube button of each prompt art (keyboard prompts show the key bound to it).
+uint32_t GcButtonOf(uint64_t hash) {
+    switch (hash) {
+    case 0xcb8650ce2252de5bull: return PAD_BUTTON_B;
+    case 0x6dcc6e71ce1bbb46ull:
+    case 0x1dbc624c4f4a5ddcull: return PAD_BUTTON_Y;
+    case 0x3cb280f903c2d007ull: return PAD_BUTTON_X;
+    default: return PAD_TRIGGER_Z;
+    }
+}
+
+// The controller input player 1 has on a GameCube button (Controles remap; aurora's default mapping
+// otherwise): SDL_GamepadButton, PAD_NATIVE_TRIGGER_*, or -1 if none.
+int NativeFor(uint32_t pad_button) {
+    u32 n = 0;
+    const PADButtonMapping* m = PADGetButtonMappings(0, &n);
+    if (m != nullptr)
+        for (u32 i = 0; i < n; ++i)
+            if (uint32_t(m[i].padButton) == pad_button)
+                return int(m[i].nativeButton);
+    return -2;
+}
+
+// Default face of each prompt (GameCube B = west, Y = north, X = east, Z = right shoulder): a
+// remap away from it draws the remapped input and skips the saved custom\buttons file.
+bool Remapped(const Slot& s) {
+    if (g_style < 1 || g_style > 3)
+        return false;
+    const int nb = NativeFor(GcButtonOf(s.hash));
+    if (nb == -2)  // no controller connected
+        return false;
+    switch (s.face) {
+    case Face::West: return nb != SDL_GAMEPAD_BUTTON_WEST;
+    case Face::North: return nb != SDL_GAMEPAD_BUTTON_NORTH;
+    case Face::East: return nb != SDL_GAMEPAD_BUTTON_EAST;
+    case Face::South: return nb != SDL_GAMEPAD_BUTTON_SOUTH;
+    case Face::RightShoulder: return nb != SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+    }
+    return false;
+}
+
+// Keyboard prompt: the PC menu's blank key cap (menu/buttons/btn_kb_blank.png, also used by
+// Controles) with the key's name, height ch centred at (cx, cy) on a W x H canvas (over bg if given).
+// Long names stretch the cap's middle; its ends keep their shape.
+std::vector<uint8_t> KeyCap(uint32_t W, uint32_t H, const uint8_t* bg, float cx, float cy, float ch,
+                            const std::string& label, const char* art = nullptr) {
+    // The key's own art when the pak has it (btn_kb_e, btn_kb_esc...: the PC menu's), else the blank
+    // cap with the name written on it.
+    static std::map<std::string, std::vector<uint8_t>> s_art;
+    static std::map<std::string, std::pair<uint32_t, uint32_t>> s_size;
+    const std::string own = art ? art : key_prompt::art(label);
+    auto load = [&](const std::string& n) {
+        if (!s_size.count(n)) {
+            uint32_t w = 0, h = 0;
+            if (!sh::PakLoad("menu/buttons/" + n + ".png", s_art[n], w, h))
+                w = h = 0;
+            s_size[n] = {w, h};
+        }
+        return s_size[n].first > 0;
+    };
+    const bool has_own = !own.empty() && load(own);
+    if (!has_own)
+        load("btn_kb_blank");
+    const std::string art_name = has_own ? own : std::string("btn_kb_blank");
+    const std::vector<uint8_t>& blank = s_art[art_name];
+    const uint32_t bw = s_size[art_name].first, bh = s_size[art_name].second;
+    std::vector<uint8_t> canvas(size_t(W) * H * 4, 0);
+    // Keep square prompts pixel-exact inside the tall X/Y and wide Z quads.
+    // Let the GPU filter once, without resampling the glyph on the CPU first.
+    if (has_own && !bg && bw == bh && bw == (std::min)(W, H)) {
+        const uint32_t left = (W - bw) / 2, top = (H - bh) / 2;
+        for (uint32_t row = 0; row < bh; ++row)
+            std::copy_n(blank.data() + row * bw * 4, bw * 4, canvas.data() + ((row + top) * W + left) * 4);
+        return canvas;
+    }
+    if (bg != nullptr)
+        canvas.assign(bg, bg + canvas.size());
+    if (has_own) {
+        const float room = 2.f * (std::min)(cx, W - cx);
+        ch = (std::min)(ch, (std::min)(room * bh / bw, 2.f * (std::min)(cy, H - cy)));
+    }
+    const float em = ch * (label.size() <= 1 ? 0.40f : 0.26f);
+    float cw = bw > 0 ? ch * bw / bh : ch;
+    if (!has_own)
+        cw = (std::max)(cw, em * 0.62f * label.size() + ch * 0.5f);
+    cw = (std::min)(cw, float(W));
+    const float x0 = cx - cw * 0.5f, y0 = cy - ch * 0.5f;
+    if (bw > 0) {
+        const float end = (std::min)(ch * bw / bh * 0.3f, cw * 0.5f);  // one end on screen
+        for (uint32_t y = 0; y < H; y++) {
+            const float v = (y + 0.5f - y0) / ch;
+            if (v < 0.f || v >= 1.f)
+                continue;
+            for (uint32_t x = 0; x < W; x++) {
+                const float px = x + 0.5f - x0;
+                if (px < 0.f || px >= cw)
+                    continue;
+                float u;  // texture x (0..1): ends 1:1 (30 % of the art each), middle stretched
+                if (has_own)
+                    u = px / cw;
+                else if (px < end)
+                    u = px / end * 0.3f;
+                else if (px > cw - end)
+                    u = 0.7f + (px - (cw - end)) / end * 0.3f;
+                else
+                    u = 0.3f + (px - end) / (std::max)(cw - 2 * end, 1.f) * 0.4f;
+                const uint32_t sx = (std::min)(uint32_t(u * bw), bw - 1), sy = (std::min)(uint32_t(v * bh), bh - 1);
+                const uint8_t* s = &blank[(size_t(sy) * bw + sx) * 4];
+                uint8_t* d = &canvas[(size_t(y) * W + x) * 4];
+                const float a = s[3] / 255.f, da = d[3] / 255.f, oa = a + da * (1.f - a);
+                for (int c = 0; c < 3; c++)
+                    d[c] = oa > 0.f ? uint8_t((s[c] * a + d[c] * da * (1.f - a)) / oa + 0.5f) : 0;
+                d[3] = uint8_t(oa * 255.f + 0.5f);
+            }
+        }
+    }
+    if (has_own)
+        return canvas;
+    return Render(W, H, canvas.data(),
+                  [&](Gfx& g) { DrawKeyText(g, label, em, x0, y0 - ch * 0.04f, cw, ch); });
+}
+
+bool WideBlastInput(int input) {
+    return input == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER || input == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER ||
+           input == PAD_NATIVE_TRIGGER_LEFT || input == PAD_NATIVE_TRIGGER_RIGHT;
+}
+
 // Team-switch prompts beside the gameplay team icons: the GameCube art is a tall kidney
 // button filling its 16x32 quad, hugging the icon; a round button fits only the quad's width,
 // so it is drawn a little larger (scaled about its centre).
+// Leave space above the enlarged Team Blast input for the yellow banner.
+// Add 1/8 canvas height above, preserving the quad's 2:1 aspect ratio.
+constexpr uint32_t kBlastInsetDivisor = 8;
+constexpr float kBlastCanvasScale = 1.f + 1.f / kBlastInsetDivisor;
+
 float DrawScale(uint64_t hash, float* shift_x) {
     *shift_x = 0.f;
-    if (g_style <= 1)
+    if (g_style < 1)
         return 1.f;
+    if (hash == kShoulderHash || hash == kShoulderBacks[0] || hash == kShoulderBacks[1]) {
+        const Slot shoulder{kShoulderHash, Face::RightShoulder, Kind::Full};
+        if (g_style == 1 && !Remapped(shoulder))
+            return 1.f;
+        const int input = g_style == 4 ? -1 : NativeFor(PAD_TRIGGER_Z);
+        const bool wide = WideBlastInput(input) || (input == -2 && g_style != 4);
+        const float rim = hash == kShoulderHash ? 0.f : 0.12f;
+        return wide ? 1.f : kBlastCanvasScale * (1.15f + rim);
+    }
     for (const Slot& s : kSlots)
         if (s.hash == hash && s.kind == Kind::Full && (s.face == Face::North || s.face == Face::East)) {
-            return 1.25f;
+            return g_style == 1 && !Remapped(s) ? 1.f : 1.25f;
         }
     return 1.f;
 }
 
-// Shoulder (R1 / RB) art for the Team Blast prompt: the player's custom\buttons file, else the
-// default art in SonicHeroes.pak, else the drawn capsule (w x h = the game texture, drawn at 4x).
+// Original Team Blast shoulder, including user overrides.
 bool ShoulderArt(int style, uint32_t w, uint32_t h, std::vector<uint8_t>& out, uint32_t& out_w, uint32_t& out_h,
                  bool* from_file) {
     char name[96];
@@ -516,12 +686,43 @@ bool ShoulderArt(int style, uint32_t w, uint32_t h, std::vector<uint8_t>& out, u
     *from_file = sh::CustomLoad(name, out, out_w, out_h);
     if (*from_file)
         return true;
-    out_w = w * 4, out_h = h * 4;
-    out = Render(out_w, out_h, nullptr, [&](Gfx& g) { DrawShoulder(g, (float)out_w, (float)out_h, style); });
+    out_w = w * 4;
+    out_h = h * 4;
+    out = Render(out_w, out_h, nullptr, [&](Gfx& g) { DrawShoulder(g, (float)out_w, (float)out_h, style == 2 ? "RB" : "R1"); });
     return true;
 }
 
-// Glow / shadow pill behind the prompt: the shoulder art's silhouette in the pill's own colour and
+bool FitShoulder(const std::vector<uint8_t>& src, uint32_t w, uint32_t h,
+                 std::vector<uint8_t>& dst, uint32_t W, uint32_t H, uint32_t margin) {
+    uint32_t left = w, right = 0, top = h, bottom = 0;
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x)
+            if (src[(y * w + x) * 4 + 3] >= 128) {
+                left = (std::min)(left, x);
+                right = (std::max)(right, x + 1);
+                top = (std::min)(top, y);
+                bottom = (std::max)(bottom, y + 1);
+            }
+    if (left >= right || top >= bottom || (std::min)(W, H) <= 2 * margin)
+        return false;
+    dst.assign(size_t(W) * H * 4, 0);
+    for (uint32_t y = 0; y < H; ++y) {
+        const int sy = int(std::floor(top + (y + 0.5f - margin) * (bottom - top) / (H - 2 * margin)));
+        if (sy < 0 || sy >= int(h))
+            continue;
+        for (uint32_t x = 0; x < W; ++x) {
+            const int sx = int(std::floor(left + (x + 0.5f - margin) * (right - left) / (W - 2 * margin)));
+            if (sx >= 0 && sx < int(w))
+                std::copy_n(src.data() + (sy * w + sx) * 4, 4, dst.data() + (y * W + x) * 4);
+        }
+    }
+    return true;
+}
+
+bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
+          uint32_t& out_w, uint32_t& out_h, Face face_override);
+
+// Glow / shadow pill behind the prompt: the active art's silhouette in the pill's own colour and
 // opacity, so it keeps following the button's shape.
 bool ShoulderBack(const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8_t>& out, uint32_t& out_w,
                   uint32_t& out_h) {
@@ -539,8 +740,17 @@ bool ShoulderBack(const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8
     std::vector<uint8_t> art;
     uint32_t aw = 0, ah = 0;
     bool from_file = false;
-    if (!ShoulderArt(g_style, w, h, art, aw, ah, &from_file))
-        return false;
+    const Slot shoulder{kShoulderHash, Face::RightShoulder, Kind::Full};
+    if (g_style == 4 || Remapped(shoulder)) {
+        if (!Draw(kShoulderHash, w, h, rgba, art, aw, ah, shoulder.face))
+            return false;
+    } else {
+        if (g_style <= 1)
+            return false;
+        std::lock_guard lk(g_draw_mutex);
+        if (!ShoulderArt(g_style, w, h, art, aw, ah, &from_file))
+            return false;
+    }
     out_w = aw, out_h = ah;
     out.assign(size_t(aw) * ah * 4, 0);
     for (size_t i = 0; i < size_t(aw) * ah; i++) {
@@ -553,8 +763,6 @@ bool ShoulderBack(const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8
 
 bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
           uint32_t& out_w, uint32_t& out_h, Face face_override) {
-    if (g_style <= 1)
-        return false;
     const Slot* slot = nullptr;
     for (const Slot& s : kSlots)
         if (s.hash == hash)
@@ -562,13 +770,72 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
     if (slot == nullptr)
         return false;
     std::lock_guard lk(g_draw_mutex);
-    constexpr uint32_t k = 4;
+    const uint32_t k = slot->kind == Kind::Full && (std::min)(w, h) == 16 &&
+                       (g_style == 4 || Remapped(*slot)) ? 8 : 4;
     out_w = w * k;
     out_h = h * k;
     const int style = g_style;
     const Face face = face_override;
+    auto full_prompt = [&](const std::string& label, const char* art, float fill) {
+        const float size = (std::min)(out_w, out_h) * fill;
+        if (hash != kShoulderHash) {
+            out = KeyCap(out_w, out_h, nullptr, out_w / 2.f, out_h / 2.f, size, label, art);
+            return;
+        }
+        const auto icon = KeyCap(out_w, out_h, nullptr, out_w / 2.f, out_h / 2.f, size, label, art);
+        const uint32_t left = out_w / (2 * kBlastInsetDivisor), top = out_h / kBlastInsetDivisor;
+        const uint32_t pitch = out_w + 2 * left;
+        out.assign(size_t(pitch) * (out_h + top) * 4, 0);
+        for (uint32_t y = 0; y < out_h; ++y)
+            std::copy_n(icon.data() + y * out_w * 4, out_w * 4, out.data() + ((y + top) * pitch + left) * 4);
+        out_w = pitch;
+        out_h += top;
+    };
+    std::string key;
+    if (style == 4) {
+        const auto button = GcButtonOf(hash);
+        for (size_t i = 0; i < g_key_labels.size(); ++i)
+            if (kPromptButtons[i] == button)
+                key = g_key_labels[i];
+        if (key.empty())
+            key = "-";
+        if (slot->kind == Kind::Full || face == Face::RightShoulder) {
+            // Square cap (the PC menu's key art is square), fitting the narrower side.
+            full_prompt(key, nullptr, 0.92f);
+            return true;
+        }
+    }
+    const char* overlay_art = nullptr;
+    if (face == slot->face && Remapped(*slot)) {
+        const int input = NativeFor(GcButtonOf(hash));
+        const auto* art = pad_prompt::pad_art(style, input);
+        // Team Blast has its own low-profile shoulders. Keep the taller menu
+        // artwork for other prompts, including X/Y remapped to a shoulder.
+        if (hash == kShoulderHash && input == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER &&
+            (style == 2 || style == 3)) {
+            const char* name = style == 2 ? "buttons/xbox_blast_lb.png" : "buttons/playstation_blast_l1.png";
+            if (sh::PakLoad(name, out, out_w, out_h))
+                return true;
+        }
+        if (hash == kShoulderHash && WideBlastInput(input)) {
+            // Fit triggers and legacy pak artwork without the menu padding.
+            std::vector<uint8_t> button;
+            uint32_t bw = 0, bh = 0;
+            if (sh::PakLoad(std::string("menu/buttons/") + art + ".png", button, bw, bh)) {
+                out_w = w * 4;
+                out_h = h * 4;
+                if (FitShoulder(button, bw, bh, out, out_w, out_h, style == 2 ? 3u : 2u))
+                    return true;
+            }
+        }
+        if (slot->kind == Kind::Full) {
+            full_prompt("", art, 0.94f);
+            return true;
+        }
+        overlay_art = art;
+    }
     if (face == Face::RightShoulder) {
-        out = Render(out_w, out_h, nullptr, [&](Gfx& g) { DrawShoulder(g, (float)out_w, (float)out_h, style); });
+        out = Render(out_w, out_h, nullptr, [&](Gfx& g) { DrawShoulder(g, (float)out_w, (float)out_h, style == 2 ? "RB" : "R1"); });
         return true;
     }
     if (slot->kind == Kind::Full) {
@@ -661,7 +928,10 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
     const float cx = (x0 + x1 + 1) * 0.5f * k, cy = (iy0 + iy1 + 1) * 0.5f * k;
     // Centred in the capsule interior, well inside its rim.
     const float d = (std::min)((y1 - y0 + 1) * k * 0.62f, (iy1 - iy0 + 1) * k * 0.66f);
-    out = Render(out_w, out_h, bg.data(), [&](Gfx& g) { DrawButton(g, cx, cy, d, style, face); });
+    if (style == 4 || overlay_art)
+        out = KeyCap(out_w, out_h, bg.data(), cx, cy, d * 1.05f, key, overlay_art);
+    else
+        out = Render(out_w, out_h, bg.data(), [&](Gfx& g) { DrawButton(g, cx, cy, d, style, face); });
     return true;
 }
 
@@ -674,13 +944,24 @@ bool ReplaceEditable(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba,
         return true;
     if (sh::MenuWordsReplace(hash, w, h, rgba, out, out_w, out_h))  // HD menu words (menu_words.cpp)
         return true;
-    if (g_style <= 1)
-        return false;
     for (const uint64_t b : kShoulderBacks)
-        if (b == hash) {
-            std::lock_guard lk(g_draw_mutex);
+        if (b == hash)
             return ShoulderBack(rgba, w, h, out, out_w, out_h);
-        }
+    if (g_style == 1) {
+        for (const Slot& s : kSlots)
+            if (s.hash == hash && Remapped(s))
+                return Draw(hash, w, h, rgba, out, out_w, out_h, s.face);
+        return false;
+    }
+    if (g_style == 4) {  // keyboard: key caps (no custom/buttons files: keys can be rebound)
+        for (const Slot& s : kSlots)
+            if (s.hash == hash)
+                return Draw(hash, w, h, rgba, out, out_w, out_h, s.face);
+        return false;
+    }
+    for (const Slot& s : kSlots)  // remapped in Controles: the real input, no saved file
+        if (s.hash == hash && Remapped(s))
+            return Draw(hash, w, h, rgba, out, out_w, out_h, s.face);
     if (hash == kShoulderHash) {
         // Player's file or the pak's art, else the drawn one (saved to custom\buttons to edit).
         bool from_file = false;
@@ -748,18 +1029,34 @@ void ButtonIconsUpdate() {
         gxruntime::gxcore::g_texture_draw_scale = &DrawScale;
     }
 #endif
-    const int style = ResolveStyle(g_settings.button_style);
+    const int style = Player1Keyboard() ? 4 : ResolveStyle(g_settings.button_style);
     // menu_east_back: the B button art shows B / Circle outside levels (it is Back there).
     static bool east = false;
     const bool stage = StageLoaded();
     const bool flip = g_settings.menu_east_back && (stage != g_in_stage);
-    if (style != g_style || east != g_settings.menu_east_back || flip) {
+    // Controles remap (pad or keys): the prompts are drawn again with the new inputs.
+    KeyLabels labels;
+    std::array<int, 4> inputs{};
+    static std::array<int, 4> previous{};
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        if (style == 4)
+            labels[i] = KeyNameFor(kPromptButtons[i]);
+        else
+            inputs[i] = NativeFor(kPromptButtons[i]);
+    }
+    const bool remap = inputs != previous || labels != g_key_labels;
+    if (remap) {
+        std::lock_guard lk(g_draw_mutex);
+        g_key_labels.swap(labels);
+        previous = inputs;
+    }
+    if (style != g_style || east != g_settings.menu_east_back || flip || remap) {
         const bool style_changed = style != g_style;
         g_style = style;
         east = g_settings.menu_east_back;
         ++gxruntime::gxcore::g_texture_replace_generation;
         if (style_changed)
-            Log("button icons: %s", style == 2 ? "xbox" : style == 3 ? "playstation" : "gamecube");
+            Log("button icons: %s", style == 4 ? "teclado" : style == 2 ? "xbox" : style == 3 ? "playstation" : "gamecube");
     }
     g_in_stage = stage;
 }
