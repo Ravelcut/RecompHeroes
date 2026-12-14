@@ -57,7 +57,7 @@ en CPU por fotograma.
 5. **Archivos**: abrir por nombre lógico. Primero mods (precedencia de ModsEnabled, cualquier extensión, 64 bits,
    fuera de la FST), si no el disco. Fallo al abrir → registrar y volver a Sofdec con el original.
 
-## RE de Astra (ENTREGA_AGENTE/08_auditoria_astra/fmv/01-03)
+## RE del reproductor de Sofdec
 
 - vtable de H: +14 destruir, +18 StartFname(H,nombre), +1C parar, +20 GetStat (3 fin, 4 error → 0318 devuelve 0),
   +24 GetTime(H,&cuenta,&escala), +28 pausa(H,on), +2C volumen(H,int, -960 en créditos).
