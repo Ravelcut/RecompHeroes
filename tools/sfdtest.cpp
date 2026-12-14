@@ -79,6 +79,9 @@ int main(int argc, char** argv) {
         int frames = 0;
         double last = 0.0, worst_ms = 0.0, dec_ms = 0.0, prev_time = -1.0;
         int non_monotonic = 0;
+        int ymin = 255, ymax = 0;
+        double worst_frac = 0.0;
+        long long below16 = 0, above235 = 0, ysamples = 0;
         std::vector<int16_t> pcm, chunk(4096 * 8);
         sh::movie::VideoFrame f;
         for (;;) {
@@ -92,6 +95,21 @@ int main(int argc, char** argv) {
             if (f.time <= prev_time)
                 non_monotonic++;
             prev_time = f.time;
+            {  // worst frame for the player's range test (sampled 1/4 x 1/4)
+                long long o = 0, n = 0;
+                for (int y = 0; y < f.height; y += 4)
+                    for (int x = 0; x < f.width; x += 4) {
+                        const int v = f.y[size_t(y) * f.y_stride + x];
+                        o += v < 8, n++;
+                    }
+                worst_frac = std::max(worst_frac, n ? 100.0 * o / n : 0.0);
+            }
+            for (int y = 0; y < f.height; y += 2)  // luma range: limited (16-235) or full (0-255)
+                for (int x = 0; x < f.width; x += 2) {
+                    const int v = f.y[size_t(y) * f.y_stride + x];
+                    ymin = std::min(ymin, v), ymax = std::max(ymax, v);
+                    below16 += v < 16, above235 += v > 235, ysamples++;
+                }
             if (frames == ppm_frame && !ppm_dir.empty())
                 WritePpm(ppm_dir / (file.stem().string() + ".ppm"), f);
             frames++;
@@ -105,6 +123,7 @@ int main(int argc, char** argv) {
         const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         const int ch = src.AudioChannels() ? src.AudioChannels() : 1;
         const double audio_s = src.AudioRate() ? double(pcm.size() / ch) / src.AudioRate() : 0.0;
+        std::printf("  luma %d-%d, peor fotograma %.2f%% fuera, <16 %.2f%%, >235 %.2f%%\n", ymin, ymax, worst_frac, 100.0 * below16 / std::max(1LL, ysamples), 100.0 * above235 / std::max(1LL, ysamples));
         std::printf("%-14s %dx%d %.3f fps  %5d fotogramas  video %.2f s  audio %d Hz %dch %.2f s (contenedor %.2f s)"
                     "  decod %.2f ms/fot (peor %.1f)  total %.0f ms  fuera de orden %d\n",
                     file.filename().string().c_str(), src.Width(), src.Height(), src.FrameRate(), frames,
