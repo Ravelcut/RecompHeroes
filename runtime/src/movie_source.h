@@ -21,6 +21,7 @@ struct VideoFrame {
     const std::uint8_t* cb = nullptr;
     const std::uint8_t* cr = nullptr;
     int y_stride = 0, c_stride = 0;
+    int range = -1;  // as the file says: 0 limited (16-235), 1 full (0-255), -1 not said (MPEG-1, SFD)
 };
 
 class Source {

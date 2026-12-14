@@ -86,6 +86,7 @@ struct Player {
     int hw = 0, hh = 0;                    // host image: the video at full size, padded like the raster
     uint32_t pixels = 0;                   // guest address of the raster's texels (the renderer's key)
     uint64_t gen = 0;
+    bool full_range = false, range_known = false;  // thread
     int64_t shown = -1;                    // index of the frame on screen
     // Shared with the thread (mu)
     std::mutex mu;
@@ -196,20 +197,38 @@ double Clock(Player& p) {
     return double(now - p.t0 - p.paused_total) * 1e-9;
 }
 
-// YUV 4:2:0 (BT.601, limited range) to RGBA8 rows of hw pixels; the padding stays black.
+// Range not said by the file (SFD): the GameCube originals are limited (16-235); Xbox SFDs (mods) are
+// full (0-255, a tenth of the picture below 16). Decided by the first frame with clear evidence: more
+// than 2 % of the luma outside 16-235 (limited material stays under 0.1 %).
+bool LooksFullRange(const movie::VideoFrame& f) {
+    long long out = 0, n = 0;
+    for (int y = 0; y < f.height; y += 4)
+        for (int x = 0; x < f.width; x += 4) {
+            const uint8_t v = f.y[size_t(y) * f.y_stride + x];
+            out += v < 16 || v > 235;
+            n++;
+        }
+    return n > 0 && out * 50 > n;
+}
+
+// YUV 4:2:0 (BT.601) to RGBA8 rows of hw pixels; the padding stays black.
 void ToRGBA(const movie::VideoFrame& f, const Player& p, uint8_t* out) {
     const int w = std::min(f.width, p.hw), h = std::min(f.height, p.hh);
+    // Fixed point (8 bits): limited range expands luma by 255/219 and chroma by 255/224.
+    const bool full = p.full_range;
+    const int ky = full ? 256 : 298, ko = full ? 0 : 16;
+    const int kr = full ? 359 : 409, kgu = full ? 88 : 100, kgv = full ? 183 : 208, kb = full ? 454 : 516;
     for (int y = 0; y < h; y++) {
         const uint8_t* yr = f.y + size_t(y) * f.y_stride;
         const uint8_t* ur = f.cb + size_t(y / 2) * f.c_stride;
         const uint8_t* vr = f.cr + size_t(y / 2) * f.c_stride;
         uint8_t* o = out + size_t(y) * p.hw * 4;
         for (int x = 0; x < w; x++) {
-            const int c = 298 * (int(yr[x]) - 16);
+            const int c = ky * (int(yr[x]) - ko);
             const int d = int(ur[x / 2]) - 128, e = int(vr[x / 2]) - 128;
-            o[0] = uint8_t(std::clamp((c + 409 * e + 128) >> 8, 0, 255));
-            o[1] = uint8_t(std::clamp((c - 100 * d - 208 * e + 128) >> 8, 0, 255));
-            o[2] = uint8_t(std::clamp((c + 516 * d + 128) >> 8, 0, 255));
+            o[0] = uint8_t(std::clamp((c + kr * e + 128) >> 8, 0, 255));
+            o[1] = uint8_t(std::clamp((c - kgu * d - kgv * e + 128) >> 8, 0, 255));
+            o[2] = uint8_t(std::clamp((c + kb * d + 128) >> 8, 0, 255));
             o[3] = 0xFF;
             o += 4;
         }
@@ -267,6 +286,16 @@ void Worker(Player* pp) {
         if (room) {
             movie::VideoFrame f;
             if (p.src.NextVideo(f)) {
+                if (!p.range_known) {
+                    if (f.range >= 0) {
+                        p.full_range = f.range == 1;
+                        p.range_known = true;
+                    } else if (LooksFullRange(f)) {
+                        p.full_range = p.range_known = true;
+                        if (Logging())
+                            Log("video: rango completo (0-255), fotograma %lld", (long long)p.decoded.load());
+                    }
+                }
                 if (fr.rgba == nullptr)
                     fr.rgba = std::make_shared<std::vector<uint8_t>>(bytes, uint8_t(0));
                 ToRGBA(f, p, fr.rgba->data());

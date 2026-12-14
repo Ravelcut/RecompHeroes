@@ -337,6 +337,7 @@ bool Source::NextVideo(VideoFrame& out) {
     out.cr = f->data[2];
     out.y_stride = f->linesize[0];
     out.c_stride = f->linesize[1];
+    out.range = f->color_range == AVCOL_RANGE_JPEG ? 1 : f->color_range == AVCOL_RANGE_MPEG ? 0 : -1;
     return true;
 }
 
