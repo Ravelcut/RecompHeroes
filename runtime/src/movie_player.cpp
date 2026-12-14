@@ -104,6 +104,19 @@ float Gain(const Player& p) {
 
 uint64_t NowNs() { return SDL_GetTicksNS(); }
 
+// Own logical device on the default output (the game's stream owns its device; SDL mixes both).
+SDL_AudioDeviceID AudioDevice() {
+    static SDL_AudioDeviceID dev = 0;
+    static bool tried = false;
+    if (!tried && dol_aurora_audio_device() != 0) {
+        tried = true;
+        dev = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+        if (dev == 0)
+            Log("video: sin dispositivo de audio: %s", SDL_GetError());
+    }
+    return dev;
+}
+
 // Seconds of the movie the player has heard (or, without audio, seen).
 double Clock(const Player& p) {
     if (p.stream != nullptr) {
@@ -217,7 +230,7 @@ void VtPause(PPCContext& ctx, uint8_t*) {  // (H, on)
         if (on)
             SDL_UnbindAudioStream(p->stream);
         else
-            SDL_BindAudioStream(dol_aurora_audio_device(), p->stream);
+            SDL_BindAudioStream(AudioDevice(), p->stream);
     } else if (on) {
         p->paused_at = NowNs();
     } else {
@@ -356,7 +369,7 @@ void wrap_fn_17_4EC(PPCContext& ctx, uint8_t* base) {
         p->channels = p->src.AudioChannels();
         const SDL_AudioSpec spec{SDL_AUDIO_S16, p->channels, p->rate};
         p->stream = SDL_CreateAudioStream(&spec, nullptr);
-        const unsigned dev = dol_aurora_audio_device();
+        const SDL_AudioDeviceID dev = AudioDevice();
         if (p->stream != nullptr && !SDL_BindAudioStream(dev, p->stream)) {
             Log("video: audio sin salida (dispositivo %u): %s", dev, SDL_GetError());
             SDL_DestroyAudioStream(p->stream);
