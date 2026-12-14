@@ -553,7 +553,10 @@ void di_probe_thread() {
     CoUninitialize();
   }
   g_diCount = count;
-  g_diProbe = static_cast<int>(DiProbe::Found);
+  // An answer after the 3 s limit is ignored: DirectInput that slow is the broken pad, and restarting
+  // the joysticks with it would block the main thread (and the game thread on SDL's joystick lock).
+  int running = static_cast<int>(DiProbe::Running);
+  g_diProbe.compare_exchange_strong(running, static_cast<int>(DiProbe::Found));
 }
 
 const char* di_mode() {
