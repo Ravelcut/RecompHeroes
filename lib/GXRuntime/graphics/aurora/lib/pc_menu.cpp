@@ -369,7 +369,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     cats.push_back(std::move(lang));
   }
 
-  // Otros: changes to the original game, all off by default (= the console game), in three sections
+  // Otros: changes to the original game, all off by default (= the console game), in sections
   // (g_otherSub: -1 the section list, else the one open; Back returns to the list).
   if (m.nitpick_team_select != nullptr) {
     Category nit{T("Otros"), "sec_other", {}};
@@ -380,7 +380,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
       auto set = std::function<void(int)>([b](int x) { *b = x != 0; });
       v.push_back({label, desc, Kind::Toggle, get, set, {T("No"), T("Sí")}, 0, 0, 1});
     };
-    std::vector<Opt> fixes, better, comfort, cheats;
+    std::vector<Opt> fixes, better, modifiers, comfort, cheats;
     add(fixes, m.nitpick_team_select, T("Arreglar párpados y alas de Rouge"),
         T("En el hardware original, Rouge presenta transparencias en los párpados y las alas durante unos fotogramas al cambiar a Team Dark en la selección de equipo del modo Desafío. Esto lo corrige."));
     add(better, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
@@ -389,9 +389,9 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         T("En el juego original, el Homing Attack no fija algunas cápsulas concretas."));
     add(fixes, m.nitpick_team_blast_gate, T("Arreglar Team Blast junto a transformadores"),
         T("En el juego original, si un Team Blast pasa por un transformador de formación, el juego se queda atascado: fondo negro y sin control. Esto lo corrige."));
-    add(better, m.full_speed_moveset, T("Movimientos completos de Amy y Espio"),
+    add(modifiers, m.full_speed_moveset, T("Movimientos completos de Amy y Espio"),
         T("En el juego original, Amy no puede hacer el Triangle Jump, el Rocket Accel ni el Light Speed Dash, y Espio no puede hacer el Rocket Accel. Activado: los desbloquea. Desactivado: como el juego original."));
-    add(better, m.pal60_speed, T("Velocidad PAL60 (120 %)"),
+    add(modifiers, m.pal60_speed, T("Velocidad PAL60 (120 %)"),
         T("Como la versión PAL europea en modo 60 Hz: las fases van un 20 % más rápidas y los menús mantienen la velocidad normal. Activado: se reproduce ese comportamiento. Desactivado: velocidad original."));
     add(better, m.two_player_60, T("2 jugadores a 60 FPS"),
         T("En el modo 2 jugadores, el juego original baja a 30 fotogramas por segundo. Esta opción activa los 60 FPS en ese modo."));
@@ -428,6 +428,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     const Section secs[] = {
         {T("Arreglos"), T("Fallos y descuidos del juego original, corregidos."), &fixes},
         {T("Mejoras"), T("Cosas que el juego original no tenía."), &better},
+        {T("Modificadores"), T("Cambios en las fases: movimientos y velocidad."), &modifiers},
         {T("Comodidad"), T("Cambios varios respecto al juego original: menús, animaciones, comportamientos, etc."), &comfort},
         {T("Trucos"), T("Atajos de teclado: cada uno funciona solo con su opción activada."), &cheats},
     };

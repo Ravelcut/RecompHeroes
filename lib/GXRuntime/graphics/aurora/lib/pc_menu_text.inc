@@ -171,6 +171,8 @@
 {"Arreglos", "Fixes", "Korrekturen", "Correctifs", "Correzioni"},
 {"Fallos y descuidos del juego original, corregidos.", "Bugs and oversights of the original game, fixed.", "Fehler und Versäumnisse des Originalspiels, behoben.", "Bugs et oublis du jeu original, corrigés.", "Errori e sviste del gioco originale, corretti."},
 {"Mejoras", "Enhancements", "Verbesserungen", "Améliorations", "Miglioramenti"},
+{"Modificadores", "Modifiers", "Modifikatoren", "Modificateurs", "Modificatori"},
+{"Cambios en las fases: movimientos y velocidad.", "Stage changes: moves and speed.", "Änderungen in den Levels: Moves und Geschwindigkeit.", "Modifications des niveaux : mouvements et vitesse.", "Modifiche ai livelli: mosse e velocità."},
 {"Cosas que el juego original no tenía.", "Things the original game did not have.", "Dinge, die das Originalspiel nicht hatte.", "Des choses que le jeu original n'avait pas.", "Cose che il gioco originale non aveva."},
 {"Comodidad", "Quality of life", "Komfort", "Confort", "Comodità"},
 {"Cambios varios respecto al juego original: menús, animaciones, comportamientos, etc.", "Various changes to the original game: menus, animations, behaviours, etc.", "Verschiedene Änderungen am Originalspiel: Menüs, Animationen, Verhalten usw.", "Divers changements par rapport au jeu original : menus, animations, comportements, etc.", "Modifiche varie rispetto al gioco originale: menu, animazioni, comportamenti, ecc."},
