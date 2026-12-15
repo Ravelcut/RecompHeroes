@@ -296,6 +296,7 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     }
     g_present_count++;
     sh::TeamBlastGateFrame();
+    sh::CheatsFrame(ctx);
     if (dol_platform_available()) {
         dol_platform_present();
         if (!dol_aurora_gx_threaded())  // threaded: runs on the render thread at present
@@ -678,3 +679,12 @@ void hle_Expand2__FPvPv(PPCContext& ctx, uint8_t* base) {
     ctx.lr = lr;
 }
 #endif
+
+// Camera beginUpdate (fn_8019CAA4, config/recomp.ini [wrap]; r3 = camera): the F4 free camera
+// (cheats.cpp) rewrites the main camera's frame here, after the game placed it and before this
+// function syncs the dirty frames, so the view and its frustum follow it.
+PPC_EXTERN_FUNC(sub_8019CAA4_orig);
+void wrap_fn_8019CAA4(PPCContext& ctx, uint8_t* base) {
+    sh::CheatFreecamApply(ctx, uint32_t(ctx.r[3]));
+    sub_8019CAA4_orig(ctx, base);
+}
