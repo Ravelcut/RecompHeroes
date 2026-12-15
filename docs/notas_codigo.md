@@ -322,6 +322,23 @@ one retrace per frame and the tick loop stops after its first tick: 60 ticks/s a
 same game speed. fn_800215A8 is called right after the loop's remaining count (+0x268) drops.
 ```
 
+## PAL60 speed (PAL EUR at 60 Hz)
+
+`runtime/src/hle.cpp` (`Pal60ModeFrame`, `hook_fn_800215A8`)
+
+```
+PAL EUR's main.dol uses the same fn_8001AB48 and tick table as NTSC-U; its default MODESWITCH
+byte +0x11 is 2 (NTSC-U 1). fn_8001AB48 reads +0x11 once per frame: region 2 selects the PAL
+schedule (1P ticks 1,1,1,1,2 per frame -> 6 ticks per 5 frames = 72 ticks/s = 120 % at 60 Hz;
+2P row 2,3,2,3,2) and asks one retrace per frame when +0x1E is 0. Region != 2 is the original
+NTSC-U path (1 tick/frame). +0x11 is only read by fn_8001AB48, so the menus keep their normal
+60 Hz pace, as in the PAL EUR disc.
+Otros option pal60_speed writes MODESWITCH +0x11 = 2 (on) / 1 (off) once per game frame and
+from the SetModeSwitch wrap; the VI retrace itself stays at 60 Hz. The 2P 60 FPS tick
+accumulator targets 72 ticks/s while the option is on, so split screen keeps the 120 % instead
+of cancelling it back to 60 ticks/s.
+```
+
 ## hle draw-sync wait
 
 `runtime/src/hle.cpp`

@@ -24,7 +24,6 @@ extern "C" {
 #include "platform.h"
 
 void FrameTrace(const char* what, unsigned arg);  // hle.cpp: SH_FRAME_TRACE
-extern "C" void dol_aurora_set_game_hz(int hz);  // aurora_interp.cpp: blend period
 
 namespace sh {
 namespace {
@@ -82,8 +81,7 @@ void GatherWrite(uint64_t value, uint32_t size) {
 }
 
 // ---------------------------------------------------------------- VI timing
-// NTSC ~59.94, close enough for pacing; 72 Hz with pal60_speed (the PAL60 version ran 20 % faster).
-uint64_t g_retrace_ticks = kTimebaseHz / 60;
+constexpr uint64_t kRetraceTicks = kTimebaseHz / 60;  // NTSC ~59.94, close enough for pacing
 uint64_t g_next_retrace = 0;
 uint64_t g_retrace_start = 0;
 
@@ -831,9 +829,9 @@ void SyncSources() {
 }
 
 uint32_t ViCurrentLineRegs(uint64_t now) {
-    const uint64_t into = (now - g_retrace_start) % g_retrace_ticks;
-    const uint32_t line = 1 + (uint32_t)(into * 263 / g_retrace_ticks);
-    const uint32_t hct = 1 + (uint32_t)((into * 263 % g_retrace_ticks) * 858 / g_retrace_ticks);
+    const uint64_t into = (now - g_retrace_start) % kRetraceTicks;
+    const uint32_t line = 1 + (uint32_t)(into * 263 / kRetraceTicks);
+    const uint32_t hct = 1 + (uint32_t)((into * 263 % kRetraceTicks) * 858 / kRetraceTicks);
     return (line << 16) | hct;
 }
 
@@ -880,7 +878,7 @@ void DevicesInit() {
     g_exi[2].selected_cs = 3;
     g_ai_cr = 0;
     g_retrace_start = TimebaseNow();
-    g_next_retrace = g_retrace_start + g_retrace_ticks;
+    g_next_retrace = g_retrace_start + kRetraceTicks;
     DspInit();
 }
 
@@ -917,12 +915,8 @@ void DevicesUpdate(uint64_t now) {
     if (now >= g_next_retrace) {
         // Skip retraces we missed while the game was busy instead of bursting them.
         g_retrace_start = g_next_retrace;
-        if (const int hz = g_settings.pal60_speed ? 72 : 60; g_retrace_ticks != kTimebaseHz / hz) {
-            g_retrace_ticks = kTimebaseHz / hz;
-            dol_aurora_set_game_hz(hz);
-        }
         while (g_next_retrace <= now)
-            g_next_retrace += g_retrace_ticks;
+            g_next_retrace += kRetraceTicks;
         VideoRetraceTick();
         if (dol_platform_available() && dol_platform_should_quit()) {
             MemoryCardFlush();

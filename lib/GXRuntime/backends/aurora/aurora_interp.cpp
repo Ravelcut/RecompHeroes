@@ -191,10 +191,9 @@ bool g_active = false;     // draws are recorded instead of submitted
 extern "C" unsigned long long aurora_burst_frame();  // aurora.cpp (SH_INTERP_JLOG)
 bool g_snap_frame = false; // camera cut / long gap: the latest frame without blending
 double g_period_ms = 1000.0 / 60.0;  // measured game frame period (EMA, log only)
-// The game logic runs on the emulated 60 Hz retrace (72 Hz with PAL60 speed): the blend steps by
-// that, not by the (jittery) arrival times of the frames.
-std::atomic<double> g_fixed_period_ms{1000.0 / 60.0};
-std::atomic<int> g_game_hz{60};  // game frames per second: 60, 72 with PAL60 speed
+// The game logic runs on the emulated 60 Hz retrace: the blend steps by that, not by the (jittery)
+// arrival times of the frames.
+constexpr double kPeriodMs = 1000.0 / 60.0;
 bool g_done = true;        // the latest frame has been shown at alpha 1
 bool g_first_pending = false;  // the latest frame has not been presented yet (full submit)
 bool g_retry = false;          // an in-between frame is due but no frame slot was free
@@ -1905,18 +1904,13 @@ bool cadence_off() {
 // and then waited for the next frame (uneven, stuttering). There the steady clock is used. Refresh
 // unknown (0): cadence, as before.
 bool cadence_fits() { return !g_uncapped && (g_display_hz < 30 || g_rate + 2 >= g_display_hz); }
-// Presents per game frame in integer cadence mode, 0 when the rate is not a whole multiple of the
-// game rate (60, or 72 with PAL60 speed).
+// Presents per game frame in integer cadence mode, 0 when the rate is not a whole multiple of 60.
 int cadence_k() {
-    const int hz = g_game_hz.load(std::memory_order_relaxed);
-    return !cadence_off() && cadence_fits() && g_rate % hz == 0 ? g_rate / hz : 0;
+    return !cadence_off() && cadence_fits() && g_rate % 60 == 0 ? g_rate / 60 : 0;
 }
 // Fractional cadence for non-multiple rates (144, 165): paces by FIFO like integer cadence, but the
 // blend advances by 60/rate per present and a game frame gets a variable number of presents.
-bool cadence_frac() {
-    const int hz = g_game_hz.load(std::memory_order_relaxed);
-    return !cadence_off() && cadence_fits() && g_rate > hz && g_rate % hz != 0;
-}
+bool cadence_frac() { return !cadence_off() && cadence_fits() && g_rate > 60 && g_rate % 60 != 0; }
 // Either cadence path active (vs the jittery clock, SH_INTERP_CADENCE=0).
 bool cadence_on() { return cadence_k() != 0 || cadence_frac(); }
 
@@ -2295,7 +2289,7 @@ void promote(bool newest = true) {
     if (g_prev->valid) {
         gap = ms_between(g_prev->at, g_cur->at);
         if (gap > 8.0 && gap < 40.0)
-            g_period_ms += (gap - g_period_ms) * 0.125;  // informative (log); the blend uses g_fixed_period_ms
+            g_period_ms += (gap - g_period_ms) * 0.125;  // informative (log); the blend uses kPeriodMs
     }
     g_cur_prehashed = paired && g_pre_hashed_taken;
     if (paired) {
@@ -2335,9 +2329,7 @@ void frame_complete() {
         const unsigned k = n - 1 - n / 16;  // ~95th percentile
         std::nth_element(sorted, sorted + k, sorted + n);
         // Rises at once, falls slowly: a steady timeline.
-        // Cap: 0.9 of the game frame period (15 ms at 60 Hz, 12.5 at 72).
-        const double want = std::min(static_cast<double>(sorted[k]) + 0.5,
-                                     0.9 * g_fixed_period_ms.load(std::memory_order_relaxed));
+        const double want = std::min(static_cast<double>(sorted[k]) + 0.5, 15.0);
         g_lat_ms = want > g_lat_ms ? want : g_lat_ms + (want - g_lat_ms) * 0.02;
         at = Clock::time_point(std::chrono::duration_cast<Clock::duration>(
             std::chrono::nanoseconds(g_retrace_ns + static_cast<std::int64_t>(g_lat_ms * 1e6))));
@@ -2526,7 +2518,7 @@ void pump_body() {
     if (k != 0) {
         alpha = static_cast<float>(++g_step) / static_cast<float>(k);
     } else if (frac) {
-        g_fstep += static_cast<double>(g_game_hz.load(std::memory_order_relaxed)) / static_cast<double>(g_rate);
+        g_fstep += 60.0 / static_cast<double>(g_rate);
         if (g_fstep >= 0.999) {
             g_carry = g_fstep - 1.0;  // show this frame fully, carry the overshoot to the next
             if (g_carry < 0.0)
@@ -2545,7 +2537,7 @@ void pump_body() {
                                                                std::max(0.0, g_cost_first - g_cost_again) * 1000.0));
             when = std::max(when, lands);
         }
-        alpha = static_cast<float>((ms_between(g_cur->at, when) + sub_ms()) / g_fixed_period_ms.load(std::memory_order_relaxed));
+        alpha = static_cast<float>((ms_between(g_cur->at, when) + sub_ms()) / kPeriodMs);
         alpha = std::max(alpha, 0.f);  // its time not reached yet (shown early): where the last one ended
     }
     if (alpha >= 0.97f || g_snap_frame)
@@ -2633,19 +2625,6 @@ void dol_aurora_set_frame_rate(int hz) {
     gx_aurora::interp::update_rate();
     if (const char* s = std::getenv("SH_INTERP_SNAP"))
         gx_aurora::interp::g_snap_dist = static_cast<float>(std::atof(s));
-}
-
-// Game frames per second (retrace rate): 60, or 72 with PAL60 speed.
-void dol_aurora_set_game_hz(int hz) {
-    if (hz <= 0)
-        hz = 60;
-    gx_aurora::interp::g_game_hz.store(hz, std::memory_order_relaxed);
-    gx_aurora::interp::g_fixed_period_ms.store(1000.0 / hz, std::memory_order_relaxed);
-}
-
-// Game frame period in ns (retrace interval), for the present pacing without interpolation.
-long long dol_aurora_game_period_ns() {
-    return static_cast<long long>(gx_aurora::interp::g_fixed_period_ms.load(std::memory_order_relaxed) * 1e6);
 }
 
 // The pace guard's latest decision (once), for the game log; nullptr when none.

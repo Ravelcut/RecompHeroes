@@ -231,7 +231,7 @@ const char kDefaultIni[] =
     "nitpick_team_blast_gate = false\n"
     "; full_speed_moveset: Amy y Espio con todos los movimientos de velocidad\n"
     "full_speed_moveset = false\n"
-    "; pal60_speed: el juego va al 120 %, como la version PAL a 60 Hz\n"
+    "; pal60_speed: como la version PAL EUR a 60 Hz: fases al 120 %, menus a velocidad normal\n"
     "pal60_speed = false\n"
     "; menu_keep_bgm: musica en Opciones y Archivos de guardado, como en la version de PC\n"
     "menu_keep_bgm = false\n"

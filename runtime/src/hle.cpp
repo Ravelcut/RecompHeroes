@@ -298,6 +298,7 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     sh::TeamBlastGateFrame();
     sh::CheatsFrame(ctx);
     sh::MovesetFrame();
+    sh::Pal60ModeFrame();
     if (dol_platform_available()) {
         dol_platform_present();
         if (!dol_aurora_gx_threaded())  // threaded: runs on the render thread at present
@@ -328,6 +329,24 @@ void FrameTrace(const char* what, unsigned arg) {
                  LastRetraceSteadyNs() / 1000000);
 }
 
+// PAL EUR 60 Hz mode (Otros pal60_speed): MODESWITCH +0x11 is read once per frame by
+// fn_8001AB48; 2 selects the PAL tick table (1P 1,1,1,1,2 -> 6 ticks per 5 frames = 120 % at
+// 60 Hz; menus keep their normal pace), 1 is the original NTSC-U branch.
+// Notas: docs/notas_codigo.md#pal60-speed-pal-eur-at-60-hz
+namespace sh {
+void Pal60ModeFrame() {
+    static bool s_on = false;  // +0x11 written by us: put the NTSC-U 1 back once when switched off
+    const bool on = g_settings.pal60_speed;
+    if (!on && !s_on)
+        return;
+    const uint32_t ms = Read32(0x8042C180u);  // MODESWITCH*
+    if (!IsGuestRam(ms, 0x2Cu))
+        return;
+    ppc_st8(g_base, ms + 0x11u, on ? 2u : 1u);
+    s_on = on;
+}
+}  // namespace sh
+
 // 2P at 60 FPS (Otros two_player_60): one retrace per frame, one world tick per frame.
 // Notas: docs/notas_codigo.md#hle-2p-at-60-fps
 void hook_fn_801AD5E0(PPCContext& ctx, uint8_t*) {
@@ -341,13 +360,21 @@ void hook_fn_800215A8(PPCContext& ctx, uint8_t*) {
     const uint32_t mgr = ctx.r[25];  // game manager (0x8029C310)
     if (mgr < 0x80000000u || mgr >= 0x817FFF00u || sh::Read32(mgr + 0x264u) < 2u)
         return;
-    if ((int32_t)sh::Read32(mgr + 0x268u) <= 0)
+    const uint32_t left = sh::Read32(mgr + 0x268u);
+    if ((int32_t)left <= 0)
+        return;
+    // Split screen only (MODESWITCH +0x1E, the game's own 2-retrace switch): with pal60_speed the 1P
+    // tick table also has 2-tick frames, which must stay as they are.
+    const uint32_t ms = sh::Read32(0x8042C180u);
+    if (!sh::IsGuestRam(ms, 0x2Cu) || ppc_ld8(g_base, ms + 0x1Eu) == 0)
         return;
     // Once per frame (first tick done, one left). Below 60 FPS the game must not slow down: real time
     // is accumulated and the second tick runs whenever two ticks' worth has passed (the original's
     // two ticks per frame), so a slow PC shows fewer frames at the same game speed.
     using clock = std::chrono::steady_clock;
-    constexpr double kTick = 1.0 / 59.94;
+    // PAL60 speed runs the world at 72 ticks/s (120 %): keep the split screen at 60 FPS at that
+    // rate instead of cancelling the option back to 60 ticks/s.
+    const double kTick = 1.0 / (sh::g_settings.pal60_speed ? 59.94 * 1.2 : 59.94);
     static clock::time_point s_last{};
     static double s_acc = 0.0;
     const clock::time_point now = clock::now();
@@ -359,6 +386,8 @@ void hook_fn_800215A8(PPCContext& ctx, uint8_t*) {
     const bool two = s_acc >= 1.5 * kTick;
     if (two) {
         s_acc -= 2.0 * kTick;  // keep the game's second tick this frame
+        if ((int32_t)left > 1)
+            sh::Write32(mgr + 0x268u, 1u);  // PAL tick table 3-tick frames: two ticks, as counted
     } else {
         s_acc -= kTick;
         sh::Write32(mgr + 0x268u, 0u);
@@ -440,6 +469,7 @@ void wrap_SetModeSwitch__10MODESWITCHF15MODESWITCH_ENUMi(PPCContext& ctx, uint8_
     if (ctx.r[4] == 0x13u)  // language: fn_8011273C loads its texture dictionary
         sh::g_lang_txd = int(int8_t(ctx.r[5]));
     sub_8001F4E8_orig(ctx, base);
+    sh::Pal60ModeFrame();  // the ctor / a mode switch must not reset +0x11 while pal60_speed is on
 }
 
 // Stage HUD load (game_disp<team><language>.one, config/recomp.ini [wrap]): its language.
