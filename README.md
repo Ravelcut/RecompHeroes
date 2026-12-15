@@ -34,7 +34,6 @@
 
 * HD Font Extended (more menus, titlecards, etc. not just subtitles)
 * Better 60+FPS stability 
-* Controller / Keyboard mapping overhaul
 * Achievements
 * Super Sonic
 * More specific options for the "Others" tab
