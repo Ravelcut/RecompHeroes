@@ -1,4 +1,5 @@
 // User settings (SonicHeroes.ini next to the executable): display mode and renderer options.
+#include <atomic>
 #include "runtime.h"
 
 #ifdef _WIN32
@@ -83,6 +84,7 @@ struct AuroraRecompMenu {
     bool* skip_ending_credits;
     bool* nitpick_team_blast_homing;
     bool* menu_keep_bgm;
+    bool* nitpick_team_blast_gate;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -104,7 +106,7 @@ extern bool g_menu_4x3;
 extern bool g_stage_active;
 extern bool g_ui_smooth;
 extern int g_ui_filter;
-extern unsigned g_texture_replace_generation;
+extern std::atomic_uint g_texture_replace_generation;
 extern unsigned g_texture_anisotropy;
 }
 
@@ -219,6 +221,8 @@ const char kDefaultIni[] =
     "skip_ending_credits = false\n"
     "; nitpick_team_blast_homing: el Homing Attack puede fijar las capsulas de Team Blast\n"
     "nitpick_team_blast_homing = false\n"
+    "; nitpick_team_blast_gate: un Team Blast junto a un transformador ya no se queda atascado\n"
+    "nitpick_team_blast_gate = false\n"
     "; menu_keep_bgm: musica en Opciones y Archivos de guardado, como en la version de PC\n"
     "menu_keep_bgm = false\n";
 
@@ -317,7 +321,13 @@ void SettingsLoad(const std::filesystem::path& path) {
     std::map<std::string, std::string> kv;
     std::string line;
     while (std::getline(in, line)) {
-        const size_t c = line.find(';');
+        // Older controls_keys records used SDL's literal ';' as a value.
+        size_t c = line.find(';');
+        if (c != std::string::npos && Trim(line.substr(0, line.find('='))) == "controls_keys") {
+            while (c != std::string::npos && c > 0 && line[c - 1] == '=' &&
+                   (c + 1 == line.size() || line[c + 1] == '|' || line[c + 1] == '\r' || line[c + 1] == ' '))
+                c = line.find(';', c + 1);
+        }
         if (c != std::string::npos)
             line.resize(c);
         const size_t eq = line.find('=');
@@ -418,6 +428,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.skip_ending_credits = ParseBool(it->second);
     if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
         s.nitpick_team_blast_homing = ParseBool(it->second);
+    if (auto it = kv.find("nitpick_team_blast_gate"); it != kv.end())
+        s.nitpick_team_blast_gate = ParseBool(it->second);
     if (auto it = kv.find("menu_keep_bgm"); it != kv.end())
         s.menu_keep_bgm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
@@ -538,6 +550,7 @@ void SettingsSave() {
         {"pause_modern", s.pause_modern ? "true" : "false"},
         {"skip_ending_credits", s.skip_ending_credits ? "true" : "false"},
         {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
+        {"nitpick_team_blast_gate", s.nitpick_team_blast_gate ? "true" : "false"},
         {"menu_keep_bgm", s.menu_keep_bgm ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
     };
@@ -656,7 +669,8 @@ void SettingsApplyRenderer() {
                 &g_settings.deadzone_right, &g_settings.invert_camera_x, &g_settings.invert_camera_y,
                 &g_settings.main_menu_exit, &g_settings.menu_east_back,
                 &g_settings.hold_b_skip_cutscene, &g_settings.pause_modern, &g_settings.skip_ending_credits,
-                &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm};
+                &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm,
+                &g_settings.nitpick_team_blast_gate};
         aurora_set_recomp_menu(&menu);
         aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);

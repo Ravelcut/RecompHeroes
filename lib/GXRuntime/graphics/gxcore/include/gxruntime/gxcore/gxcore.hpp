@@ -7,6 +7,7 @@
 // semantics), topology indices, packed uniforms, pipeline key. Headless: the
 // GPU submission layer lives in the fork (lib/gfx/gxcore_draw.*).
 
+#include <atomic>
 #include "gxruntime/gxcore/shader.hpp"
 
 #include "gxruntime/aurora_recomp/render_sink.hpp"
@@ -136,7 +137,10 @@ extern HdFontAtlasFn g_hd_font_atlas;
 // differ from what the one it rewrites holds.
 using HdFontCellsFn = const std::uint64_t* (*)(std::uint32_t* count);
 extern HdFontCellsFn g_hd_font_cells;
-extern unsigned g_texture_replace_generation;
+extern std::atomic_uint g_texture_replace_generation;
+// Per-prompt cache identity, sampled by the renderer before texture lookup.
+using PromptKeyFn = std::uint64_t (*)(std::uint64_t, std::uint64_t);
+extern PromptKeyFn g_prompt_key;
 // Textures served by a texture pack (mods/), for the log / tests.
 extern unsigned g_pack_texture_hits;
 // Optional on-screen size factor for HUD draws using a texture (by content hash), e.g. to

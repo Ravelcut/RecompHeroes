@@ -2,6 +2,7 @@
 // applied on the game thread before PADRead.
 // Notas: docs/notas_codigo.md#coop
 #include <aurora/key_prompt.hpp>
+#include <aurora/pad_prompt.hpp>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
 #include <dolphin/pad.h>
@@ -118,6 +119,7 @@ void CoopFrame() {
             st.pad_port[k] = port_of[k];
             st.pad_type[k] = pads[k].index >= 0 ? int32_t(PADGetControllerTypeForIndex(u32(pads[k].index))) : 0;
         }
+        std::lock_guard lock{aurora::input::g_GameControllersMutex};
         u32 nb = 0;
         st.kb_port = PADGetKeyButtonBindings(u32(KeyboardPort()), &nb) != nullptr ? KeyboardPort() : -1;
         if (st.kb_port >= 0) {
@@ -170,6 +172,7 @@ Seen& Track(int32_t dev, bool active) {
 }
 
 bool KeyboardActive() {
+    std::lock_guard lock{aurora::input::g_GameControllersMutex};
     int nk = 0;
     const bool* keys = SDL_GetKeyboardState(&nk);
     u32 n = 0;
@@ -189,6 +192,7 @@ bool KeyboardActive() {
 // The keyboard's bindings (aurora keeps them per port; Controles rebinds them on port 0 or 1, the
 // first that has them) move to that port; only one port reads the keyboard.
 void MoveKeyboard(int want) {
+    std::lock_guard lock{aurora::input::g_GameControllersMutex};
     u32 n = 0;
     int from = -1;
     for (int p = 0; p < 2 && from < 0; ++p)
@@ -298,10 +302,7 @@ void ApplyPlayerDevices() {
         g_logged = true;
         Log("input: J1 = %s %d, J2 = %s %d%s", Name(j1), int(j1), Name(j2), int(j2), g_locked ? " (2J, fijo)" : "");
     }
-    const bool kb_changed = (j1 == kKeyboard) != (g_cur[0] == kKeyboard);
     g_cur[0] = j1, g_cur[1] = j2;
-    if (kb_changed)
-        ButtonIconsUpdate();  // the game's button prompts follow player 1's device (keys / pad)
 }
 
 void CoopLock(bool lock) {

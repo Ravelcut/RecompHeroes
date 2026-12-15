@@ -90,6 +90,7 @@ bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: menu_east_back 
 uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: the pad's own buttons (before runtime injection)
 void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base);  // cutscene_skip.cpp: every frame
 void ApplyTeamBlastHoming();    // team_blast_homing.cpp: nitpick_team_blast_homing on the live capsules
+void TeamBlastGateFrame();      // team_blast_homing.cpp: per game frame, nitpick_team_blast_gate
 void TeamBlastHomingUnlinked();  // team_blast_homing.cpp: a REL unlinked (stage gone: forget the capsules)
 void DevicesInit();
 void DevicesUpdate(uint64_t now_tb);  // fire due timed events
@@ -191,6 +192,7 @@ struct Settings {
     bool pause_modern = false;          // pause menu: A chooses, START / Back close it
     bool skip_ending_credits = false;   // START skips the ending videos and credits
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
+    bool nitpick_team_blast_gate = false;    // formation gates do nothing during a Team Blast (no softlock)
     bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)
     // Program
     bool mods = false;  // off by default in every build (user 2026-12-13)
@@ -231,6 +233,9 @@ bool Player1Keyboard();          // coop.cpp: player 1 is on the keyboard (last 
 std::string KeyNameFor(uint32_t pad_button);  // coop.cpp: key bound to a GameCube button ("" none)
 void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
 uint16_t SkipIntroButtons();     // pad-1 buttons it presses
+void ButtonIconsInit();
+void RequestButtonIcons();
+void ButtonIconsDevice(bool keyboard, bool swap_back);
 void ButtonIconsUpdate();        // button_icons.cpp: apply style (and auto-detect)
 
 // ---- menus ----

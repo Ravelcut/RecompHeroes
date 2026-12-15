@@ -207,3 +207,54 @@ void sh::TeamBlastHomingUnlinked() {
     if (!sh::StageLoaded())
         ForgetAll();
 }
+
+// Formation gates during a Team Blast ("Otros", off = the original game). In the original game a
+// Team Blast performed next to a formation gate makes the gate change the team's formation during
+// the blast's animation, and the blast never ends: black background, no control, the music does
+// not return. TObjFormGateSub::Exec (every stage REL) asks the team for the new formation through
+// fn_80091830(team, formation). With the option on the request is ignored during the blast's
+// animation (team state +0x154 = 9, or PARAM_SFA::sfa_trigger 0x80303D84[team +0x38] = 2 as it
+// starts) and for kGateGraceFrames after it; not in the timed part afterwards (sfa_trigger 3, the
+// bar at the top draining, team state back to normal): gates work there.
+namespace {
+constexpr uint32_t kSfaTrigger = 0x80303D84u;
+constexpr uint32_t kTeamState = 0x154u;  // team object: state, 9 = Team Blast animation
+constexpr uint32_t kGateGraceFrames = 45;  // 0.75 s of game frames
+uint32_t g_gate_frame = 0;
+uint32_t g_blast_anim_frame[4] = {};  // last game frame each team's blast animation ran (0 never)
+
+bool BlastAnimating(uint8_t* base, uint32_t team, uint32_t n) {
+    return int32_t(ppc_ld32(base, kSfaTrigger + n * 4u)) == 2 || int32_t(ppc_ld32(base, team + kTeamState)) == 9;
+}
+}  // namespace
+
+namespace sh {
+// Once per game frame (hle.cpp): notes the frames where a team's Team Blast animation runs.
+void TeamBlastGateFrame() {
+    ++g_gate_frame;
+    if (!g_settings.nitpick_team_blast_gate)
+        return;
+    for (uint32_t slot = 0; slot < 4u; ++slot) {
+        const uint32_t team = ppc_ld32(g_base, 0x80303DC8u + slot * 4u);
+        if (!IsValidGuestPtr(team, 0x160u))
+            continue;
+        const uint32_t n = ppc_ld8(g_base, team + 0x38u);
+        if (n < 4u && BlastAnimating(g_base, team, n))
+            g_blast_anim_frame[n] = g_gate_frame;
+    }
+}
+}  // namespace sh
+
+PPC_EXTERN_FUNC(sub_80091830_orig);
+void wrap_fn_80091830(PPCContext& ctx, uint8_t* base) {
+    if (sh::g_settings.nitpick_team_blast_gate) {
+        const uint32_t team = ctx.r[3];
+        if (IsValidGuestPtr(team, 0x160u)) {
+            const uint32_t n = ppc_ld8(base, team + 0x38u);
+            if (n < 4u && (BlastAnimating(base, team, n) ||
+                           (g_blast_anim_frame[n] != 0 && g_gate_frame - g_blast_anim_frame[n] <= kGateGraceFrames)))
+                return;
+        }
+    }
+    sub_80091830_orig(ctx, base);
+}

@@ -1546,8 +1546,9 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     const uint32_t size = std::min(tsize, available);
     // Replacement set changed (e.g. button style): drop every cached decode.
     static unsigned s_replace_gen = 0;
-    if (s_replace_gen != gxc::g_texture_replace_generation) {
-      s_replace_gen = gxc::g_texture_replace_generation;
+    const unsigned generation = gxc::g_texture_replace_generation.load();
+    if (s_replace_gen != generation) {
+      s_replace_gen = generation;
       for (HdAtlasSlot& s : g_hdAtlas)
         s = {};
       g_texPool.clear();
@@ -1584,7 +1585,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       content_hash = from_prehash ? pre->second.hash : XXH3_64bits(bytes, size);
       memo = {g_texHashFrame, content_hash};
     }
-    const uint64_t texel_hash = content_hash;  // texels only (palette excluded)
+    uint64_t texel_hash = content_hash;  // texels only (palette excluded)
     for (unsigned i = 0; i < gxc::g_watch_count; ++i)
       if (gxc::g_watch_hash[i] == texel_hash)
         gxc::g_watch_seen[i] = gxc::g_hud_frame;
@@ -1620,7 +1621,11 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
                           : bleed    ? 0x0b1eed0b1eed5a17ull
                           : gen_mips ? 0x6d1b5eed0a150f16ull
                                      : 0ull;
-    content_hash ^= salt;
+    // A device change must not discard the entire texture pool and HD text atlases.
+    const auto prompt_key = [](uint64_t hash) -> uint64_t {
+      return gxc::g_prompt_key ? gxc::g_prompt_key(hash, g_texHashFrame) : 0;
+    };
+    content_hash ^= salt ^ prompt_key(texel_hash);
     // Only the palette entries the format can index: the menus load 256-entry TLUTs for C4
     // textures, and the 480 bytes past their 16 colours hold game data rewritten every frame
     // (OPTIONS / CHALLENGE screens re-decoded ~11 textures per frame, ~30 fps on slower PCs).
@@ -1644,7 +1649,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       const uint64_t now_hash = XXH3_64bits(bytes, size);
       if (now_hash != texel_hash) {
         memo.hash = now_hash;
-        uint64_t h = now_hash ^ salt;
+        texel_hash = now_hash;
+        uint64_t h = now_hash ^ salt ^ prompt_key(now_hash);
         if (ci && has_tlut && tlut_data != nullptr) {
           const uint32_t max_entries = format == 8u ? 16u : format == 9u ? 256u : 16384u;
           h = XXH3_64bits_withSeed(

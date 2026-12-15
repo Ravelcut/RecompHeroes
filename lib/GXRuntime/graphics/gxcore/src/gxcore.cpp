@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <atomic>
 #include "gxruntime/gxcore/gxcore.hpp"
 #include "gxruntime/gxcore/shader.hpp"
 #include "gxruntime/gxcore/texture_decode.hpp"
@@ -265,7 +266,8 @@ float ui_draw_scale(std::uint32_t address, float* shift_x) {
   *shift_x = it->second.second;
   return it->second.first;
 }
-unsigned g_texture_replace_generation = 0;
+std::atomic_uint g_texture_replace_generation = 0;
+PromptKeyFn g_prompt_key = nullptr;
 unsigned g_pack_texture_hits = 0;
 
 namespace {

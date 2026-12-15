@@ -55,6 +55,7 @@ extern "C" struct AuroraRecompMenu {
   bool* skip_ending_credits;   // Otros: START skips the ending videos and credits
   bool* nitpick_team_blast_homing;  // Otros: Homing Attack can target Team Blast capsules
   bool* menu_keep_bgm;  // Otros: music in Options and Save Files, as the PC release (runtime menu_bgm.cpp)
+  bool* nitpick_team_blast_gate;  // Otros: formation gates do nothing during a Team Blast (no softlock)
 };
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with

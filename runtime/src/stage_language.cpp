@@ -23,7 +23,7 @@
 #include <vector>
 
 namespace gxruntime::gxcore {
-extern unsigned g_texture_replace_generation;
+extern std::atomic_uint g_texture_replace_generation;
 }
 
 namespace sh {

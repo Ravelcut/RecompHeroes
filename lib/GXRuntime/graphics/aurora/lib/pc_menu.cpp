@@ -7,6 +7,7 @@
 // the section names are words in the game's title font. All that art comes from the game runtime
 // (AuroraMenuAssets: the player's files, SonicHeroes.pak, and the player's own disc).
 // It opens from the game's Options screen (PC hexagon) and from the in-stage pause menu (Options).
+#include <charconv>
 #include <aurora/key_prompt.hpp>
 #include <aurora/pad_prompt.hpp>
 #include "pc_menu.hpp"
@@ -386,6 +387,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         T("A partir de cierta distancia, el juego original cambia los anillos por un modelo de pocos polígonos por rendimiento, que a resolución alta se ve plano y con aristas. Activado: todos los anillos usan el modelo completo, estén cerca o lejos. Desactivado: como el juego original."));
     add(fixes, m.nitpick_team_blast_homing, T("Homing Attack en ciertas cápsulas"),
         T("En el juego original, el Homing Attack no fija algunas cápsulas concretas."));
+    add(fixes, m.nitpick_team_blast_gate, T("Arreglar Team Blast junto a transformadores"),
+        T("En el juego original, si un Team Blast pasa por un transformador de formación, el juego se queda atascado: fondo negro y sin control. Esto lo corrige."));
     add(better, m.two_player_60, T("2 jugadores a 60 FPS"),
         T("En el modo 2 jugadores, el juego original baja a 30 fotogramas por segundo. Esta opción activa los 60 FPS en ese modo."));
     add(better, m.pad_led, T("Luz del mando por equipo"),
@@ -1353,9 +1356,26 @@ void set_open(const AuroraRecompMenu* m, bool open) {
   }
 }
 
+// Keys that are not playing or navigating (fullscreen, screenshots, Alt+Tab, Windows key, media and
+// volume keys...): pressing one while on a pad keeps the pad's prompts, unless Controles binds it.
+bool system_key(int sc) {
+  const bool sys = (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F12) ||
+                   (sc >= SDL_SCANCODE_F13 && sc <= SDL_SCANCODE_F24) || sc == SDL_SCANCODE_PRINTSCREEN ||
+                   sc == SDL_SCANCODE_SCROLLLOCK || sc == SDL_SCANCODE_PAUSE || sc == SDL_SCANCODE_NUMLOCKCLEAR ||
+                   sc == SDL_SCANCODE_LALT || sc == SDL_SCANCODE_RALT || sc == SDL_SCANCODE_LGUI ||
+                   sc == SDL_SCANCODE_RGUI || sc == SDL_SCANCODE_APPLICATION || sc == SDL_SCANCODE_MENU ||
+                   (sc >= SDL_SCANCODE_MUTE && sc <= SDL_SCANCODE_VOLUMEDOWN) || sc >= SDL_SCANCODE_SLEEP;
+  if (!sys)
+    return false;
+  for (int i = 0; i < ctl::kN; ++i)
+    if (ctl::g_key[i] == sc)
+      return false;
+  return true;
+}
+
 // Last device used, for every prompt (PC menu, its hint, Co-op, quit dialog), every frame and not
-// only inside the menu: any key on the keyboard (SDL state: also while the game has the input) or a
-// pad button / stick. Until the first press: a pad if one is connected.
+// only inside the menu: a playing / navigating key on the keyboard (SDL state: also while the game
+// has the input) or a pad button / stick. Until the first press: a pad if one is connected.
 void track_last_device() {
   static bool pressed = false;
   static std::vector<uint8_t> prev;
@@ -1363,7 +1383,7 @@ void track_last_device() {
   if (const bool* keys = SDL_GetKeyboardState(&n); keys != nullptr && n > 0) {
     prev.resize(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
-      if (keys[i] && prev[i] == 0)
+      if (keys[i] && prev[i] == 0 && !system_key(i))
         g_pad = false, pressed = true;
       prev[i] = keys[i] ? 1 : 0;
     }

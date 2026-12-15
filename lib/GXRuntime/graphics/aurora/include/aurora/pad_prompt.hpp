@@ -1,9 +1,21 @@
 #pragma once
 
+#include <atomic>
+#include <mutex>
 #include <SDL3/SDL_gamepad.h>
 #include <dolphin/pad.h>
 
+// Shared with PADRead, controller hotplug and PADSetUserButtonMapping.
+// A pointer returned by PADGet*Mappings is only valid while this lock is held.
+namespace aurora::input {
+extern std::recursive_mutex g_GameControllersMutex;
+}
+
 namespace pad_prompt {
+// Bumped whenever Controles applies a new controller mapping or key bindings: the game's
+// button prompts (runtime button_icons.cpp) are redrawn at once.
+inline std::atomic<unsigned> g_bindings_generation{0};
+
 // Axes describe movement. SDL stick buttons are clicks, even on Xbox.
 inline const char* stick_axis(int style, bool left) {
   if (style == 1)
@@ -33,6 +45,11 @@ inline const char* pad_art(int style, u32 native) {
   case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return gc ? "btn_gc_dpad_down" : "btn_dpad_down";
   case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return gc ? "btn_gc_dpad_left" : "btn_dpad_left";
   case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return gc ? "btn_gc_dpad_right" : "btn_dpad_right";
+  case SDL_GAMEPAD_BUTTON_MISC2: return "btn_aux_m2";
+  case SDL_GAMEPAD_BUTTON_MISC3: return "btn_aux_m3";
+  case SDL_GAMEPAD_BUTTON_MISC4: return "btn_aux_m4";
+  case SDL_GAMEPAD_BUTTON_MISC5: return "btn_aux_m5";
+  case SDL_GAMEPAD_BUTTON_MISC6: return "btn_aux_m6";
   case SDL_GAMEPAD_BUTTON_MISC1: return "btn_aux_m1";
   case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return "btn_aux_p1";
   case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return "btn_aux_p2";

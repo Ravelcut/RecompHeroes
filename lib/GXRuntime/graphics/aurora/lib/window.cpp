@@ -9,6 +9,7 @@
 #include "internal.hpp"
 
 #include <aurora/aurora.h>
+#include <aurora/key_prompt.hpp>
 #include <aurora/event.h>
 #include <aurora/gfx.h>
 #include <SDL3/SDL_error.h>
@@ -195,6 +196,10 @@ void process_event(SDL_Event& event) {
   case SDL_EVENT_MOUSE_WHEEL:
     input::set_mouse_scroll(event.wheel.x, event.wheel.y);
     break;
+  case SDL_EVENT_KEYMAP_CHANGED:
+  case SDL_EVENT_KEYBOARD_ADDED:
+    key_prompt::refresh();  // key legends follow the layout; built here, on the event thread
+    break;
   case SDL_EVENT_QUIT:
     g_events.push_back(AuroraEvent{
         .type = AURORA_EXIT,
@@ -234,6 +239,8 @@ const AuroraEvent* poll_events() {
   input::set_mouse_scroll(0, 0);
   input::directinput_probe_poll();
   input::steam_filter_poll();
+  static const bool s_keys = (key_prompt::refresh(), true);  // first legends, on the event thread
+  (void)s_keys;
   if (is_paused()) {
     ZoneScopedN("SDL_WaitEvent (paused)");
     if (SDL_WaitEvent(&event)) {

@@ -284,12 +284,18 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
             }
         }
     }
-    // Test aid: SH_FULL_BLAST=1 keeps the Team Blast gauge full (float at 0x80303D94; collecting a
-    // ring adds 1.0) so automated runs can capture the gauge-full HUD and its Z prompt.
+    // Test aid: SH_FULL_BLAST=1 refills the Team Blast gauge (float at 0x80303D94; collecting a
+    // ring adds 1.0) once it has stayed empty for 5 s, so runs can capture the gauge-full HUD and
+    // its Z prompt without touching the gauge while a Team Blast drains it.
     static const bool full = std::getenv("SH_FULL_BLAST") != nullptr;
-    if (full)
-        ppc_st32(base, 0x80303D94u, 0x42C80000u);  // 100.0
+    if (full) {
+        static unsigned s_empty = 0;
+        s_empty = ppc_ld32(base, 0x80303D94u) == 0u ? s_empty + 1 : 0;
+        if (s_empty >= 300)
+            ppc_st32(base, 0x80303D94u, 0x42C80000u), s_empty = 0;  // 100.0
+    }
     g_present_count++;
+    sh::TeamBlastGateFrame();
     if (dol_platform_available()) {
         dol_platform_present();
         if (!dol_aurora_gx_threaded())  // threaded: runs on the render thread at present

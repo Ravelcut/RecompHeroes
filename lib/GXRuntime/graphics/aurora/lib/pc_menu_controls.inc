@@ -57,6 +57,11 @@ constexpr std::pair<u32, const char*> kNative[] = {
     {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "lpaddle1"}, {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "rpaddle2"},
     {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "lpaddle2"}, {SDL_GAMEPAD_BUTTON_TOUCHPAD, "touchpad"},
     {PAD_NATIVE_TRIGGER_LEFT, "lt"},              {PAD_NATIVE_TRIGGER_RIGHT, "rt"},
+    {SDL_GAMEPAD_BUTTON_MISC2, "misc2"},
+    {SDL_GAMEPAD_BUTTON_MISC3, "misc3"},
+    {SDL_GAMEPAD_BUTTON_MISC4, "misc4"},
+    {SDL_GAMEPAD_BUTTON_MISC5, "misc5"},
+    {SDL_GAMEPAD_BUTTON_MISC6, "misc6"},
     {kNone, "none"},
 };
 
@@ -135,6 +140,15 @@ void load(const char* pad, const char* keys) {
         g_key[i] = PAD_KEY_INVALID;
         return;
       }
+      // sc:N, the physical scancode, for keys whose SDL name cannot be stored (format_keys).
+      if (n.starts_with("sc:")) {
+        int value = 0;
+        const char* end = n.data() + n.size();
+        const auto result = std::from_chars(n.data() + 3, end, value);
+        if (result.ec == std::errc{} && result.ptr == end && value >= 4 && value < SDL_SCANCODE_COUNT)
+          g_key[i] = value;
+        return;
+      }
       const SDL_Scancode sc = SDL_GetScancodeFromName(n.c_str());
       if (sc != SDL_SCANCODE_UNKNOWN)
         g_key[i] = static_cast<int>(sc);
@@ -165,14 +179,26 @@ std::string format_keys() {
     return "";
   std::string s;
   for (int i = 0; i < kN; ++i) {
-    const char* n = g_key[i] > 0 ? SDL_GetScancodeName(static_cast<SDL_Scancode>(g_key[i])) : "none";
-    s += std::string(s.empty() ? "" : "|") + kActions[i].id + "=" + (n != nullptr && *n ? n : "none");
+    // SDL's name when it reads back as the same key and is safe in the ini (older builds read
+    // names only); else the physical scancode, sc:N (';', '|', '=' or unnamed keys).
+    std::string name = "none";
+    if (g_key[i] > 0) {
+      const char* n = SDL_GetScancodeName(static_cast<SDL_Scancode>(g_key[i]));
+      const std::string sn = n != nullptr ? n : "";
+      if (!sn.empty() && sn.find_first_of(";|=") == std::string::npos && sn != "none" &&
+          SDL_GetScancodeFromName(sn.c_str()) == static_cast<SDL_Scancode>(g_key[i]))
+        name = sn;
+      else
+        name = "sc:" + std::to_string(g_key[i]);
+    }
+    s += std::string(s.empty() ? "" : "|") + kActions[i].id + "=" + name;
   }
   return s;
 }
 
 // Into aurora: the controller mapping for every controller, the keyboard on its port.
 void apply() {
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
   if (g_padCustom) {
     PADButtonMapping m[PAD_BUTTON_COUNT];
     int n = 0;
@@ -214,6 +240,7 @@ void apply() {
   PADSetKeyButtonBindings(static_cast<u32>(port), kb);
   PADSetKeyAxisBindings(static_cast<u32>(port), ax);
   PADSetKeyboardActive(static_cast<u32>(port), TRUE);
+  pad_prompt::g_bindings_generation.fetch_add(1);
 }
 
 // The menu's buffers (runtime SonicHeroes.ini), kControlsLen bytes each.
@@ -409,7 +436,7 @@ float key_icon(ImDrawList* dl, int sc, ImVec2 c, float h, float a, bool measure 
     if (const float w = art(dl, name.c_str(), c, h, a, measure); w > 0.f)
       return w;
   }
-  const float kt = lab.size() <= 1 ? 1.f / 40.f : 1.f / 54.f;
+  const float kt = SDL_utf8strlen(lab.c_str()) <= 1 ? 1.f / 40.f : 1.f / 54.f;
   return capped(dl, "btn_kb_blank", lab, IM_COL32(16, 16, 22, 255), 0.3f, c, h, kt, -0.04f, a, measure);
 }
 

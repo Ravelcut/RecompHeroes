@@ -1,11 +1,14 @@
 #pragma once
 
 #include <SDL3/SDL_keyboard.h>
+#include <array>
+#include <atomic>
+#include <mutex>
 #include <string>
 
 namespace key_prompt {
-// Bindings remain physical scancodes. Only the displayed legend follows the layout.
-inline std::string label(int sc) {
+// Fixed legends (layout independent): nullptr for the keys whose legend comes from the layout.
+inline const char* fixed_name(int sc) {
   switch (sc) {
   case SDL_SCANCODE_ESCAPE: return "Esc";
   case SDL_SCANCODE_RETURN: return "Enter";
@@ -79,8 +82,15 @@ inline std::string label(int sc) {
   case SDL_SCANCODE_F22: return "F22";
   case SDL_SCANCODE_F23: return "F23";
   case SDL_SCANCODE_F24: return "F24";
-  default: break;
+  default: return nullptr;
   }
+}
+
+// Bindings remain physical scancodes. Only the displayed legend follows the layout.
+// SDL's keymap is not thread safe: only the thread that pumps SDL events calls this (refresh).
+inline std::string label_now(int sc) {
+  if (const char* n = fixed_name(sc))
+    return n;
   if (sc <= 0 || sc >= SDL_SCANCODE_COUNT)
     return "?";
   const auto scan = static_cast<SDL_Scancode>(sc);
@@ -93,7 +103,45 @@ inline std::string label(int sc) {
     return buf;
   }
   const char* name = SDL_GetScancodeName(scan);
-  return name && *name ? name : "?";
+  return name && *name ? name : "SC" + std::to_string(sc);
+}
+
+// Every legend, built on the SDL event thread (window.cpp: first poll and SDL_EVENT_KEYMAP_CHANGED)
+// and read from any thread (HUD textures on the render / present threads, PC menu, Co-op panel).
+namespace detail {
+inline std::mutex g_mutex;
+inline std::array<std::string, SDL_SCANCODE_COUNT> g_labels;
+inline bool g_ready = false;
+inline std::atomic<unsigned> g_generation{0};
+}  // namespace detail
+
+inline void refresh() {
+  std::array<std::string, SDL_SCANCODE_COUNT> fresh;
+  for (int sc = 1; sc < SDL_SCANCODE_COUNT; ++sc)
+    fresh[sc] = label_now(sc);
+  {
+    std::lock_guard lock{detail::g_mutex};
+    if (detail::g_ready && fresh == detail::g_labels)
+      return;
+    detail::g_labels.swap(fresh);
+    detail::g_ready = true;
+  }
+  detail::g_generation.fetch_add(1);
+}
+
+// Changes whenever the legends do (keyboard layout switched).
+inline unsigned generation() { return detail::g_generation.load(); }
+
+inline std::string label(int sc) {
+  if (sc <= 0 || sc >= SDL_SCANCODE_COUNT)
+    return "?";
+  {
+    std::lock_guard lock{detail::g_mutex};
+    if (detail::g_ready)
+      return detail::g_labels[sc];
+  }
+  const char* n = fixed_name(sc);  // before the first refresh: no keymap access from this thread
+  return n ? n : "?";
 }
 
 // Encode punctuation and international keys without using literal filename characters.
@@ -106,9 +154,10 @@ inline std::string art(const std::string& text) {
   for (char c : text) {
     if (c >= 'A' && c <= 'Z')
       c += 32;
-    if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9'))
-      return {};
-    name += c;
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+      name += c;
+    else if (c != ' ')
+      name += "_" + std::to_string(static_cast<unsigned char>(c));
   }
   return name;
 }

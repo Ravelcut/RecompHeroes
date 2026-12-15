@@ -289,7 +289,10 @@ void SiLatchPads() {
         }
         const DolPadState& p = pads[ch];
         uint32_t buttons = (p.button & 0x1F7Fu);
-        if (!StageLoaded() && MenuEastIsBackForPort(ch)) {
+        const bool swap_back = !StageLoaded() && MenuEastIsBackForPort(ch);
+        if (ch == 0)
+            ButtonIconsDevice(Player1Keyboard(), swap_back);
+        if (swap_back) {
             const uint32_t b = buttons & 0x0200u;
             const uint32_t x = buttons & 0x0400u;
             buttons = (buttons & ~0x0600u) | (x >> 1) | (b << 1);
@@ -900,7 +903,7 @@ void DevicesUpdate(uint64_t now) {
     static uint64_t s_next_icons = 0;  // auto button style follows controller hot-plug
     if (now >= s_next_icons) {
         s_next_icons = now + kTimebaseHz;
-        ButtonIconsUpdate();
+        RequestButtonIcons();
     }
     if (now >= g_next_retrace) {
         // Skip retraces we missed while the game was busy instead of bursting them.
