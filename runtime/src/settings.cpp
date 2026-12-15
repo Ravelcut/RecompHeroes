@@ -90,6 +90,7 @@ struct AuroraRecompMenu {
     bool* cheat_f5;
     bool* cheat_f10;
     bool* full_speed_moveset;
+    bool* pal60_speed;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -230,6 +231,8 @@ const char kDefaultIni[] =
     "nitpick_team_blast_gate = false\n"
     "; full_speed_moveset: Amy y Espio con todos los movimientos de velocidad\n"
     "full_speed_moveset = false\n"
+    "; pal60_speed: el juego va al 120 %, como la version PAL a 60 Hz\n"
+    "pal60_speed = false\n"
     "; menu_keep_bgm: musica en Opciones y Archivos de guardado, como en la version de PC\n"
     "menu_keep_bgm = false\n"
     "; cheat_f4 / _f12 / _f5 / _f10: trucos de teclado activos (camara libre, Team Blast lleno,\n"
@@ -449,6 +452,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.nitpick_team_blast_gate = ParseBool(it->second);
     if (auto it = kv.find("full_speed_moveset"); it != kv.end())
         s.full_speed_moveset = ParseBool(it->second);
+    if (auto it = kv.find("pal60_speed"); it != kv.end())
+        s.pal60_speed = ParseBool(it->second);
     if (auto it = kv.find("menu_keep_bgm"); it != kv.end())
         s.menu_keep_bgm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
@@ -571,6 +576,7 @@ void SettingsSave() {
         {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
         {"nitpick_team_blast_gate", s.nitpick_team_blast_gate ? "true" : "false"},
         {"full_speed_moveset", s.full_speed_moveset ? "true" : "false"},
+        {"pal60_speed", s.pal60_speed ? "true" : "false"},
         {"menu_keep_bgm", s.menu_keep_bgm ? "true" : "false"},
         {"cheat_f4", s.cheat_f4 ? "true" : "false"},
         {"cheat_f12", s.cheat_f12 ? "true" : "false"},
@@ -696,7 +702,7 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm,
                 &g_settings.nitpick_team_blast_gate,
                 &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10,
-                &g_settings.full_speed_moveset};
+                &g_settings.full_speed_moveset, &g_settings.pal60_speed};
         aurora_set_recomp_menu(&menu);
         aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);

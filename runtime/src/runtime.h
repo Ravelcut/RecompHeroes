@@ -198,6 +198,7 @@ struct Settings {
     bool skip_ending_credits = false;   // START skips the ending videos and credits
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
     bool full_speed_moveset = false;  // Amy and Espio get the full Speed moveset (issue #25)
+    bool pal60_speed = false;  // game runs at 72 Hz: the 120 % speed of the PAL60 version (issue #22)
     bool nitpick_team_blast_gate = false;    // formation gates do nothing during a Team Blast (no softlock)
     bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)
     bool cheat_f4 = false, cheat_f12 = false, cheat_f5 = false, cheat_f10 = false;  // Otros > Trucos: F-key cheats on

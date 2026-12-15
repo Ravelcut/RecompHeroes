@@ -391,6 +391,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         T("En el juego original, si un Team Blast pasa por un transformador de formación, el juego se queda atascado: fondo negro y sin control. Esto lo corrige."));
     add(better, m.full_speed_moveset, T("Movimientos completos de Amy y Espio"),
         T("En el juego original, Amy no puede hacer el Triangle Jump, el Rocket Accel ni el Light Speed Dash, y Espio no puede hacer el Rocket Accel. Activado: los desbloquea. Desactivado: como el juego original."));
+    add(better, m.pal60_speed, T("Velocidad PAL60 (120 %)"),
+        T("La versión europea del juego en modo 60 Hz iba un 20 % más rápida. Activado: el juego va a esa velocidad. Desactivado: velocidad original."));
     add(better, m.two_player_60, T("2 jugadores a 60 FPS"),
         T("En el modo 2 jugadores, el juego original baja a 30 fotogramas por segundo. Esta opción activa los 60 FPS en ese modo."));
     add(better, m.pad_led, T("Luz del mando por equipo"),

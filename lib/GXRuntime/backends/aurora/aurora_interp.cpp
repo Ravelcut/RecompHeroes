@@ -191,9 +191,9 @@ bool g_active = false;     // draws are recorded instead of submitted
 extern "C" unsigned long long aurora_burst_frame();  // aurora.cpp (SH_INTERP_JLOG)
 bool g_snap_frame = false; // camera cut / long gap: the latest frame without blending
 double g_period_ms = 1000.0 / 60.0;  // measured game frame period (EMA, log only)
-// The game logic runs on the emulated 60 Hz retrace: the blend steps by that, not by the (jittery)
-// arrival times of the frames.
-constexpr double kPeriodMs = 1000.0 / 60.0;
+// The game logic runs on the emulated 60 Hz retrace (72 Hz with PAL60 speed): the blend steps by
+// that, not by the (jittery) arrival times of the frames.
+std::atomic<double> g_fixed_period_ms{1000.0 / 60.0};
 bool g_done = true;        // the latest frame has been shown at alpha 1
 bool g_first_pending = false;  // the latest frame has not been presented yet (full submit)
 bool g_retry = false;          // an in-between frame is due but no frame slot was free
@@ -2289,7 +2289,7 @@ void promote(bool newest = true) {
     if (g_prev->valid) {
         gap = ms_between(g_prev->at, g_cur->at);
         if (gap > 8.0 && gap < 40.0)
-            g_period_ms += (gap - g_period_ms) * 0.125;  // informative (log); the blend uses kPeriodMs
+            g_period_ms += (gap - g_period_ms) * 0.125;  // informative (log); the blend uses g_fixed_period_ms
     }
     g_cur_prehashed = paired && g_pre_hashed_taken;
     if (paired) {
@@ -2537,7 +2537,7 @@ void pump_body() {
                                                                std::max(0.0, g_cost_first - g_cost_again) * 1000.0));
             when = std::max(when, lands);
         }
-        alpha = static_cast<float>((ms_between(g_cur->at, when) + sub_ms()) / kPeriodMs);
+        alpha = static_cast<float>((ms_between(g_cur->at, when) + sub_ms()) / g_fixed_period_ms.load(std::memory_order_relaxed));
         alpha = std::max(alpha, 0.f);  // its time not reached yet (shown early): where the last one ended
     }
     if (alpha >= 0.97f || g_snap_frame)
@@ -2625,6 +2625,11 @@ void dol_aurora_set_frame_rate(int hz) {
     gx_aurora::interp::update_rate();
     if (const char* s = std::getenv("SH_INTERP_SNAP"))
         gx_aurora::interp::g_snap_dist = static_cast<float>(std::atof(s));
+}
+
+// Game frames per second (retrace rate): 60, or 72 with PAL60 speed.
+void dol_aurora_set_game_hz(int hz) {
+    gx_aurora::interp::g_fixed_period_ms.store(1000.0 / (hz > 0 ? hz : 60), std::memory_order_relaxed);
 }
 
 // The pace guard's latest decision (once), for the game log; nullptr when none.
