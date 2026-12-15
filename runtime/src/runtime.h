@@ -90,6 +90,10 @@ bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: menu_east_back 
 uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: the pad's own buttons (before runtime injection)
 void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base);  // cutscene_skip.cpp: every frame
 void ApplyTeamBlastHoming();    // team_blast_homing.cpp: nitpick_team_blast_homing on the live capsules
+void CheatsFrame(PPCContext& ctx);  // cheats.cpp: per game frame, Otros > Trucos (F4 F12 F5 F10)
+bool CheatFreecamPad(uint16_t buttons, int sx, int sy, int cx, int cy, int tl, int tr);  // F4: true = the camera takes the pad
+void CheatFreecamApply(PPCContext& ctx, uint32_t camera);  // F4: the main camera's frame, before its update
+extern bool g_cheat_hide_ui;  // F10: the game's 2D and FPS counter hidden
 void TeamBlastGateFrame();      // team_blast_homing.cpp: per game frame, nitpick_team_blast_gate
 void TeamBlastHomingUnlinked();  // team_blast_homing.cpp: a REL unlinked (stage gone: forget the capsules)
 void DevicesInit();
@@ -194,6 +198,7 @@ struct Settings {
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
     bool nitpick_team_blast_gate = false;    // formation gates do nothing during a Team Blast (no softlock)
     bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)
+    bool cheat_f4 = false, cheat_f12 = false, cheat_f5 = false, cheat_f10 = false;  // Otros > Trucos: F-key cheats on
     // Program
     bool mods = false;  // off by default in every build (user 2026-12-13)
     std::string mods_disabled;    // '|'-separated

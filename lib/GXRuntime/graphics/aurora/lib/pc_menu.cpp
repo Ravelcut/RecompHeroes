@@ -380,7 +380,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
       auto set = std::function<void(int)>([b](int x) { *b = x != 0; });
       v.push_back({label, desc, Kind::Toggle, get, set, {T("No"), T("Sí")}, 0, 0, 1});
     };
-    std::vector<Opt> fixes, better, comfort;
+    std::vector<Opt> fixes, better, comfort, cheats;
     add(fixes, m.nitpick_team_select, T("Arreglar párpados y alas de Rouge"),
         T("En el hardware original, Rouge presenta transparencias en los párpados y las alas durante unos fotogramas al cambiar a Team Dark en la selección de equipo del modo Desafío. Esto lo corrige."));
     add(better, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
@@ -405,6 +405,17 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         T("En las cinemáticas hechas con el motor del juego, mantener [BACK] salta la escena. Desactivado: como el juego original."));
     add(comfort, m.skip_ending_credits, T("[START] para saltar créditos"),
         T("En el juego original, los vídeos del final de cada historia y los créditos no se pueden saltar. Activado: [START] los salta y pasa directo a guardar la partida. Desactivado: como el juego original."));
+    {  // Trucos (cheats.cpp): each key works only while its toggle is on
+      add(cheats, m.cheat_f4, T("F4 para cámara libre"),
+          T("En las fases, separa la cámara del personaje y la maneja el mando 1: stick izquierdo para moverla, stick "
+            "derecho para girarla, [L] / [R] para bajarla y subirla, [NORTH] lleva al líder hasta ella. F4 la "
+            "devuelve al personaje."));
+      add(cheats, m.cheat_f12, T("F12 para Team Blast lleno"), T("Llena al momento la barra de Team Blast del jugador 1."));
+      add(cheats, m.cheat_f5, T("F5 para victoria instantánea"), T("Da la fase por superada al momento, como al llegar a la meta."));
+      add(cheats, m.cheat_f10, T("F10 para ocultar HUD"),
+          T("Oculta o muestra el HUD, el título de la fase, el cuadro de pausa y el contador de FPS, para ver solo "
+            "el 3D."));
+    }
     struct Section {
       const char* name;
       const char* desc;
@@ -414,6 +425,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         {T("Arreglos"), T("Fallos y descuidos del juego original, corregidos."), &fixes},
         {T("Mejoras"), T("Cosas que el juego original no tenía."), &better},
         {T("Comodidad"), T("Cambios varios respecto al juego original: menús, animaciones, comportamientos, etc."), &comfort},
+        {T("Trucos"), T("Atajos de teclado: cada uno funciona solo con su opción activada."), &cheats},
     };
     constexpr int kSecs = static_cast<int>(sizeof(secs) / sizeof(secs[0]));
     if (g_otherSub >= 0 && g_otherSub < kSecs && !secs[g_otherSub].opts->empty()) {

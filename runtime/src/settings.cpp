@@ -85,6 +85,10 @@ struct AuroraRecompMenu {
     bool* nitpick_team_blast_homing;
     bool* menu_keep_bgm;
     bool* nitpick_team_blast_gate;
+    bool* cheat_f4;
+    bool* cheat_f12;
+    bool* cheat_f5;
+    bool* cheat_f10;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -224,7 +228,13 @@ const char kDefaultIni[] =
     "; nitpick_team_blast_gate: un Team Blast junto a un transformador ya no se queda atascado\n"
     "nitpick_team_blast_gate = false\n"
     "; menu_keep_bgm: musica en Opciones y Archivos de guardado, como en la version de PC\n"
-    "menu_keep_bgm = false\n";
+    "menu_keep_bgm = false\n"
+    "; cheat_f4 / _f12 / _f5 / _f10: trucos de teclado activos (camara libre, Team Blast lleno,\n"
+    ";   victoria instantanea, ocultar HUD)\n"
+    "cheat_f4 = false\n"
+    "cheat_f12 = false\n"
+    "cheat_f5 = false\n"
+    "cheat_f10 = false\n";
 
 std::string Trim(std::string s) {
     while (!s.empty() && isspace((unsigned char)s.back()))
@@ -420,6 +430,10 @@ void SettingsLoad(const std::filesystem::path& path) {
     s.main_menu_exit = true;  // always on (user 2026-12-13): not an option any more
     if (auto it = kv.find("menu_east_back"); it != kv.end())
         s.menu_east_back = ParseBool(it->second);
+    for (auto [key, b] : {std::pair{"cheat_f4", &s.cheat_f4}, std::pair{"cheat_f12", &s.cheat_f12},
+                          std::pair{"cheat_f5", &s.cheat_f5}, std::pair{"cheat_f10", &s.cheat_f10}})
+        if (auto it = kv.find(key); it != kv.end())
+            *b = ParseBool(it->second);
     if (auto it = kv.find("hold_b_skip"); it != kv.end())
         s.hold_b_skip_cutscene = ParseBool(it->second);
     if (auto it = kv.find("pause_modern"); it != kv.end())
@@ -552,6 +566,10 @@ void SettingsSave() {
         {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
         {"nitpick_team_blast_gate", s.nitpick_team_blast_gate ? "true" : "false"},
         {"menu_keep_bgm", s.menu_keep_bgm ? "true" : "false"},
+        {"cheat_f4", s.cheat_f4 ? "true" : "false"},
+        {"cheat_f12", s.cheat_f12 ? "true" : "false"},
+        {"cheat_f5", s.cheat_f5 ? "true" : "false"},
+        {"cheat_f10", s.cheat_f10 ? "true" : "false"},
         {"pad_led", s.pad_led ? "true" : "false"},
     };
     std::vector<std::string> lines;
@@ -670,7 +688,8 @@ void SettingsApplyRenderer() {
                 &g_settings.main_menu_exit, &g_settings.menu_east_back,
                 &g_settings.hold_b_skip_cutscene, &g_settings.pause_modern, &g_settings.skip_ending_credits,
                 &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm,
-                &g_settings.nitpick_team_blast_gate};
+                &g_settings.nitpick_team_blast_gate,
+                &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10};
         aurora_set_recomp_menu(&menu);
         aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);
