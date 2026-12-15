@@ -27,6 +27,7 @@
 #include <vector>
 
 extern "C" void aurora_backend_present_impl(void);
+extern "C" long long dol_aurora_game_period_ns();  // aurora_interp.cpp: 16.7 ms, 13.9 with PAL60 speed
 
 namespace {
 // SH_THREAD_PRIO (1 por defecto = por encima de lo normal, 0 = no, 2 = la mas alta): ver render_worker.cpp.
@@ -279,7 +280,8 @@ double pace_wait(std::int64_t retrace_ns, std::int64_t now_ns, double* lat_out) 
     s_last_retrace = retrace_ns;
     // A missed (or early) retrace: no pacing for a second. (Pausing only 2 frames on a lone miss
     // measured smoother on a loaded PC but felt worse in play: reverted.)
-    if (gap > 17500000 || gap < 15800000)
+    const std::int64_t period = dol_aurora_game_period_ns();  // 16.7 ms (13.9 with PAL60 speed)
+    if (gap > period * 105 / 100 || gap < period * 948 / 1000)
         s_pause = 60;
     if (ready < 0.0 || ready > 33.0)  // no usable retrace (a stall)
         return ready;

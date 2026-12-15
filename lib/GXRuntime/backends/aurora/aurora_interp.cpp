@@ -194,6 +194,7 @@ double g_period_ms = 1000.0 / 60.0;  // measured game frame period (EMA, log onl
 // The game logic runs on the emulated 60 Hz retrace (72 Hz with PAL60 speed): the blend steps by
 // that, not by the (jittery) arrival times of the frames.
 std::atomic<double> g_fixed_period_ms{1000.0 / 60.0};
+std::atomic<int> g_game_hz{60};  // game frames per second: 60, 72 with PAL60 speed
 bool g_done = true;        // the latest frame has been shown at alpha 1
 bool g_first_pending = false;  // the latest frame has not been presented yet (full submit)
 bool g_retry = false;          // an in-between frame is due but no frame slot was free
@@ -1904,13 +1905,18 @@ bool cadence_off() {
 // and then waited for the next frame (uneven, stuttering). There the steady clock is used. Refresh
 // unknown (0): cadence, as before.
 bool cadence_fits() { return !g_uncapped && (g_display_hz < 30 || g_rate + 2 >= g_display_hz); }
-// Presents per game frame in integer cadence mode, 0 when the rate is not a whole multiple of 60.
+// Presents per game frame in integer cadence mode, 0 when the rate is not a whole multiple of the
+// game rate (60, or 72 with PAL60 speed).
 int cadence_k() {
-    return !cadence_off() && cadence_fits() && g_rate % 60 == 0 ? g_rate / 60 : 0;
+    const int hz = g_game_hz.load(std::memory_order_relaxed);
+    return !cadence_off() && cadence_fits() && g_rate % hz == 0 ? g_rate / hz : 0;
 }
 // Fractional cadence for non-multiple rates (144, 165): paces by FIFO like integer cadence, but the
 // blend advances by 60/rate per present and a game frame gets a variable number of presents.
-bool cadence_frac() { return !cadence_off() && cadence_fits() && g_rate > 60 && g_rate % 60 != 0; }
+bool cadence_frac() {
+    const int hz = g_game_hz.load(std::memory_order_relaxed);
+    return !cadence_off() && cadence_fits() && g_rate > hz && g_rate % hz != 0;
+}
 // Either cadence path active (vs the jittery clock, SH_INTERP_CADENCE=0).
 bool cadence_on() { return cadence_k() != 0 || cadence_frac(); }
 
@@ -2329,7 +2335,9 @@ void frame_complete() {
         const unsigned k = n - 1 - n / 16;  // ~95th percentile
         std::nth_element(sorted, sorted + k, sorted + n);
         // Rises at once, falls slowly: a steady timeline.
-        const double want = std::min(static_cast<double>(sorted[k]) + 0.5, 15.0);
+        // Cap: 0.9 of the game frame period (15 ms at 60 Hz, 12.5 at 72).
+        const double want = std::min(static_cast<double>(sorted[k]) + 0.5,
+                                     0.9 * g_fixed_period_ms.load(std::memory_order_relaxed));
         g_lat_ms = want > g_lat_ms ? want : g_lat_ms + (want - g_lat_ms) * 0.02;
         at = Clock::time_point(std::chrono::duration_cast<Clock::duration>(
             std::chrono::nanoseconds(g_retrace_ns + static_cast<std::int64_t>(g_lat_ms * 1e6))));
@@ -2518,7 +2526,7 @@ void pump_body() {
     if (k != 0) {
         alpha = static_cast<float>(++g_step) / static_cast<float>(k);
     } else if (frac) {
-        g_fstep += 60.0 / static_cast<double>(g_rate);
+        g_fstep += static_cast<double>(g_game_hz.load(std::memory_order_relaxed)) / static_cast<double>(g_rate);
         if (g_fstep >= 0.999) {
             g_carry = g_fstep - 1.0;  // show this frame fully, carry the overshoot to the next
             if (g_carry < 0.0)
@@ -2629,7 +2637,15 @@ void dol_aurora_set_frame_rate(int hz) {
 
 // Game frames per second (retrace rate): 60, or 72 with PAL60 speed.
 void dol_aurora_set_game_hz(int hz) {
-    gx_aurora::interp::g_fixed_period_ms.store(1000.0 / (hz > 0 ? hz : 60), std::memory_order_relaxed);
+    if (hz <= 0)
+        hz = 60;
+    gx_aurora::interp::g_game_hz.store(hz, std::memory_order_relaxed);
+    gx_aurora::interp::g_fixed_period_ms.store(1000.0 / hz, std::memory_order_relaxed);
+}
+
+// Game frame period in ns (retrace interval), for the present pacing without interpolation.
+long long dol_aurora_game_period_ns() {
+    return static_cast<long long>(gx_aurora::interp::g_fixed_period_ms.load(std::memory_order_relaxed) * 1e6);
 }
 
 // The pace guard's latest decision (once), for the game log; nullptr when none.
