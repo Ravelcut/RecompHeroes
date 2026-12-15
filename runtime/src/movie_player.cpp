@@ -103,6 +103,7 @@ struct Player {
     int rate = 0, channels = 0;
     std::vector<int16_t> pcm;  // thread
     int volume = 0;            // 0.1 dB
+    float gain = -1.0f;        // last gain given to the stream (worker thread)
     uint64_t audio_end_ns = 0;
     double audio_end_clock = 0.0;
     std::atomic<double> end_time{0.0};
@@ -148,7 +149,9 @@ float Gain(const Player& p) {
     static const bool mute = std::getenv("SH_MUTE") != nullptr;
     if (mute || p.volume <= -960)
         return 0.0f;
-    return float(g_settings.volume) / 100.0f * std::pow(10.0f, float(p.volume) / 200.0f);
+    // Master volume times the Videos one (read live: menu changes apply).
+    return float(g_settings.volume) / 100.0f * float(g_settings.video_volume) / 100.0f *
+           std::pow(10.0f, float(p.volume) / 200.0f);
 }
 
 uint64_t NowNs() { return SDL_GetTicksNS(); }
@@ -157,8 +160,11 @@ uint64_t NowNs() { return SDL_GetTicksNS(); }
 SDL_AudioDeviceID AudioDevice() {
     static SDL_AudioDeviceID dev = 0;
     static bool tried = false;
-    if (!tried && dol_aurora_audio_device() != 0) {
+    if (!tried) {
         tried = true;
+        // The game's audio may not be open yet (a video right at boot): bring SDL audio up ourselves.
+        if (dol_aurora_audio_device() == 0 && !SDL_InitSubSystem(SDL_INIT_AUDIO))
+            Log("video: SDL audio: %s", SDL_GetError());
         dev = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
         if (dev == 0)
             Log("video: sin dispositivo de audio: %s", SDL_GetError());
@@ -316,6 +322,11 @@ void Worker(Player* pp) {
             }
         }
         if (p.stream != nullptr) {
+            const float gain = Gain(p);  // volume changed in the menu while the video plays
+            if (gain != p.gain) {
+                p.gain = gain;
+                SDL_SetAudioStreamGain(p.stream, gain);
+            }
             const double c = AudioClock(p);
             p.clock_moving = c != p.clock_val.load();
             p.clock_val = c;

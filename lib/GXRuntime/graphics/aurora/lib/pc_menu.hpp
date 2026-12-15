@@ -20,6 +20,7 @@ extern "C" struct AuroraRecompMenu {
   int* music_volume;  // 0..100 per category (multiplied by the master volume)
   int* sfx_volume;
   int* voice_volume;
+  int* video_volume;  // videos: one track with music and voices
   int* hud_filter;  // 0 original, 1 bilinear, 2 scale2x
   void (*apply)();
   void (*save)();

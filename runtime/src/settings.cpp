@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -49,6 +50,7 @@ struct AuroraRecompMenu {
     int* music_volume;
     int* sfx_volume;
     int* voice_volume;
+    int* video_volume;
     int* hud_filter;
     void (*apply)();
     void (*save)();
@@ -184,10 +186,11 @@ const char kDefaultIni[] =
     "directinput = auto\n"
     "; volume: volumen general 0-100\n"
     "volume = 100\n"
-    "; music_volume / sfx_volume / voice_volume: musica, efectos y voces 0-100 (sobre el general)\n"
+    "; music_volume / sfx_volume / voice_volume / video_volume: musica, efectos, voces y videos 0-100 (sobre el general)\n"
     "music_volume = 100\n"
     "sfx_volume = 100\n"
     "voice_volume = 100\n"
+    "video_volume = 100\n"
     "; language: idioma del juego: en, de, fr, es, it o auto (el de Windows)\n"
     "language = auto\n"
     "; buttons: iconos de botones: auto (segun el mando), gamecube, xbox o playstation\n"
@@ -476,6 +479,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.sfx_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
     if (auto it = kv.find("voice_volume"); it != kv.end())
         s.voice_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
+    if (auto it = kv.find("video_volume"); it != kv.end())
+        s.video_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
     if (auto it = kv.find("vsync"); it != kv.end()) {  // true / false: the old switch, false being fast (mailbox)
         const std::string& v = it->second;
         s.vsync = v == "on" ? 0 : v == "off" ? 1 : v == "fast" ? 2 : ParseBool(v) ? 0 : 2;
@@ -516,6 +521,19 @@ void SettingsLoad(const std::filesystem::path& path) {
             s.window_height = 900;
         }
     }
+    // Values from older versions (vsync true/false, msaa 2/8): write back what the game uses, so the
+    // launcher, which only knows the current values, shows them.
+    const auto outdated = [&](const char* key, std::initializer_list<const char*> current) {
+        const auto it = kv.find(key);
+        if (it == kv.end())
+            return false;
+        for (const char* c : current)
+            if (it->second == c)
+                return false;
+        return true;
+    };
+    if (outdated("vsync", {"on", "off", "fast"}) || outdated("msaa", {"1", "4"}))
+        SettingsSave();
     Log("settings: aspect=%d internal=%.1f window=%ux%u fullscreen=%d vsync=%d msaa=%u", (int)s.aspect,
         s.internal_scale, s.window_width, s.window_height, s.fullscreen, s.vsync, s.msaa);
 }
@@ -551,10 +569,12 @@ void SettingsSave() {
         {"show_fps", s.show_fps ? "true" : "false"},
         {"frame_rate", std::to_string(s.frame_rate)},
         {"vsync", std::array<const char*, 3>{"on", "off", "fast"}[std::clamp(s.vsync, 0, 2)]},
+        {"msaa", s.msaa > 1 ? "4" : "1"},
         {"volume", std::to_string(s.volume)},
         {"music_volume", std::to_string(s.music_volume)},
         {"sfx_volume", std::to_string(s.sfx_volume)},
         {"voice_volume", std::to_string(s.voice_volume)},
+        {"video_volume", std::to_string(s.video_volume)},
         {"language", kLanguageCodes[std::clamp(s.language, 0, 4)]},
         {"buttons", std::array<const char*, 4>{"auto", "gamecube", "xbox", "playstation"}[std::clamp(s.button_style, 0, 3)]},
         {"mods", s.mods ? "true" : "false"},
@@ -688,7 +708,7 @@ void SettingsApplyRenderer() {
                 &g_settings.texture_smooth, &g_settings.anisotropy, &g_settings.pillarbox_2d,
                 &g_settings.show_fps,  &g_settings.fullscreen,     &g_settings.hud_wide, &g_settings.vsync,
                 &g_settings.volume,    &g_settings.language, &g_settings.button_style,
-                &g_settings.music_volume, &g_settings.sfx_volume, &g_settings.voice_volume, &g_settings.hud_filter, &MenuApply,
+                &g_settings.music_volume, &g_settings.sfx_volume, &g_settings.voice_volume, &g_settings.video_volume, &g_settings.hud_filter, &MenuApply,
                 &SettingsSave, &g_settings.mods, &ModsCount, &ModsName, &ModsDesc, &ModsGet, &ModsSet,
                 &ModsNeedRestart, &g_settings.hd_font, &g_settings.renderer,
                 &g_settings.nitpick_team_select, &g_settings.subtitle_bg, &g_settings.subtitle_size,

@@ -73,7 +73,7 @@ struct Freecam {
 constexpr uint32_t kDefaultCamera = 0x8042C32Cu;      // MObject::pDefaultCamera
 constexpr uint32_t kCameraTask = 0x8042C1F8u;         // camera task, +0x28 = the stage's RwCamera
 constexpr uint32_t kFrameUpdateObjects = 0x8019E880u;  // RwFrameUpdateObjects
-constexpr uint16_t kPadZ = 0x10u, kPadR = 0x20u, kPadL = 0x40u, kPadX = 0x400u, kPadY = 0x800u;
+constexpr uint16_t kPadA = 0x100u, kPadZ = 0x10u, kPadR = 0x20u, kPadL = 0x40u, kPadX = 0x400u, kPadY = 0x800u;
 
 float Axis(int v) {  // s8 stick -> -1..1 with a dead zone
     const float f = std::clamp(float(v) / 100.0f, -1.0f, 1.0f);
@@ -85,6 +85,24 @@ void WriteF(uint32_t ea, float f) {
     Write32(ea, u);
 }
 // View direction from yaw / pitch; side = upWorld x at (horizontal), up = at x side.
+// Team leader: team +0x3A is the leader's role (0..2), +0x114 the members by role (the game's
+// SearchTheNearestLeaderPlayer reads the same fields). 0 = no valid leader.
+uint32_t TeamLeader(uint32_t team) {
+    if (!IsGuestRam(team))
+        return 0u;
+    const int role = int(int8_t(ppc_ld8(g_base, team + 0x3Au)));
+    if (role < 0 || role > 2)
+        return 0u;
+    const uint32_t lead = Read32(team + 0x114u + uint32_t(role) * 4u);
+    return IsGuestRam(lead) && Read32(lead + 0x9B8u) == team ? lead : 0u;
+}
+// Free camera Y: the character player 1 controls (0x802AD070[0] is the team's Speed member whatever
+// the formation; its +0x9B8 is the team).
+uint32_t FreecamLeader() {
+    const uint32_t base = Read32(0x802AD070u);
+    return IsGuestRam(base) ? TeamLeader(Read32(base + 0x9B8u)) : 0u;
+}
+
 void FreecamAxes(float at[3], float side[3], float up[3]) {
     const float cp = std::cos(s_fc.pitch);
     at[0] = cp * std::sin(s_fc.yaw);
@@ -110,13 +128,18 @@ void FreecamFrame() {
     const clock::time_point now = clock::now();
     const float dt = std::min(0.1f, std::chrono::duration<float>(now - last).count());
     last = now;
+#ifdef SH_DEBUG_TOOLS  // test aids (debugHeroes)
     static int envWait = EnvInt("SH_DBG_FREECAM", 0);  // N: on N frames after the player exists
+#endif
     static uint32_t lastPl = 0;
     const uint32_t pl = Read32(0x802AD070u);
     if (pl != lastPl) {  // new stage: the pose starts again from the game's view
         lastPl = pl;
         s_fc.ready = false;
+        if (pl == 0u && s_fc.on)  // out of the stage (menus, results): give pad 1 back
+            FreecamToggle(false);
     }
+#ifdef SH_DEBUG_TOOLS  // test aids (debugHeroes)
     if (envWait > 0 && pl != 0u && --envWait == 0)
         FreecamToggle(true);
     // SH_DBG_START=stage,team,x,y,z[,angle[,mode]]: the stage start table (main.dol data, 4 teams x 0x1C per stage:
@@ -184,6 +207,7 @@ void FreecamFrame() {
         if ((n & 63u) == 0u)
             std::fflush(s_pos);
     }
+#endif
     if (g_settings.cheat_f4 && KeyPressed(SDL_SCANCODE_F4))
         FreecamToggle(!s_fc.on);
     if (!s_fc.on || !s_fc.ready)
@@ -197,6 +221,8 @@ void FreecamFrame() {
     float speed = 450.0f * dt;  // units/s
     if (p.buttons & kPadZ)
         speed *= 4.0f;
+    if (p.buttons & kPadA)
+        speed *= 10.0f;  // turbo (South), stacks with Z
     if (p.buttons & kPadX)
         speed *= 0.25f;
     float at[3], side[3], up[3];
@@ -207,10 +233,12 @@ void FreecamFrame() {
         s_fc.pos[i] += speed * (at[i] * p.sy - side[i] * p.sx);
     s_fc.pos[1] += speed * rise;
     if (pressed & kPadY) {
-        const uint32_t pl = Read32(0x802AD070u);
+        const uint32_t pl = FreecamLeader();
         if (IsGuestRam(pl)) {
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < 3; ++i) {
                 WriteF(pl + 0x708u + 4u * i, s_fc.pos[i]);
+                WriteF(pl + 0x7C0u + 4u * i, 0.0f);  // speed vector: arrives standing still
+            }
             Log("cheat: freecam: lider a %.0f %.0f %.0f", s_fc.pos[0], s_fc.pos[1], s_fc.pos[2]);
         }
     }
@@ -252,6 +280,7 @@ void CheatFreecamApply(PPCContext& ctx, uint32_t camera) {
         s_fc.frame = frame;
         s_fc.ready = true;
         s_fc.lastButtons = 0xFFFFu;  // a START still held does not leave at once
+#ifdef SH_DEBUG_TOOLS  // test aids (debugHeroes)
         // SH_DBG_FREECAM_POSE=x,y,z,yaw,pitch (degrees; pitch < 0 looks down): a fixed view instead of the
         // game's (with SH_DBG_FREECAM; the same frame in A/B captures).
         static const char* s_pose = std::getenv("SH_DBG_FREECAM_POSE");
@@ -263,6 +292,7 @@ void CheatFreecamApply(PPCContext& ctx, uint32_t camera) {
             s_fc.yaw = pose[3] * 0.0174532925f;
             s_fc.pitch = std::clamp(pose[4] * 0.0174532925f, -1.55f, 1.55f);
         }
+#endif
         Log("cheat: freecam: camara %08X frame %08X raiz %08X pos %.0f %.0f %.0f giro %.0f inclinacion %.0f ejes %+.0f %+.0f",
             camera, frame, Read32(frame + 0xA0u), s_fc.pos[0], s_fc.pos[1], s_fc.pos[2], s_fc.yaw * 57.29578f,
             s_fc.pitch * 57.29578f, s_fc.rightSign, s_fc.upSign);

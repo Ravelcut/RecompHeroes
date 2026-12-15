@@ -69,10 +69,11 @@
       "id": "vsync",
       "label": "V-Sync",
       "choices": [
-        { "label": "Off", "set": { "vsync": "false" } },
-        { "label": "On", "set": { "vsync": "true" } }
+        { "label": "On", "set": { "vsync": "on" } },
+        { "label": "Off (VRR)", "set": { "vsync": "off" } },
+        { "label": "Fast", "set": { "vsync": "fast" } }
       ],
-      "defaults": { "vsync": "false" }
+      "defaults": { "vsync": "fast" }
     },
     {
       "id": "language",

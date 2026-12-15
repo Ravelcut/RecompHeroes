@@ -214,7 +214,9 @@ void SkipIntroFrame(PPCContext& ctx, uint8_t* base) {
     g_buttons = 0;
     static const bool wanted = Wanted();  // decided at boot: turning the option on later does nothing
     const bool drive = !g_done && wanted;
-    if (!log && !drive)
+    // "Saltar logos": going back from the main menu to the title skips the logos again, not only at boot.
+    const bool relogos = !drive && wanted && !g_full;
+    if (!log && !drive && !relogos)
         return;
     static unsigned frame = 0;
     ++frame;
@@ -223,7 +225,12 @@ void SkipIntroFrame(PPCContext& ctx, uint8_t* base) {
         g_done = true;
         return;
     }
-    Track(frame, drive ? 8u : 30u);
+    Track(frame, drive || relogos ? 8u : 30u);
+    if (relogos && g_tasks[0].obj != 0 && Read32(g_tasks[0].obj + 0x28) == 5 && Read32(g_tasks[0].obj + 0x2C) == 5) {
+        Write32(g_tasks[0].obj + 0x2C, 6);
+        StartTitleTheme(ctx, base);
+        Log("skip_intro: logos skipped (back to the title)");
+    }
     if (drive) {
         if (g_tasks[2].obj != 0) {
             g_done = true;  // main menu

@@ -357,6 +357,11 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     auto [g3, s3] = integer(m.voice_volume);
     snd.opts.push_back({T("Voces"), T("Volumen de las voces de los personajes."), Kind::Slider, g3, s3, {}, 0, 100, 5});
   }
+  if (m.video_volume != nullptr) {
+    auto [g, s] = integer(m.video_volume);
+    snd.opts.push_back({T("Vídeos"), T("Volumen de los vídeos (su música y sus voces van juntas)."), Kind::Slider, g, s,
+                        {}, 0, 100, 5});
+  }
   cats.push_back(std::move(snd));
 
   if (m.language != nullptr) {
@@ -390,7 +395,7 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     add(fixes, m.nitpick_team_blast_gate, T("Arreglar Team Blast junto a transformadores"),
         T("En el juego original, si un Team Blast pasa por un transformador de formación, el juego se queda atascado: fondo negro y sin control. Esto lo corrige."));
     add(modifiers, m.full_speed_moveset, T("Movimientos completos de Amy y Espio"),
-        T("En el juego original, Amy no puede hacer el Triangle Jump, el Rocket Accel ni el Light Speed Dash, y Espio no puede hacer el Rocket Accel. Activado: los desbloquea. Desactivado: como el juego original."));
+        T("En el juego original, Amy no puede hacer el Triangle Jump, el Rocket Accel ni el Light Speed Dash, y Espio no puede hacer el Rocket Accel ni el Light Speed Dash. Activado: los desbloquea. Desactivado: como el juego original."));
     add(modifiers, m.pal60_speed, T("Velocidad PAL60 (120 %)"),
         T("Como la versión PAL europea en modo 60 Hz: las fases van un 20 % más rápidas y los menús mantienen la velocidad normal. Activado: se reproduce ese comportamiento. Desactivado: velocidad original."));
     add(better, m.two_player_60, T("2 jugadores a 60 FPS"),
@@ -412,7 +417,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     {  // Trucos (cheats.cpp): each key works only while its toggle is on
       add(cheats, m.cheat_f4, T("F4 para cámara libre"),
           T("En las fases, separa la cámara del personaje y la maneja el mando 1: stick izquierdo para moverla, stick "
-            "derecho para girarla, [L] / [R] para bajarla y subirla, [NORTH] lleva al líder hasta ella. F4 la "
+            "derecho para girarla, [L] / [R] para bajarla y subirla, [A] turbo, [NORTH] lleva al líder hasta ella. "
+            "Con la pausa puesta, el menú de pausa no responde: la cámara sigue libre con el juego parado. F4 la "
             "devuelve al personaje."));
       add(cheats, m.cheat_f12, T("F12 para Team Blast lleno"), T("Llena al momento la barra de Team Blast del jugador 1."));
       add(cheats, m.cheat_f5, T("F5 para victoria instantánea"), T("Da la fase por superada al momento, como al llegar a la meta."));
@@ -1267,10 +1273,7 @@ void skip_hold_frame(const AuroraRecompMenu& m, ImDrawList* dl, ImVec2 ds) {
   alpha = std::clamp(alpha + (held ? dt / 0.12f : -dt / 0.25f), 0.f, 1.f);
   if (held || alpha <= 0.f)
     shown = clamp01(g_skipProgress.load());  // fading out: the ring stays as it was
-  // Last device used (the open menu tracks it itself): its Back is the one shown.
-  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_ReservedForModCtrl; ++k)
-    if ((k < ImGuiKey_MouseLeft || k > ImGuiKey_MouseWheelY) && ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false))
-      g_pad = k >= ImGuiKey_GamepadStart && k <= ImGuiKey_GamepadRStickDown;
+  // Last device used: track_last_device (system keys such as F-keys or Alt do not switch to keys).
   if (alpha <= 0.f)
     return;
   const Layout L = make_layout(m, ds);
@@ -1554,15 +1557,7 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   const float dt = std::clamp(io.DeltaTime, 0.f, 0.1f);
-  // Last device used: its buttons are the ones shown.
-  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k) {
-    if (k >= ImGuiKey_MouseLeft && k <= ImGuiKey_MouseWheelY)
-      continue;
-    if (k >= ImGuiKey_ReservedForModCtrl)
-      break;
-    if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), false))
-      g_pad = k >= ImGuiKey_GamepadStart && k <= ImGuiKey_GamepadRStickDown;
-  }
+  // Last device used: its buttons are the ones shown (track_last_device, at the top of draw).
 
   std::vector<Category> cats = build(m);
   const int builtSub = g_otherSub;  // Otros section the rows were built for
