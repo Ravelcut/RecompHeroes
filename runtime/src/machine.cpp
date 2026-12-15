@@ -428,7 +428,8 @@ void ppc_interrupt_check(PPCContext& ctx, uint8_t*, uint32_t resume_pc) {
         g_dec_armed = false;
         DeliverException(ctx, 8, resume_pc);
     }
-    if (ExternalInterruptPending() || (g_dec_armed && TimebaseNow() >= g_dec_deadline)) {
+    if (ExternalInterruptPending() || (g_dec_armed && TimebaseNow() >= g_dec_deadline) ||
+        TimebaseNow() >= NextDeviceDeadline()) {
         RaiseIrq();
         return;
     }
