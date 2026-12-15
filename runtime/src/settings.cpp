@@ -89,6 +89,7 @@ struct AuroraRecompMenu {
     bool* cheat_f12;
     bool* cheat_f5;
     bool* cheat_f10;
+    bool* full_speed_moveset;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -227,6 +228,8 @@ const char kDefaultIni[] =
     "nitpick_team_blast_homing = false\n"
     "; nitpick_team_blast_gate: un Team Blast junto a un transformador ya no se queda atascado\n"
     "nitpick_team_blast_gate = false\n"
+    "; full_speed_moveset: Amy y Espio con todos los movimientos de velocidad\n"
+    "full_speed_moveset = false\n"
     "; menu_keep_bgm: musica en Opciones y Archivos de guardado, como en la version de PC\n"
     "menu_keep_bgm = false\n"
     "; cheat_f4 / _f12 / _f5 / _f10: trucos de teclado activos (camara libre, Team Blast lleno,\n"
@@ -444,6 +447,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.nitpick_team_blast_homing = ParseBool(it->second);
     if (auto it = kv.find("nitpick_team_blast_gate"); it != kv.end())
         s.nitpick_team_blast_gate = ParseBool(it->second);
+    if (auto it = kv.find("full_speed_moveset"); it != kv.end())
+        s.full_speed_moveset = ParseBool(it->second);
     if (auto it = kv.find("menu_keep_bgm"); it != kv.end())
         s.menu_keep_bgm = ParseBool(it->second);
     if (auto it = kv.find("pad_led"); it != kv.end())
@@ -565,6 +570,7 @@ void SettingsSave() {
         {"skip_ending_credits", s.skip_ending_credits ? "true" : "false"},
         {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
         {"nitpick_team_blast_gate", s.nitpick_team_blast_gate ? "true" : "false"},
+        {"full_speed_moveset", s.full_speed_moveset ? "true" : "false"},
         {"menu_keep_bgm", s.menu_keep_bgm ? "true" : "false"},
         {"cheat_f4", s.cheat_f4 ? "true" : "false"},
         {"cheat_f12", s.cheat_f12 ? "true" : "false"},
@@ -689,7 +695,8 @@ void SettingsApplyRenderer() {
                 &g_settings.hold_b_skip_cutscene, &g_settings.pause_modern, &g_settings.skip_ending_credits,
                 &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm,
                 &g_settings.nitpick_team_blast_gate,
-                &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10};
+                &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10,
+                &g_settings.full_speed_moveset};
         aurora_set_recomp_menu(&menu);
         aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);

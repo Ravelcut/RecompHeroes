@@ -1,4 +1,4 @@
-﻿#include "emitter.hpp"
+#include "emitter.hpp"
 
 #include <cstdarg>
 #include <cstdio>
@@ -801,10 +801,24 @@ std::string Emitter::EmitFunction(const Function& f) {
         dol_.Read32(pc, &raw);
         if (f.labels.count(pc))
             o += Fmt("loc_%08X:\n", pc);
+        int patch = -1;
+        for (size_t i = 0; i < config_.patches.size(); ++i)
+            if (config_.patches[i].first == pc)
+                patch = int(i);
+        if (patch >= 0) {
+            o += Fmt("\tif (g_ppc_patch_on[%d]) {\n", patch);
+            if (!EmitInstruction(f, pc, config_.patches[size_t(patch)].second, o)) {
+                ++unhandled_;
+                Emit(o, "ppc_illegal(ctx, base, 0x%Xu, 0x%08Xu); return;", pc, config_.patches[size_t(patch)].second);
+            }
+            o += "\t} else {\n";
+        }
         if (!EmitInstruction(f, pc, raw, o)) {
             ++unhandled_;
             Emit(o, "ppc_illegal(ctx, base, 0x%Xu, 0x%08Xu); return;", pc, raw);
         }
+        if (patch >= 0)
+            o += "\t}\n";
         // Unconditional transfers that never fall through.
         const uint32_t op = OPCD(raw);
         const bool uncond_b = op == 18 && !(raw & 1);

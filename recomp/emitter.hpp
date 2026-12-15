@@ -14,6 +14,10 @@ struct RecompConfig {
     std::set<std::string> hooks;  // hook_<name>(ctx, base) runs before the original body
     std::set<std::string> wraps;  // wrap_<name>(ctx, base) replaces the entry; original body is <sub>_orig
     std::vector<std::string> rels;  // relocatable modules (files/<name>.rel) to recompile
+    // [patch] "ADDR WORD": the instruction at ADDR runs as WORD while g_ppc_patch_on[i] is set at
+    // run time (i = the line's order), as the original otherwise. A patched branch must target a
+    // label the function already has.
+    std::vector<std::pair<uint32_t, uint32_t>> patches;
 };
 
 std::string FuncName(uint32_t address);

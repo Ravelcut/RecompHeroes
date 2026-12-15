@@ -297,6 +297,7 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     g_present_count++;
     sh::TeamBlastGateFrame();
     sh::CheatsFrame(ctx);
+    sh::MovesetFrame();
     if (dol_platform_available()) {
         dol_platform_present();
         if (!dol_aurora_gx_threaded())  // threaded: runs on the render thread at present

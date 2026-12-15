@@ -94,6 +94,7 @@ void CheatsFrame(PPCContext& ctx);  // cheats.cpp: per game frame, Otros > Truco
 bool CheatFreecamPad(uint16_t buttons, int sx, int sy, int cx, int cy, int tl, int tr);  // F4: true = the camera takes the pad
 void CheatFreecamApply(PPCContext& ctx, uint32_t camera);  // F4: the main camera's frame, before its update
 extern bool g_cheat_hide_ui;  // F10: the game's 2D and FPS counter hidden
+void MovesetFrame();  // moveset.cpp: per game frame, full_speed_moveset
 void TeamBlastGateFrame();      // team_blast_homing.cpp: per game frame, nitpick_team_blast_gate
 void TeamBlastHomingUnlinked();  // team_blast_homing.cpp: a REL unlinked (stage gone: forget the capsules)
 void DevicesInit();
@@ -196,6 +197,7 @@ struct Settings {
     bool pause_modern = false;          // pause menu: A chooses, START / Back close it
     bool skip_ending_credits = false;   // START skips the ending videos and credits
     bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
+    bool full_speed_moveset = false;  // Amy and Espio get the full Speed moveset (issue #25)
     bool nitpick_team_blast_gate = false;    // formation gates do nothing during a Team Blast (no softlock)
     bool menu_keep_bgm = false;  // music in Options and Save Files, as the PC release (menu_bgm.cpp)
     bool cheat_f4 = false, cheat_f12 = false, cheat_f5 = false, cheat_f10 = false;  // Otros > Trucos: F-key cheats on
