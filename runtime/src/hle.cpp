@@ -1,5 +1,6 @@
 // Native replacements (hle_*) and hooks (hook_*, run before the original body).
 #include "runtime.h"
+#include "anim_retarget.h"
 #include "platform.h"
 
 extern "C" {
@@ -284,6 +285,7 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
             }
         }
     }
+#ifdef SH_DEBUG_TOOLS  // test aid (debugHeroes)
     // Test aid: SH_FULL_BLAST=1 refills the Team Blast gauge (float at 0x80303D94; collecting a
     // ring adds 1.0) once it has stayed empty for 5 s, so runs can capture the gauge-full HUD and
     // its Z prompt without touching the gauge while a Team Blast drains it.
@@ -294,6 +296,7 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
         if (s_empty >= 300)
             ppc_st32(base, 0x80303D94u, 0x42C80000u), s_empty = 0;  // 100.0
     }
+#endif
     g_present_count++;
     sh::TeamBlastGateFrame();
     sh::CheatsFrame(ctx);
@@ -718,4 +721,132 @@ PPC_EXTERN_FUNC(sub_8019CAA4_orig);
 void wrap_fn_8019CAA4(PPCContext& ctx, uint8_t* base) {
     sh::CheatFreecamApply(ctx, uint32_t(ctx.r[3]));
     sub_8019CAA4_orig(ctx, base);
+}
+
+namespace {
+// Amy can slide along an oblique landing with both contact records empty.
+// Keep only the actual polygon selected by the original launch ray, never a guest pointer to it.
+struct AmyLanding {
+    uint32_t player, attr, normal[3], tick;
+    double x, y, z, nx, nz, gap;
+};
+thread_local AmyLanding landings[8]{};
+
+double WallFloat(uint32_t p) { return ppc_f32_to_f64(Read32(p)); }
+
+AmyLanding* LandingFor(uint32_t pl) {
+    if (!MovesetEnabled() || !IsGuestRam(pl, 0xA50) || ppc_ld8(g_base, pl + 0x761) != 6)
+        return nullptr;
+    const unsigned slot = ppc_ld8(g_base, pl + 0x760);
+    return slot < 8 ? &landings[slot] : nullptr;
+}
+
+void RememberLanding(uint32_t pl, uint32_t poly, uint32_t out) {
+    auto* a = LandingFor(pl);
+    if (!a)
+        return;
+    *a = {};
+    if (!IsGuestRam(poly, 0x1C) || !IsGuestRam(out, 12))
+        return;
+    const uint32_t attr = Read32(poly + 0x18);
+    if ((attr & 0x8C002u) != 0x80000u || !(std::abs(WallFloat(poly + 0x10)) < 0.008726))
+        return;
+    const double nx = WallFloat(poly + 12), nz = WallFloat(poly + 20);
+    const double x = WallFloat(out), y = WallFloat(out + 4), z = WallFloat(out + 8);
+    const double dx = WallFloat(pl + 0x708) - x, dz = WallFloat(pl + 0x710) - z;
+    const double gap = dx*nx + dz*nz;
+    // Leave straight jumps and grazing rays entirely to the game.
+    if (!(gap > 10 && std::abs(dx*nz - dz*nx) > 0.5*gap && std::abs(nx*nx + nz*nz - 1) < 0.01))
+        return;
+    *a = {pl, attr, {Read32(poly + 12), Read32(poly + 16), Read32(poly + 20)}, 0, x, y, z, nx, nz, gap};
+}
+
+bool RecoverLanding(uint32_t pl) {
+    auto* a = LandingFor(pl);
+    if (!a || a->player != pl || Read16(pl + 0x6F0) != 0x45)
+        return false;
+    const unsigned tick = Read16(pl + 0xA4A);
+    const double dx = WallFloat(pl + 0x708) - a->x, dz = WallFloat(pl + 0x710) - a->z;
+    const double gap = dx*a->nx + dz*a->nz;
+    const bool stopped = a->tick + 1 == tick && std::abs(a->gap - gap) < 0.05;
+    a->tick = tick;
+    a->gap = gap;
+    // Stay inside the observed contact envelope, within one unit of the ray hit
+    // along the wall. Never override even a rejected contact (corners/obstacles).
+    if (!stopped || tick > 30 || !(gap > 0 && gap <= 10 && std::abs(dx*a->nz - dz*a->nx) <= 1 &&
+        std::abs(WallFloat(pl + 0x70C) - a->y) <= 1) || Read32(pl + 0x7F8) || Read32(pl + 0x800))
+        return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (Read32(pl + 0x7CC + i*4) || Read32(pl + 0x7E4 + i*4))
+            return false;
+    for (unsigned i = 0; i < 3; ++i)
+        Write32(pl + 0x7CC + i*4, a->normal[i]);
+    Write32(pl + 0x7F8, a->attr);
+    a->player = 0;
+    return true;
+}
+}  // namespace
+
+PPC_EXTERN_FUNC(sub_80056440_orig);
+void wrap_DetectLineCollisionWithPolygons__6OCTREEFPC5RwV3dPC5RwV3dP5RwV3dPFP8POLYDATA_i(PPCContext& ctx, uint8_t* base) {
+    if (uint32_t(ctx.lr) != 0x8007D5CCu) {
+        sub_80056440_orig(ctx, base);
+        return;
+    }
+    // fn_8007D394 holds the player in r29 across the octree call.
+    const uint32_t pl = uint32_t(ctx.r[29]), out = uint32_t(ctx.r[6]);
+    sub_80056440_orig(ctx, base);
+    const uint32_t poly = uint32_t(ctx.r[3]);
+    RememberLanding(pl, poly, out);
+}
+
+PPC_EXTERN_FUNC(sub_80044FA4_orig);
+void wrap_fn_80044FA4(PPCContext& ctx, uint8_t* base) {
+    if (uint32_t(ctx.lr) != 0x80083C3Cu) {
+        sub_80044FA4_orig(ctx, base);
+        return;
+    }
+    const uint32_t pl = uint32_t(ctx.r[3]);
+    const bool recovered = RecoverLanding(pl);
+    sub_80044FA4_orig(ctx, base);  // the game still checks height, flags, angle and material
+    if (recovered && !uint32_t(ctx.r[3])) {
+        for (unsigned i = 0; i < 3; ++i)
+            Write32(pl + 0x7CC + i*4, 0);
+        Write32(pl + 0x7F8, 0);
+    }
+}
+
+// Amy wall pose (Others > Modifiers, anim_retarget.cpp) after the original animation archive load.
+PPC_EXTERN_FUNC(sub_8003F3D8_orig);
+void wrap_fn_8003F3D8(PPCContext& ctx, uint8_t* base) {
+    const uint32_t player = uint32_t(ctx.r[3]);
+    sub_8003F3D8_orig(ctx, base);
+    sh::anim::AmyLoaded(ctx, player);
+}
+
+// Let an in-progress action finish with its current clip. New requests use the
+// same game-thread snapshot as the movement patches, without flushing the cache.
+PPC_EXTERN_FUNC(sub_8007D750_orig);
+void wrap_fn_8007D750(PPCContext& ctx, uint8_t* base) {
+    const uint32_t player = uint32_t(ctx.r[3]);
+    sub_8007D750_orig(ctx, base);
+    sh::anim::WallRequested(player);
+}
+
+PPC_EXTERN_FUNC(sub_8007DFA8_orig);
+void wrap_fn_8007DFA8(PPCContext& ctx, uint8_t* base) {
+    const uint32_t player = uint32_t(ctx.r[3]);
+    sub_8007DFA8_orig(ctx, base);
+    if (!sh::MovesetEnabled())
+        return;
+    const unsigned id = ppc_ld8(base, player + 0x761u);
+    if ((id == 6 || id == 9) && Read16(player + 0x8AEu) == 0x5A)
+        Write16(player + 0x8AEu, 0x45);  // native fw_jump, with its own existing cache entry
+}
+
+// Animation table release (r3 = player): give Amy's wall clip back first.
+PPC_EXTERN_FUNC(sub_8003F308_orig);
+void wrap_fn_8003F308(PPCContext& ctx, uint8_t* base) {
+    sh::anim::AmyRelease(ctx, uint32_t(ctx.r[3]));
+    sub_8003F308_orig(ctx, base);
 }

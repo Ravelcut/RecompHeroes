@@ -94,6 +94,7 @@ void CheatsFrame(PPCContext& ctx);  // cheats.cpp: per game frame, Otros > Truco
 bool CheatFreecamPad(uint16_t buttons, int sx, int sy, int cx, int cy, int tl, int tr);  // F4: true = the camera takes the pad
 void CheatFreecamApply(PPCContext& ctx, uint32_t camera);  // F4: the main camera's frame, before its update
 extern bool g_cheat_hide_ui;  // F10: the game's 2D and FPS counter hidden
+bool MovesetEnabled();  // moveset.cpp: the option as applied this game frame
 void MovesetFrame();  // moveset.cpp: per game frame, full_speed_moveset
 void Pal60ModeFrame();  // hle.cpp: per game frame, PAL EUR MODESWITCH +0x11 (pal60_speed)
 void TeamBlastGateFrame();      // team_blast_homing.cpp: per game frame, nitpick_team_blast_gate
@@ -126,7 +127,8 @@ void DvdPerfTake(uint32_t* reads, double* ms);
 // ---- dsp.cpp ----
 void DspInit();
 constexpr uint32_t kAramHostBase = 0x01000000u;  // host-only ARAM above the real 16 MB
-constexpr uint32_t kAramHostSize = 0x00200000u;
+constexpr uint32_t kWallAramSize = 0x8000u;  // dedicated tail for Amy's wall clip (anim_retarget.cpp)
+constexpr uint32_t kAramHostSize = 0x00200000u + kWallAramSize;
 uint8_t* AramPtr(uint32_t addr, uint32_t len);
 uint16_t DspRead16(uint32_t offset);
 void DspWrite16(uint32_t offset, uint16_t value);
@@ -172,6 +174,7 @@ struct Settings {
     int music_volume = 100;
     int sfx_volume = 100;
     int voice_volume = 100;
+    int video_volume = 100;  // videos (music and voices in one track)
     // Text
     int language = 0;             // 0 en, 1 de, 2 fr, 3 es, 4 it
     bool hd_font = false;         // texts redrawn in HD (Nunito)

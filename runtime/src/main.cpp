@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include "bytes.h"
 #include "runtime.h"
+#include "anim_retarget.h"
 
 #include "ppc_config.h"
 
@@ -943,6 +944,7 @@ static int RunGameImpl() {
     ImportDolphinSaves(card_path, !custom_card);
     SetMemoryCardPath(card_path);
     DevicesInit();
+    sh::anim::PrepareWall();  // after DspInit, before the game thread starts
     Log("booting %08X", PPC_CONFIG_ENTRY);
     // Threaded GX (default): the game runs on its own thread and only queues GX FIFO bytes;
     // this thread (window/WebGPU owner) parses, renders and presents in parallel.

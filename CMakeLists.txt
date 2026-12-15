@@ -157,6 +157,7 @@ if(SH_PPC_DIR AND EXISTS "${SH_PPC_DIR}/ppc_config.h" AND EXISTS "${CMAKE_CURREN
         runtime/src/team_blast_homing.cpp
         runtime/src/cheats.cpp
         runtime/src/moveset.cpp
+        runtime/src/anim_retarget.cpp
         runtime/src/stage_language.cpp
         runtime/src/menu_bgm.cpp
         runtime/src/maestro_card.cpp
