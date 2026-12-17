@@ -54,7 +54,7 @@ extern "C" struct AuroraRecompMenu {
   bool* hold_b_skip_cutscene;  // Otros: holding Back skips in-stage cutscenes (cutscene_skip.cpp)
   bool* pause_modern;          // Otros: pause menu, A chooses, START / Back close it (pause_options.cpp)
   bool* skip_ending_credits;   // Otros: START skips the ending videos and credits
-  bool* nitpick_team_blast_homing;  // Otros: Homing Attack can target Team Blast capsules
+  bool* nitpick_capsule_homing;  // Otros: Homing Attack can target all grounded capsules and Team Blast balloons
   bool* menu_keep_bgm;  // Otros: music in Options and Save Files, as the PC release (runtime menu_bgm.cpp)
   bool* nitpick_team_blast_gate;  // Otros: formation gates do nothing during a Team Blast (no softlock)
   bool* cheat_f4;   // Otros > Trucos (debugHeroes): F4 free camera

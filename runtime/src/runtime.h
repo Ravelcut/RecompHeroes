@@ -89,7 +89,7 @@ void MemoryCardFlush();  // write pending card changes now (exit)
 bool MenuEastIsBackForPort(uint32_t port);  // button_icons.cpp: menu_east_back on and an Xbox/PS pad: B/Circle = Back in menus
 uint16_t HostPadButtons(uint32_t port = 0);  // devices.cpp: the pad's own buttons (before runtime injection)
 void CutsceneSkipFrame(PPCContext& ctx, uint8_t* base);  // cutscene_skip.cpp: every frame
-void ApplyTeamBlastHoming();    // team_blast_homing.cpp: nitpick_team_blast_homing on the live capsules
+void ApplyCapsuleHoming();    // team_blast_homing.cpp: nitpick_capsule_homing on grounded/Team Blast capsules
 void CheatsFrame(PPCContext& ctx);  // cheats.cpp: per game frame, Otros > Trucos (F4 F12 F5 F10)
 bool CheatFreecamPad(uint16_t buttons, int sx, int sy, int cx, int cy, int tl, int tr);  // F4: true = the camera takes the pad
 void CheatFreecamApply(PPCContext& ctx, uint32_t camera);  // F4: the main camera's frame, before its update
@@ -98,7 +98,7 @@ bool MovesetEnabled();  // moveset.cpp: the option as applied this game frame
 void MovesetFrame();  // moveset.cpp: per game frame, full_speed_moveset
 void Pal60ModeFrame();  // hle.cpp: per game frame, PAL EUR MODESWITCH +0x11 (pal60_speed)
 void TeamBlastGateFrame();      // team_blast_homing.cpp: per game frame, nitpick_team_blast_gate
-void TeamBlastHomingUnlinked();  // team_blast_homing.cpp: a REL unlinked (stage gone: forget the capsules)
+void CapsuleHomingUnlinked();  // team_blast_homing.cpp: a REL unlinked (stage gone: forget the capsules)
 void DevicesInit();
 void DevicesUpdate(uint64_t now_tb);  // fire due timed events
 bool ExternalInterruptPending();
@@ -201,7 +201,7 @@ struct Settings {
     bool hold_b_skip_cutscene = false;  // holding Back skips in-stage cutscenes (cutscene_skip.cpp)
     bool pause_modern = false;          // pause menu: A chooses, START / Back close it
     bool skip_ending_credits = false;   // START skips the ending videos and credits
-    bool nitpick_team_blast_homing = false;  // Speed characters can homing-attack Team Blast capsules
+    bool nitpick_capsule_homing = false;  // Homing Attack can target all grounded capsules and Team Blast balloons
     bool full_speed_moveset = false;  // Amy and Espio get the full Speed moveset (issue #25)
     int rumble_strength = 100;  // controller rumble, percent (0 = off)
     bool pal60_speed = false;  // PAL EUR 60 Hz behaviour: gameplay 120 %, menus normal (issue #22)

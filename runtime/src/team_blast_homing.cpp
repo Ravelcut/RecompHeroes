@@ -1,5 +1,5 @@
-// Team Blast capsules as Homing Attack targets ("Otros", off = the original game). From PR #14 (Ravelcut).
-// Wraps (config/recomp.ini): Init__7C_COLLIFP8CCL_INFOiUc, fn_8003BF04.
+// Grounded capsules (all TObjItembox with HOMING : OFF) and Team Blast capsules as Homing Attack targets
+// ("Otros", off = the original game). Wraps (config/recomp.ini): Init__7C_COLLIFP8CCL_INFOiUc, fn_8003BF04.
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
@@ -15,27 +15,29 @@ using sh::g_base;
 //   Init__7C_COLLIFP8CCL_INFOiUc with a unique sphere CCL_INFO (kind=0, form=0, push=0xFF,
 //   damage=0xE0, attr=0x00008000, center=(0,0,0), a=12.0f) and list id=4, count=1, without setting
 //   homing-target flag 0x40 on colli+0x8. Team Blast balloons have item index 7 at this+0xB8
-//   (colli+0x88).
+//   (colli+0x88). Only item index 7 balloons are targeted (regular item balloons are untouched).
 // - Grounded item boxes (TObjItembox) initialise C_COLLI via fn_8003BF04 (id=5, count=1) with a
 //   unique CCL_INFO (kind=21, form=0, push=0xFF, damage=0xE0, attr=0x00000000, center=(0,9,0),
 //   a=8.0f). Their SETDATA_PARAM[1] (this+0xEC / colli+0xBC) suppresses flag 0x40 when non-zero
 //   (HOMING : OFF), while ItemboxPlayer still clears 0x40 when enclosed in a cage/wall collider.
-// nitpick_team_blast_homing sets the flag on both (and clears HOMING : OFF); turning it off restores them.
+// nitpick_capsule_homing sets the flag on Team Blast balloons and clears HOMING : OFF on all
+// grounded item boxes (while still respecting enclosed cages/walls); turning it off restores them.
 namespace {
 constexpr uint8_t kTeamBlastItemId = 7u;
 constexpr uint32_t kColliFlags = 0x8u;      // C_COLLI flags (u16)
 constexpr uint16_t kHomingTarget = 0x40u;   // flag: Homing Attack target
 constexpr uint32_t kColliHomingOff = 0xBCu;  // item box: SETDATA_PARAM[1] copy (HOMING : OFF when non-zero)
 
-struct TeamBlastItembox {
+struct GroundedItembox {
     uint32_t colli;
     uint32_t param_ea;
+    uint8_t item_id;
     uint8_t homing_off;  // the box's own SETDATA_PARAM[1] (non-zero, else it is not tracked)
 };
 
 std::mutex g_tb_mutex;
 std::vector<uint32_t> g_tb_balloon_collis;
-std::vector<TeamBlastItembox> g_tb_itemboxes;
+std::vector<GroundedItembox> g_itemboxes;
 
 bool IsValidGuestPtr(uint32_t ea, uint32_t size) {
     return ea >= 0x80000000u && ea < 0x81800000u && sh::GuestPtr(ea, size) != nullptr;
@@ -75,7 +77,7 @@ bool IsItemboxInfo(uint8_t* base, uint32_t info) {
            ppc_ld32(base, info + 0x10u) == 0u && ppc_ld32(base, info + 0x14u) == 0x41000000u;
 }
 
-bool IsLiveTeamBlastItembox(uint8_t* base, uint32_t colli, uint32_t param_ea) {
+bool IsLiveGroundedItembox(uint8_t* base, uint32_t colli, uint32_t param_ea, uint8_t item_id) {
     if (colli < 0x80000030u || !IsValidGuestPtr(colli - 0x30u, 0xF0u))
         return false;
     if (ppc_ld16(base, colli + 0x0u) != 5u || ppc_ld16(base, colli + 0xAu) != 1u)
@@ -83,7 +85,7 @@ bool IsLiveTeamBlastItembox(uint8_t* base, uint32_t colli, uint32_t param_ea) {
     const uint32_t info = ppc_ld32(base, colli + 0x10u);
     if (!IsValidGuestPtr(info, 0x30u) || !IsItemboxInfo(base, info))
         return false;
-    if (ppc_ld8(base, colli + 0x88u) != kTeamBlastItemId)
+    if (ppc_ld8(base, colli + 0x88u) != item_id)
         return false;
     const uint32_t setdata = ppc_ld32(base, colli - 0x8u);
     return IsValidGuestPtr(setdata, 0x30u) && ppc_ld32(base, setdata + 0x2Cu) == param_ea;
@@ -104,7 +106,7 @@ void wrap_Init__7C_COLLIFP8CCL_INFOiUc(PPCContext& ctx, uint8_t* base) {
             if (std::find(g_tb_balloon_collis.begin(), g_tb_balloon_collis.end(), colli) == g_tb_balloon_collis.end())
                 g_tb_balloon_collis.push_back(colli);
         }
-        if (sh::g_settings.nitpick_team_blast_homing)
+        if (sh::g_settings.nitpick_capsule_homing)
             ppc_st16(base, colli + kColliFlags, uint16_t(ppc_ld16(base, colli + kColliFlags) | kHomingTarget));
     }
 }
@@ -116,35 +118,37 @@ void wrap_fn_8003BF04(PPCContext& ctx, uint8_t* base) {
     const uint32_t count = ctx.r[5];
     const uint32_t id = ctx.r[6];
     uint32_t param_ea = 0u;
-    bool is_tb_box = false;
+    uint8_t item_id = 0u;
+    bool is_itembox = false;
     if (id == 5u && count == 1u && colli >= 0x80000030u && IsValidGuestPtr(colli - 0x30u, 0xF0u) &&
-        IsValidGuestPtr(ccl_info, 0x30u) && IsItemboxInfo(base, ccl_info) &&
-        ppc_ld8(base, colli + 0x88u) == kTeamBlastItemId) {
+        IsValidGuestPtr(ccl_info, 0x30u) && IsItemboxInfo(base, ccl_info)) {
+        item_id = ppc_ld8(base, colli + 0x88u);
         const uint32_t setdata = ppc_ld32(base, colli - 0x8u);
         if (IsValidGuestPtr(setdata, 0x30u)) {
             param_ea = ppc_ld32(base, setdata + 0x2Cu);
-            if (IsValidGuestPtr(param_ea, 2u) && ppc_ld8(base, param_ea + 0u) == kTeamBlastItemId)
-                is_tb_box = true;
+            if (IsValidGuestPtr(param_ea, 2u) && ppc_ld8(base, param_ea + 0u) == item_id)
+                is_itembox = true;
         }
     }
     sub_8003BF04_orig(ctx, base);
-    if (is_tb_box && ctx.r[3] != 0xFFFFFFFFu) {
+    if (is_itembox && ctx.r[3] != 0xFFFFFFFFu) {
         uint8_t homing_off = 0u;
         {
             std::lock_guard<std::mutex> lock(g_tb_mutex);
-            auto it = std::find_if(g_tb_itemboxes.begin(), g_tb_itemboxes.end(),
-                                   [param_ea](const TeamBlastItembox& e) { return e.param_ea == param_ea; });
-            if (it != g_tb_itemboxes.end()) {
+            auto it = std::find_if(g_itemboxes.begin(), g_itemboxes.end(),
+                                   [param_ea](const GroundedItembox& e) { return e.param_ea == param_ea; });
+            if (it != g_itemboxes.end()) {
                 it->colli = colli;
+                it->item_id = item_id;
                 homing_off = it->homing_off;
             } else {
                 homing_off = ppc_ld8(base, param_ea + 1u);
                 if (homing_off != 0u)
-                    g_tb_itemboxes.push_back({colli, param_ea, homing_off});
+                    g_itemboxes.push_back({colli, param_ea, item_id, homing_off});
             }
         }
         if (homing_off != 0u) {
-            if (sh::g_settings.nitpick_team_blast_homing) {
+            if (sh::g_settings.nitpick_capsule_homing) {
                 ppc_st8(base, param_ea + 1u, 0u);
                 ppc_st32(base, colli + kColliHomingOff, 0u);
             } else {
@@ -160,16 +164,16 @@ namespace {
 void ForgetAll() {
     std::lock_guard<std::mutex> lock(g_tb_mutex);
     g_tb_balloon_collis.clear();
-    g_tb_itemboxes.clear();
+    g_itemboxes.clear();
 }
 }  // namespace
 
-void sh::ApplyTeamBlastHoming() {
+void sh::ApplyCapsuleHoming() {
     if (!sh::StageLoaded()) {
         ForgetAll();
         return;
     }
-    const bool on = sh::g_settings.nitpick_team_blast_homing;
+    const bool on = sh::g_settings.nitpick_capsule_homing;
     std::lock_guard<std::mutex> lock(g_tb_mutex);
     for (size_t i = 0; i < g_tb_balloon_collis.size();) {
         const uint32_t colli = g_tb_balloon_collis[i];
@@ -182,15 +186,15 @@ void sh::ApplyTeamBlastHoming() {
         ppc_st16(g_base, colli + kColliFlags, uint16_t(on ? (flags | kHomingTarget) : (flags & ~kHomingTarget)));
         ++i;
     }
-    for (size_t i = 0; i < g_tb_itemboxes.size();) {
-        TeamBlastItembox& entry = g_tb_itemboxes[i];
-        if (!IsValidGuestPtr(entry.param_ea, 2u) || ppc_ld8(g_base, entry.param_ea + 0u) != kTeamBlastItemId) {
-            g_tb_itemboxes[i] = g_tb_itemboxes.back();
-            g_tb_itemboxes.pop_back();
+    for (size_t i = 0; i < g_itemboxes.size();) {
+        GroundedItembox& entry = g_itemboxes[i];
+        if (!IsValidGuestPtr(entry.param_ea, 2u) || ppc_ld8(g_base, entry.param_ea + 0u) != entry.item_id) {
+            g_itemboxes[i] = g_itemboxes.back();
+            g_itemboxes.pop_back();
             continue;
         }
         ppc_st8(g_base, entry.param_ea + 1u, on ? 0u : entry.homing_off);
-        if (entry.colli != 0u && IsLiveTeamBlastItembox(g_base, entry.colli, entry.param_ea)) {
+        if (entry.colli != 0u && IsLiveGroundedItembox(g_base, entry.colli, entry.param_ea, entry.item_id)) {
             ppc_st32(g_base, entry.colli + kColliHomingOff, on ? 0u : uint32_t(int32_t(int8_t(entry.homing_off))));
             if (!on) {
                 const uint16_t flags = ppc_ld16(g_base, entry.colli + kColliFlags);
@@ -203,7 +207,7 @@ void sh::ApplyTeamBlastHoming() {
     }
 }
 
-void sh::TeamBlastHomingUnlinked() {
+void sh::CapsuleHomingUnlinked() {
     if (!sh::StageLoaded())
         ForgetAll();
 }

@@ -84,7 +84,7 @@ struct AuroraRecompMenu {
     bool* hold_b_skip_cutscene;
     bool* pause_modern;
     bool* skip_ending_credits;
-    bool* nitpick_team_blast_homing;
+    bool* nitpick_capsule_homing;
     bool* menu_keep_bgm;
     bool* nitpick_team_blast_gate;
     bool* cheat_f4;
@@ -234,8 +234,8 @@ const char kDefaultIni[] =
     "hold_b_skip = false\n"
     "; skip_ending_credits: START salta los videos finales y los creditos\n"
     "skip_ending_credits = false\n"
-    "; nitpick_team_blast_homing: el Homing Attack puede fijar las capsulas de Team Blast\n"
-    "nitpick_team_blast_homing = false\n"
+    "; nitpick_capsule_homing: el Homing Attack puede fijar todas las capsulas del suelo y las de Team Blast\n"
+    "nitpick_capsule_homing = false\n"
     "; nitpick_team_blast_gate: un Team Blast junto a un transformador ya no se queda atascado\n"
     "nitpick_team_blast_gate = false\n"
     "; full_speed_moveset: Amy y Espio con todos los movimientos de velocidad\n"
@@ -465,8 +465,10 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.pause_modern = ParseBool(it->second);
     if (auto it = kv.find("skip_ending_credits"); it != kv.end())
         s.skip_ending_credits = ParseBool(it->second);
-    if (auto it = kv.find("nitpick_team_blast_homing"); it != kv.end())
-        s.nitpick_team_blast_homing = ParseBool(it->second);
+    if (auto it = kv.find("nitpick_capsule_homing"); it != kv.end())
+        s.nitpick_capsule_homing = ParseBool(it->second);
+    else if (auto it_old = kv.find("nitpick_team_blast_homing"); it_old != kv.end())
+        s.nitpick_capsule_homing = ParseBool(it_old->second);
     if (auto it = kv.find("nitpick_team_blast_gate"); it != kv.end())
         s.nitpick_team_blast_gate = ParseBool(it->second);
     if (auto it = kv.find("full_speed_moveset"); it != kv.end())
@@ -611,7 +613,7 @@ void SettingsSave() {
         {"hold_b_skip", s.hold_b_skip_cutscene ? "true" : "false"},
         {"pause_modern", s.pause_modern ? "true" : "false"},
         {"skip_ending_credits", s.skip_ending_credits ? "true" : "false"},
-        {"nitpick_team_blast_homing", s.nitpick_team_blast_homing ? "true" : "false"},
+        {"nitpick_capsule_homing", s.nitpick_capsule_homing ? "true" : "false"},
         {"nitpick_team_blast_gate", s.nitpick_team_blast_gate ? "true" : "false"},
         {"full_speed_moveset", s.full_speed_moveset ? "true" : "false"},
         {"pal60_speed", s.pal60_speed ? "true" : "false"},
@@ -710,7 +712,7 @@ void SettingsApplyRenderer() {
     gxruntime::gxcore::g_texgen_normal_source = g_settings.model_shine;
     ApplyHudMode();
     ApplyRingLod();
-    ApplyTeamBlastHoming();
+    ApplyCapsuleHoming();
     ButtonIconsUpdate();
     gxruntime::gxcore::g_texture_smooth = g_settings.texture_smooth;
     gxruntime::gxcore::g_movie_pillarbox = g_settings.pillarbox_2d;
@@ -743,7 +745,7 @@ void SettingsApplyRenderer() {
                 &g_settings.deadzone_right, &g_settings.invert_camera_x, &g_settings.invert_camera_y,
                 &g_settings.main_menu_exit, &g_settings.menu_east_back,
                 &g_settings.hold_b_skip_cutscene, &g_settings.pause_modern, &g_settings.skip_ending_credits,
-                &g_settings.nitpick_team_blast_homing, &g_settings.menu_keep_bgm,
+                &g_settings.nitpick_capsule_homing, &g_settings.menu_keep_bgm,
                 &g_settings.nitpick_team_blast_gate,
                 &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10,
                 &g_settings.full_speed_moveset, &g_settings.pal60_speed, &g_settings.rumble_strength,

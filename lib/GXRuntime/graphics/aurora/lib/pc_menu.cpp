@@ -403,8 +403,8 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
         T("En el hardware original, Rouge presenta transparencias en los párpados y las alas durante unos fotogramas al cambiar a Team Dark en la selección de equipo del modo Desafío. Esto lo corrige."));
     add(better, m.nitpick_ring_lod, T("Anillos lejanos detallados"),
         T("A partir de cierta distancia, el juego original cambia los anillos por un modelo de pocos polígonos por rendimiento, que a resolución alta se ve plano y con aristas. Activado: todos los anillos usan el modelo completo, estén cerca o lejos. Desactivado: como el juego original."));
-    add(fixes, m.nitpick_team_blast_homing, T("Homing Attack en ciertas cápsulas"),
-        T("En el juego original, el Homing Attack no fija algunas cápsulas concretas."));
+    add(fixes, m.nitpick_capsule_homing, T("Homing Attack en todas las cápsulas"),
+        T("En el juego original, algunas cápsulas del suelo y las de Team Blast no se pueden fijar con el Homing Attack. Activado: permite fijarlas (sin afectar a los globos normales ni a las cápsulas encerradas)."));
     add(fixes, m.nitpick_team_blast_gate, T("Arreglar Team Blast junto a transformadores"),
         T("En el juego original, si un Team Blast pasa por un transformador de formación, el juego se queda atascado: fondo negro y sin control. Esto lo corrige."));
     add(modifiers, m.full_speed_moveset, T("Movimientos completos de Amy y Espio"),

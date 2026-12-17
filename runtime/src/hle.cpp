@@ -607,7 +607,7 @@ void RelUnlinked(uint32_t header);
 void hook_OSLink(PPCContext& ctx, uint8_t*) { sh::RelLinked(ctx.r[3], ctx.r[4]); }
 void hook_OSUnlink(PPCContext& ctx, uint8_t*) {
     sh::RelUnlinked(ctx.r[3]);
-    sh::TeamBlastHomingUnlinked();
+    sh::CapsuleHomingUnlinked();
 }
 
 
