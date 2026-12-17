@@ -99,6 +99,7 @@ struct AuroraRecompMenu {
     bool* cheat_flyinf;
     bool* cheat_spboost;
     bool* cheat_sptime;
+    bool* mute_unfocused;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -197,6 +198,8 @@ const char kDefaultIni[] =
     "sfx_volume = 100\n"
     "voice_volume = 100\n"
     "video_volume = 100\n"
+    "; mute_unfocused: silencia el audio cuando la ventana del juego pierde el foco (true / false)\n"
+    "mute_unfocused = false\n"
     "; language: idioma del juego: en, de, fr, es, it o auto (el de Windows)\n"
     "language = auto\n"
     "; buttons: iconos de botones: auto (segun el mando), gamecube, xbox o playstation\n"
@@ -499,6 +502,8 @@ void SettingsLoad(const std::filesystem::path& path) {
         s.voice_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
     if (auto it = kv.find("video_volume"); it != kv.end())
         s.video_volume = std::clamp(std::atoi(it->second.c_str()), 0, 100);
+    if (auto it = kv.find("mute_unfocused"); it != kv.end())
+        s.mute_unfocused = ParseBool(it->second);
     if (auto it = kv.find("vsync"); it != kv.end()) {  // true / false: the old switch, false being fast (mailbox)
         const std::string& v = it->second;
         s.vsync = v == "on" ? 0 : v == "off" ? 1 : v == "fast" ? 2 : ParseBool(v) ? 0 : 2;
@@ -593,6 +598,7 @@ void SettingsSave() {
         {"sfx_volume", std::to_string(s.sfx_volume)},
         {"voice_volume", std::to_string(s.voice_volume)},
         {"video_volume", std::to_string(s.video_volume)},
+        {"mute_unfocused", s.mute_unfocused ? "true" : "false"},
         {"language", kLanguageCodes[std::clamp(s.language, 0, 4)]},
         {"buttons", std::array<const char*, 4>{"auto", "gamecube", "xbox", "playstation"}[std::clamp(s.button_style, 0, 3)]},
         {"mods", s.mods ? "true" : "false"},
@@ -747,7 +753,8 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_blast_gate,
                 &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10,
                 &g_settings.full_speed_moveset, &g_settings.pal60_speed, &g_settings.rumble_strength,
-                &g_settings.cheat_rings999, &g_settings.cheat_moonjump, &g_settings.cheat_flyinf, &g_settings.cheat_spboost, &g_settings.cheat_sptime};
+                &g_settings.cheat_rings999, &g_settings.cheat_moonjump, &g_settings.cheat_flyinf, &g_settings.cheat_spboost, &g_settings.cheat_sptime,
+                &g_settings.mute_unfocused};
         aurora_set_recomp_menu(&menu);
         aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);

@@ -39,6 +39,7 @@ const AuroraEvent* poll_events();
 SDL_Window* get_sdl_window();
 SDL_Renderer* get_sdl_renderer();
 bool is_paused() noexcept;
+bool is_focused() noexcept;
 bool is_presentable() noexcept;
 void set_surface_ready(bool ready) noexcept;
 void set_title(const char* title);

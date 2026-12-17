@@ -48,6 +48,7 @@ bool g_frameBufferAspectFit = false;
 AuroraWindowSize g_windowSize;
 std::vector<AuroraEvent> g_events;
 std::atomic_bool g_backgrounded = false;
+std::atomic_bool g_focused = true;
 #if defined(SDL_PLATFORM_ANDROID)
 std::atomic_bool g_surfaceReady = false;
 #else
@@ -134,7 +135,31 @@ bool SDLCALL lifecycle_event_watch(void*, SDL_Event* event) {
   return true;
 }
 
+void sync_focused() noexcept {
+  if (g_window == nullptr) {
+    g_focused.store(true, std::memory_order_relaxed);
+    return;
+  }
+  const auto flags = SDL_GetWindowFlags(g_window);
+  if ((flags & SDL_WINDOW_HIDDEN) != 0u) {
+    g_focused.store(true, std::memory_order_relaxed);
+    return;
+  }
+  if (!g_gotFocus) {
+    g_gotFocus = (flags & SDL_WINDOW_INPUT_FOCUS) != 0u;
+    if (!g_gotFocus) {
+      g_focused.store(true, std::memory_order_relaxed);
+      return;
+    }
+  }
+  const bool focused = (flags & SDL_WINDOW_INPUT_FOCUS) != 0u &&
+                       (flags & SDL_WINDOW_MINIMIZED) == 0u &&
+                       !g_backgrounded.load(std::memory_order_relaxed);
+  g_focused.store(focused, std::memory_order_relaxed);
+}
+
 void sync_paused() {
+  sync_focused();
   const bool paused = is_paused();
   if (g_lastPaused == paused) {
     return;
@@ -261,6 +286,7 @@ const AuroraEvent* poll_events() {
       break;
     }
   }
+  sync_focused();
   g_events.push_back(AuroraEvent{
       .type = AURORA_NONE,
   });
@@ -473,6 +499,8 @@ bool is_paused() noexcept {
   }
   return g_config.pauseOnFocusLost && ((flags & SDL_WINDOW_INPUT_FOCUS) == 0u || (flags & SDL_WINDOW_MINIMIZED) != 0u);
 }
+
+bool is_focused() noexcept { return g_focused.load(std::memory_order_relaxed); }
 
 bool is_presentable() noexcept {
   return g_window != nullptr && !g_backgrounded.load(std::memory_order_acquire) &&

@@ -69,6 +69,7 @@ extern "C" struct AuroraRecompMenu {
   bool* cheat_flyinf;    // endless flight
   bool* cheat_spboost;   // endless boost in the special stages
   bool* cheat_sptime;    // the special stages' clock does not run
+  bool* mute_unfocused;  // Sonido: mute all game and video audio when the window loses focus
 };
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with

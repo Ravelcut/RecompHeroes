@@ -7,6 +7,7 @@
 
 extern "C" {
 #include "gxruntime/platform.h"
+bool aurora_window_focused();
 }
 
 #include <algorithm>
@@ -634,14 +635,24 @@ void AiStartBlock(uint64_t now) {
         if (const uint8_t* p = GuestPtr(g_ai_cur_addr, bytes)) {
             static std::vector<int16_t> pcm;
             pcm.resize(bytes / 2);
-            static const bool mute = std::getenv("SH_MUTE") != nullptr;  // automated test runs
-            const int32_t vol = mute ? 0 : g_settings.volume * 256 / 100;  // 8.8 fixed point
-            for (uint32_t i = 0; i + 3 < bytes; i += 4) {
+            static const bool env_mute = std::getenv("SH_MUTE") != nullptr;  // automated test runs
+            const bool unfocused_mute = g_settings.mute_unfocused && !aurora_window_focused();
+            const int32_t target_vol = (env_mute || unfocused_mute) ? 0 : g_settings.volume * 256 / 100;  // 8.8 fixed point
+            static int32_t s_prev_vol = -1;
+            if (s_prev_vol < 0)
+                s_prev_vol = target_vol;
+            const uint32_t frames = bytes / 4;
+            for (uint32_t f = 0; f < frames; ++f) {
+                const int32_t vol = (s_prev_vol == target_vol || frames == 0)
+                                        ? target_vol
+                                        : s_prev_vol + (target_vol - s_prev_vol) * int32_t(f + 1) / int32_t(frames);
+                const uint32_t i = f * 4;
                 const int16_t r = (int16_t)(p[i] << 8 | p[i + 1]);
                 const int16_t l = (int16_t)(p[i + 2] << 8 | p[i + 3]);
-                pcm[i / 2] = (int16_t)(l * vol >> 8);
-                pcm[i / 2 + 1] = (int16_t)(r * vol >> 8);
+                pcm[f * 2] = (int16_t)(l * vol >> 8);
+                pcm[f * 2 + 1] = (int16_t)(r * vol >> 8);
             }
+            s_prev_vol = target_vol;
             dol_platform_audio_set_sample_rate(AiDspSampleRate());
             dol_platform_audio_push(pcm.data(), bytes / 4);
         }

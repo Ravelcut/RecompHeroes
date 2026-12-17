@@ -41,6 +41,7 @@ PPC_EXTERN_FUNC(sub_801A19D4);  // RwRasterCreate(w, h, depth, flags)
 PPC_EXTERN_FUNC(sub_801A4874);  // RwTextureCreate(raster)
 PPC_EXTERN_FUNC(sub_801A1AC8);  // RwRasterLock(raster, level, mode)
 PPC_EXTERN_FUNC(sub_801A16A0);  // RwRasterUnlock(raster)
+extern "C" bool aurora_window_focused();
 
 namespace sh {
 namespace {
@@ -146,8 +147,8 @@ int Pow2(int v) {
 }
 
 float Gain(const Player& p) {
-    static const bool mute = std::getenv("SH_MUTE") != nullptr;
-    if (mute || p.volume <= -960)
+    static const bool env_mute = std::getenv("SH_MUTE") != nullptr;
+    if (env_mute || (g_settings.mute_unfocused && !aurora_window_focused()) || p.volume <= -960)
         return 0.0f;
     // Master volume times the Videos one (read live: menu changes apply).
     return float(g_settings.volume) / 100.0f * float(g_settings.video_volume) / 100.0f *

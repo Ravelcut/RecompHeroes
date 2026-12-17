@@ -375,6 +375,13 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
     snd.opts.push_back({T("Vídeos"), T("Volumen de los vídeos (su música y sus voces van juntas)."), Kind::Slider, g, s,
                         {}, 0, 100, 5});
   }
+  if (m.mute_unfocused != nullptr) {
+    auto get = std::function<int()>([b = m.mute_unfocused] { return *b ? 1 : 0; });
+    auto set = std::function<void(int)>([b = m.mute_unfocused](int x) { *b = x != 0; });
+    snd.opts.push_back({T("Silenciar en segundo plano"),
+                        T("Silencia la música, los efectos, las voces y los vídeos cuando la ventana del juego pierde el foco."),
+                        Kind::Toggle, get, set, {T("No"), T("Sí")}, 0, 0, 1});
+  }
   cats.push_back(std::move(snd));
 
   if (m.language != nullptr) {

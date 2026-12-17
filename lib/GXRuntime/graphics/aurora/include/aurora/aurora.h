@@ -136,6 +136,7 @@ void aurora_end_frame();
 
 void aurora_set_log_level(AuroraLogLevel level);
 void aurora_set_pause_on_focus_lost(bool value);
+bool aurora_window_focused();
 void aurora_set_background_input(bool value);
 void aurora_set_resampler(AuroraSampler sampler);
 

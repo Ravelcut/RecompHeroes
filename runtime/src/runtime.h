@@ -176,6 +176,7 @@ struct Settings {
     int sfx_volume = 100;
     int voice_volume = 100;
     int video_volume = 100;  // videos (music and voices in one track)
+    bool mute_unfocused = false;
     // Text
     int language = 0;             // 0 en, 1 de, 2 fr, 3 es, 4 it
     bool hd_font = false;         // texts redrawn in HD (Nunito)
