@@ -894,6 +894,13 @@ Stage loading screen (a stage is active but no 3D world has been drawn lately): 
 layout stays 4:3 and centred (animated team emblems, zigzag panels, band tiles);
 panels touching one edge are continued to the window edge with their outermost
 texel column instead of being stretched or shifted.
+In 2P split-screen, the half viewports (320x448) apply g_perspective_x_scale
+and count world draws so 2P loading screens use edge-fill widescreen and
+full-screen pause/fade overlays fill the window width. With widescreen HUD
+(g_hud_widescreen), the outer top HUD clusters (1P ring counter on the far left
+and 2P team/formation icons on the far right) anchor to edge while the inner top
+clusters (1P team icons, 2P ring counter), bottom bar, and center overlays
+remain centered around the split line.
 ```
 
 ## gxcore cached normals

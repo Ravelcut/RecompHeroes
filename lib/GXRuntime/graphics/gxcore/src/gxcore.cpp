@@ -1679,6 +1679,9 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
   }
   // Projection (GC 6-param form; Dolphin VertexShaderManager layout).
   const float* pr = draw.projection;
+  const bool split_half_vp = g_split_screen &&
+                             (draw.transform_flags & ar::kDrawTransformViewportValid) != 0u &&
+                             draw.viewport[0] * 2.f >= 280.f && std::fabs(draw.viewport[1]) * 2.f >= 360.f;
   const bool full_viewport = (draw.transform_flags & ar::kDrawTransformViewportValid) == 0u ||
                              draw.viewport[0] * 2.f >= g_perspective_min_width;
   // Widescreen 2D (menus, HUD, loading screens): the game lays 2D out for a 4:3 screen. Each 2D
@@ -1893,7 +1896,7 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
                        g_perspective_x_scale, plan.vertex_count);
       }
     }
-    if (g_perspective_x_scale != 1.f && full_viewport) {
+    if (g_perspective_x_scale != 1.f && (full_viewport || split_half_vp)) {
       reset_ndc();
       float ndc_min = 1e9f, ndc_max = -1e9f;
       for (std::uint32_t v = 0; v < plan.vertex_count; ++v) {
@@ -1942,14 +1945,9 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
     c.projection[2][3] = pr[5];
     c.projection[3][3] = 1.f;
   } else { // perspective
-    float xs = 1.f;
-    if (g_perspective_x_scale != 1.f &&
-        ((draw.transform_flags & ar::kDrawTransformViewportValid) == 0u ||
-         draw.viewport[0] * 2.f >= g_perspective_min_width))
-      xs = g_perspective_x_scale;
-    if (((draw.transform_flags & ar::kDrawTransformViewportValid) == 0u ||
-         draw.viewport[0] * 2.f >= g_perspective_min_width) &&
-        bp_valid_[0x40] && (bp_regs_[0x40] & 0x11u) == 0x11u)
+    const bool main_vp = full_viewport || split_half_vp;
+    float xs = (g_perspective_x_scale != 1.f && main_vp) ? g_perspective_x_scale : 1.f;
+    if (main_vp && bp_valid_[0x40] && (bp_regs_[0x40] & 0x11u) == 0x11u)
       ++g_world_draw_count;
     // Widescreen HUD (flat perspective plane, z ALWAYS) mapped like 2D; side elements anchored to the
     // edges in levels. Text sheets on a flat plane (LEQUAL) too (#96).
@@ -2064,7 +2062,13 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
         // Notas: docs/notas_codigo.md#gxcore-loading-screen-layout
         static std::uint32_t s_world_seen = 0;
         static auto s_world_time = std::chrono::steady_clock::now();
+        static bool s_was_stage = false;
         const auto hud_now = std::chrono::steady_clock::now();
+        if (g_stage_active && !s_was_stage) {
+          s_world_seen = g_world_draw_count;
+          s_world_time = hud_now - std::chrono::seconds(1);
+        }
+        s_was_stage = g_stage_active;
         if (g_world_draw_count != s_world_seen) {
           s_world_seen = g_world_draw_count;
           s_world_time = hud_now;
@@ -2122,7 +2126,7 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
               return true;
           return false;
         };
-        if (g_hud_widescreen && !touches) {
+        if (g_hud_widescreen && !g_hud_force_4x3 && !touches) {
           struct RowExt {
             float lo, hi;
             std::uint32_t n;
@@ -2190,10 +2194,7 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
                          g_hud_widescreen ? 1 : 0, draw.texture.address, draw.texture.width, draw.texture.height,
                          ndc_min, ndc_max, ndcy_min, ndcy_max, 10);
         }
-        if (g_hud_force_4x3) {
-          // goal / results screen: plain 4:3, nothing anchored, shifted or stretched (its box
-          // grows from a thin bar whose halves would otherwise drift apart)
-        } else if (movie_box) {
+        if (movie_box) {
           // video frame in 4:3, centred, side bars (option "Vídeos en 4:3")
           xs *= kMovieOverscan;
         } else if (movie_stretch) {
@@ -2212,6 +2213,36 @@ bool GxCoreState::build_draw_plan_into(DrawPlan& plan, const ar::ConsumedDraw& d
           edge_fill = touch_l ? -1 : 1;  // uniform mapping (xs, no shift) + edge strip below
         } else if (loading_screen && !touches) {
           // uniform, centred
+        } else if (loading_screen) {
+          // full-width loading bars / backdrop (touch_l && touch_r): fill window width
+          float a = xs, b = 0.f;
+          wide_2d_map(xs, ndc_min, ndc_max, &a, &b);
+          xs = a;
+          x_shift = b;
+        } else if (g_hud_force_4x3) {
+          // goal / results screen and 2P split HUD: plain 4:3, nothing anchored or pulled apart.
+          // Full-screen (or half-screen solid) dim/fade overlays in 2P still expand to fill the
+          // widescreen window (pause backdrop, fades, continue/results dim).
+          const bool split_full_overlay =
+              g_split_screen &&
+              ((touch_l && touch_r) ||
+               (touch_l != touch_r && draw.texture.width <= 8u && draw.texture.height <= 8u &&
+                ((touch_l && ndc_max >= -0.05f) || (touch_r && ndc_min <= 0.05f))));
+          if (split_full_overlay) {
+            float a = xs, b = 0.f;
+            wide_2d_map(xs, ndc_min, ndc_max, &a, &b);
+            xs = a;
+            x_shift = b;
+          } else if (full_viewport && g_split_screen && g_hud_widescreen && !touches &&
+                     ndc_max - ndc_min < 0.75f) {
+            const bool split_outer = center_y > 0.15f && (center < -0.53f || center > 0.40f);
+            if (split_outer || over_anchor()) {
+              const float edge = g_hud_area > 0.f ? std::min(1.f, xs * g_hud_area * 0.75f) : 1.f;
+              x_shift = center < 0.f ? -(edge - xs) : edge - xs;
+              if (split_outer && s_anchor_cur.size() < 256u)
+                s_anchor_cur.push_back({ndc_min, ndc_max, ndcy_min, ndcy_max});
+            }
+          }
         } else if (text_line || (panel_screen && !loading_screen)) {
           // whole line centred (wide_2d_map below would also do, but keep it explicit)
           float a = xs, b = 0.f;
