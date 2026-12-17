@@ -506,6 +506,7 @@ struct DrawPlan {
   // Screen-space 2D draw (orthographic, or the game's flat perspective HUD plane):
   // its small textures get the 4x edge-smoothing upscale.
   bool ui_2d = false;
+  std::uint8_t prompt_player = 0;  // 0 = P1 (or 1P), 1 = P2 (right/bottom half in 2P split-screen)
   // Options screen PC hexagon (kOpt* roles): mapped NDC geometry of this 2D draw.
   std::uint8_t opt_role = 0;
   std::uint8_t sub_pass = 0;  // subtitle font sheet (background option on): 1 shadow pass, 2 letters

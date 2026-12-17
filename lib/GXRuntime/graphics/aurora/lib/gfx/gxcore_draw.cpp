@@ -1625,10 +1625,12 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
                           : gen_mips ? 0x6d1b5eed0a150f16ull
                                      : 0ull;
     // A device change must not discard the entire texture pool and HD text atlases.
-    const auto prompt_key = [](uint64_t hash) -> uint64_t {
-      return gxc::g_prompt_key ? gxc::g_prompt_key(hash, g_texHashFrame) : 0;
+    const uint8_t prompt_player = plan.ui_2d ? plan.prompt_player : 0u;
+    const auto prompt_key = [prompt_player](uint64_t hash) -> uint64_t {
+      return gxc::g_prompt_key ? gxc::g_prompt_key(hash, g_texHashFrame, prompt_player) : 0;
     };
-    content_hash ^= salt ^ prompt_key(texel_hash);
+    uint64_t pk = prompt_key(texel_hash);
+    content_hash ^= salt ^ pk;
     // Only the palette entries the format can index: the menus load 256-entry TLUTs for C4
     // textures, and the 480 bytes past their 16 colours hold game data rewritten every frame
     // (OPTIONS / CHALLENGE screens re-decoded ~11 textures per frame, ~30 fps on slower PCs).
@@ -1653,7 +1655,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       if (now_hash != texel_hash) {
         memo.hash = now_hash;
         texel_hash = now_hash;
-        uint64_t h = now_hash ^ salt ^ prompt_key(now_hash);
+        pk = prompt_key(now_hash);
+        uint64_t h = now_hash ^ salt ^ pk;
         if (ci && has_tlut && tlut_data != nullptr) {
           const uint32_t max_entries = format == 8u ? 16u : format == 9u ? 256u : 16384u;
           h = XXH3_64bits_withSeed(
@@ -1671,7 +1674,9 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
     }
     // New content for this identity: evict any prior entry cached at the same
     // guest address (its buffer was overwritten) to keep the cache bounded.
-    const uint32_t addr_slot = address | (smooth ? 1u : bleed ? 2u : gen_mips ? 4u : 0u);  // addresses are aligned
+    const uint32_t addr_slot =
+        address | (smooth ? 1u : bleed ? 2u : gen_mips ? 4u : 0u) |
+        ((pk != 0 && prompt_player != 0u) ? 8u : 0u);  // addresses are aligned
     auto addrIt = g_textureAddrKey.find(addr_slot);
     // Debug: SH_TEX_MISS=<from_s>,<to_s> lists every texture decode (tex_miss.txt).
     static const char* s_tm = std::getenv("SH_TEX_MISS");
@@ -1764,8 +1769,8 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       if (gxc::g_texture_draw_scale != nullptr)
       {
         float shift_x = 0.f;
-        const float scale = gxc::g_texture_draw_scale(texel_hash, &shift_x);
-        gxc::set_ui_draw_scale(address, scale, shift_x);
+        const float scale = gxc::g_texture_draw_scale(texel_hash, prompt_player, &shift_x);
+        gxc::set_ui_draw_scale(address, prompt_player, scale, shift_x);
       }
       // HD font: the game's text atlas redrawn at 4x with our font (wins over texture packs). Any
       // level count: the subtitle shadow samples the same sheet with a mipmapped filter (the sheet
@@ -1788,7 +1793,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
       } else if (gxc::g_texture_replace != nullptr) {
         std::vector<uint8_t> repl;
         uint32_t rw = 0, rh = 0;
-        if (gxc::g_texture_replace(texel_hash, width, height, decoded.data(), repl, rw, rh) &&
+        if (gxc::g_texture_replace(texel_hash, prompt_player, width, height, decoded.data(), repl, rw, rh) &&
             rw != 0u && rh != 0u && repl.size() == size_t(rw) * rh * 4u) {
           decoded = std::move(repl);
           own_replacement = true;

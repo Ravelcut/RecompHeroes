@@ -38,12 +38,12 @@
 #include <vector>
 
 namespace gxruntime::gxcore {
-using TextureReplaceFn = bool (*)(std::uint64_t, std::uint32_t, std::uint32_t, const std::uint8_t*,
+using TextureReplaceFn = bool (*)(std::uint64_t, std::uint8_t, std::uint32_t, std::uint32_t, const std::uint8_t*,
                                   std::vector<std::uint8_t>&, std::uint32_t&, std::uint32_t&);
 extern TextureReplaceFn g_texture_replace;
-using PromptKeyFn = std::uint64_t (*)(std::uint64_t, std::uint64_t);
+using PromptKeyFn = std::uint64_t (*)(std::uint64_t, std::uint64_t, std::uint8_t);
 extern PromptKeyFn g_prompt_key;
-using TextureDrawScaleFn = float (*)(std::uint64_t, float*);
+using TextureDrawScaleFn = float (*)(std::uint64_t, std::uint8_t, float*);
 extern TextureDrawScaleFn g_texture_draw_scale;
 }  // namespace gxruntime::gxcore
 
@@ -65,10 +65,12 @@ struct Slot {
 
 // GameCube button art seen in the game: XXH3 of the texels only (palettes vary between runs).
 const Slot kSlots[] = {
-    {0xcb8650ce2252de5bull, Face::West, Kind::Full},      // B: red round prompt (32x32)
-    {0x6dcc6e71ce1bbb46ull, Face::North, Kind::Full},     // Y: team switch, gameplay HUD (16x32)
-    {0x3cb280f903c2d007ull, Face::East, Kind::Full},      // X: team switch, gameplay HUD (16x32)
-    {0x1dbc624c4f4a5ddcull, Face::North, Kind::Overlay},  // Y inside the menu capsule (61x38)
+    {0xcb8650ce2252de5bull, Face::West, Kind::Full},           // B: red round prompt (32x32)
+    {0x6dcc6e71ce1bbb46ull, Face::North, Kind::Full},          // Y: team switch, 1P gameplay HUD (16x32)
+    {0x3cb280f903c2d007ull, Face::East, Kind::Full},           // X: team switch, 1P gameplay HUD (16x32)
+    {0x4ee2a6bccc7fe0aeull, Face::North, Kind::Full},          // Y: team switch, 2P gameplay HUD (16x32)
+    {0xb3d308420e42821full, Face::East, Kind::Full},           // X: team switch, 2P gameplay HUD (16x32)
+    {0x1dbc624c4f4a5ddcull, Face::North, Kind::Overlay},       // Y inside the menu capsule (61x38)
     {0x21a880eda0fe8354ull, Face::RightShoulder, Kind::Full},  // Z: Team Blast prompt (32x16)
 };
 
@@ -77,24 +79,30 @@ const Slot kSlots[] = {
 const uint64_t kShoulderBacks[] = {0x3b7e3de870fe60f2ull, 0x6af5870b36c742a3ull};
 constexpr uint64_t kShoulderHash = 0x21a880eda0fe8354ull;
 
-int g_style = 0;  // resolved: 1 GameCube, 2 Xbox, 3 PlayStation, 4 keyboard (player 1 on the keyboard)
+constexpr uint32_t kPromptButtons[] = {PAD_BUTTON_B, PAD_BUTTON_X, PAD_BUTTON_Y, PAD_TRIGGER_Z};
+using KeyLabels = std::array<std::string, 4>;
+
 // Only the render thread reads/writes resolved prompts. The game publishes
-// the actual input routing used at the SI latch, never a borrowed PAD pointer.
-bool g_swap_back = false;
-std::atomic_uint g_route{0};
+// the actual input routing used at the SI latch per port, never a borrowed PAD pointer.
+struct PortState {
+    int style = 0;  // resolved: 1 GameCube, 2 Xbox, 3 PlayStation, 4 keyboard
+    bool swap_back = false;
+    std::array<int, 4> native{-2, -2, -2, -2};
+    KeyLabels key_labels;
+    uint64_t revision = 0;
+};
+PortState g_ports[2];
+std::atomic_uint g_route[2]{};
 std::atomic_int g_requested_style{0};
 std::atomic_bool g_refresh{true};
-std::array<int, 4> g_native{-2, -2, -2, -2};
-uint64_t g_revision = 0;
 #ifdef _WIN32
 ULONG_PTR g_gdiplus = 0;
 #else
 bool g_hooked = false;
 #endif
 std::mutex g_draw_mutex;
-constexpr uint32_t kPromptButtons[] = {PAD_BUTTON_B, PAD_BUTTON_X, PAD_BUTTON_Y, PAD_TRIGGER_Z};
-using KeyLabels = std::array<std::string, 4>;
-KeyLabels g_key_labels;
+
+PortState& PortFor(uint8_t player) { return g_ports[player < 2u ? player : 0u]; }
 
 int ResolveStyleForIndex(int setting, int32_t pad_index) {
     if (setting != 0)
@@ -554,31 +562,33 @@ std::vector<uint8_t> Upscale(const uint8_t* src, uint32_t w, uint32_t h, uint32_
 }
 
 // GameCube button of each prompt art (keyboard prompts show the key bound to it).
-uint32_t GcButtonOf(uint64_t hash) {
+uint32_t GcButtonOf(const PortState& port, uint64_t hash) {
     switch (hash) {
-    case 0xcb8650ce2252de5bull: return g_swap_back ? PAD_BUTTON_X : PAD_BUTTON_B;
+    case 0xcb8650ce2252de5bull: return port.swap_back ? PAD_BUTTON_X : PAD_BUTTON_B;
     case 0x6dcc6e71ce1bbb46ull:
+    case 0x4ee2a6bccc7fe0aeull:
     case 0x1dbc624c4f4a5ddcull: return PAD_BUTTON_Y;
-    case 0x3cb280f903c2d007ull: return g_swap_back ? PAD_BUTTON_B : PAD_BUTTON_X;
+    case 0x3cb280f903c2d007ull:
+    case 0xb3d308420e42821full: return port.swap_back ? PAD_BUTTON_B : PAD_BUTTON_X;
     default: return PAD_TRIGGER_Z;
     }
 }
 
-// The controller input player 1 has on a GameCube button (Controles remap; aurora's default mapping
-// otherwise): SDL_GamepadButton, PAD_NATIVE_TRIGGER_*, or -1 if none.
-int NativeFor(uint32_t pad_button) {
-    for (size_t i = 0; i < g_native.size(); ++i)
+// The controller input this port has on a GameCube button (Controles remap; aurora's default
+// mapping otherwise): SDL_GamepadButton, PAD_NATIVE_TRIGGER_*, or -1 if none.
+int NativeFor(const PortState& port, uint32_t pad_button) {
+    for (size_t i = 0; i < port.native.size(); ++i)
         if (kPromptButtons[i] == pad_button)
-            return g_native[i];
+            return port.native[i];
     return -2;
 }
 
 // Default face of each prompt (GameCube B = west, Y = north, X = east, Z = right shoulder): a
 // remap away from it draws the remapped input and skips the saved custom\buttons file.
-bool Remapped(const Slot& s) {
-    if (g_style < 1 || g_style > 3)
+bool Remapped(const PortState& port, const Slot& s) {
+    if (port.style < 1 || port.style > 3)
         return false;
-    const int nb = NativeFor(GcButtonOf(s.hash));
+    const int nb = NativeFor(port, GcButtonOf(port, s.hash));
     if (nb == -2)  // no controller connected
         return false;
     switch (s.face) {
@@ -686,47 +696,61 @@ bool WideBlastInput(int input) {
 constexpr uint32_t kBlastInsetDivisor = 8;
 constexpr float kBlastCanvasScale = 1.f + 1.f / kBlastInsetDivisor;
 
-// GameCube formation (team switch, left Y / right X): the game's own art, captured when the game
-// uploads it. A slot bound to the other face button shows the other button's art mirrored
-// horizontally, so its curve still hugs the portraits. Render thread only.
-constexpr uint64_t kFormationHash[2] = {0x6dcc6e71ce1bbb46ull, 0x3cb280f903c2d007ull};  // Y left, X right
+// GameCube formation (team switch, left Y / right X) for 1P and 2P HUDs: the game's own art,
+// captured when uploaded. A slot bound to the other face button mirrors the other button's art.
+constexpr uint64_t kFormationHash[2][2] = {
+    {0x6dcc6e71ce1bbb46ull, 0x3cb280f903c2d007ull},  // 1P: Y left, X right
+    {0x4ee2a6bccc7fe0aeull, 0xb3d308420e42821full},  // 2P: Y left, X right
+};
 struct FormationArt {
     std::vector<uint8_t> rgba;
     uint32_t w = 0, h = 0;
 };
-FormationArt g_formation[2];
+FormationArt g_formation[2][2];
+
+int FormationIndex(uint64_t hash, int* set_out) {
+    for (int set = 0; set < 2; ++set)
+        for (int own = 0; own < 2; ++own)
+            if (kFormationHash[set][own] == hash) {
+                if (set_out)
+                    *set_out = set;
+                return own;
+            }
+    return -1;
+}
 
 // Which original a formation slot shows: 0 the game's Y, 1 its X; -1 another input (drawn as usual).
-int GameCubeSide(const Slot& s) {
-    if (g_style != 1 || s.kind != Kind::Full || (s.hash != kFormationHash[0] && s.hash != kFormationHash[1]))
+int GameCubeSide(const PortState& port, const Slot& s) {
+    const int own = FormationIndex(s.hash, nullptr);
+    if (port.style != 1 || s.kind != Kind::Full || own < 0)
         return -1;
-    const int own = s.hash == kFormationHash[1];
-    const int input = NativeFor(GcButtonOf(s.hash));
+    const int input = NativeFor(port, GcButtonOf(port, s.hash));
     if (input == -2)
         return own;
     return input == SDL_GAMEPAD_BUTTON_NORTH ? 0 : input == SDL_GAMEPAD_BUTTON_EAST ? 1 : -1;
 }
 
 // ReplaceEditable, GameCube style: false keeps the game's texture as it is.
-bool GameCubeFormation(const Slot& s, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
-                       uint32_t& out_w, uint32_t& out_h, bool* handled) {
+bool GameCubeFormation(PortState& port, const Slot& s, uint32_t w, uint32_t h, const uint8_t* rgba,
+                       std::vector<uint8_t>& out, uint32_t& out_w, uint32_t& out_h, bool* handled) {
     *handled = false;
-    if (s.hash != kFormationHash[0] && s.hash != kFormationHash[1])
+    int set = 0;
+    const int own = FormationIndex(s.hash, &set);
+    if (own < 0)
         return false;
-    const int own = s.hash == kFormationHash[1];
-    FormationArt& mine = g_formation[own];
+    FormationArt& mine = g_formation[set][own];
     if (mine.w == 0) {
         mine.rgba.assign(rgba, rgba + size_t(w) * h * 4);
         mine.w = w, mine.h = h;
-        ++g_revision;  // the other slot may be waiting for this art: both are drawn again (once)
+        ++port.revision;  // the other slot may be waiting for this art: both are drawn again (once)
     }
-    const int show = GameCubeSide(s);
+    const int show = GameCubeSide(port, s);
     *handled = show >= 0;
     if (show < 0 || show == own)
         return false;
-    const FormationArt& src = g_formation[show];
+    const FormationArt& src = g_formation[set][show];
     if (src.w == 0)
-        return false;  // not seen yet: the next frame draws it (g_revision)
+        return false;  // not seen yet: the next frame draws it (port.revision)
     out_w = src.w, out_h = src.h;
     out.resize(size_t(out_w) * out_h * 4);
     for (uint32_t y = 0; y < out_h; ++y)
@@ -735,22 +759,23 @@ bool GameCubeFormation(const Slot& s, uint32_t w, uint32_t h, const uint8_t* rgb
     return true;
 }
 
-float DrawScale(uint64_t hash, float* shift_x) {
+float DrawScale(uint64_t hash, uint8_t player, float* shift_x) {
     *shift_x = 0.f;
-    if (g_style < 1)
+    const PortState& port = PortFor(player);
+    if (port.style < 1)
         return 1.f;
     if (hash == kShoulderHash || hash == kShoulderBacks[0] || hash == kShoulderBacks[1]) {
         const Slot shoulder{kShoulderHash, Face::RightShoulder, Kind::Full};
-        if (g_style == 1 && !Remapped(shoulder))
+        if (port.style == 1 && !Remapped(port, shoulder))
             return 1.f;
-        const int input = g_style == 4 ? -1 : NativeFor(PAD_TRIGGER_Z);
-        const bool wide = WideBlastInput(input) || (input == -2 && g_style != 4);
+        const int input = port.style == 4 ? -1 : NativeFor(port, PAD_TRIGGER_Z);
+        const bool wide = WideBlastInput(input) || (input == -2 && port.style != 4);
         const float rim = hash == kShoulderHash ? 0.f : 0.12f;
         return wide ? 1.f : kBlastCanvasScale * (1.15f + rim);
     }
     for (const Slot& s : kSlots)
         if (s.hash == hash && s.kind == Kind::Full && (s.face == Face::North || s.face == Face::East)) {
-            return GameCubeSide(s) >= 0 ? 1.f : 1.25f;
+            return GameCubeSide(port, s) >= 0 ? 1.f : 1.25f;
         }
     return 1.f;
 }
@@ -806,13 +831,13 @@ bool FitShoulder(const std::vector<uint8_t>& src, uint32_t w, uint32_t h,
     return true;
 }
 
-bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
-          uint32_t& out_w, uint32_t& out_h, Face face_override);
+bool Draw(const PortState& port, uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba,
+          std::vector<uint8_t>& out, uint32_t& out_w, uint32_t& out_h, Face face_override);
 
 // Glow / shadow pill behind the prompt: the active art's silhouette in the pill's own colour and
 // opacity, so it keeps following the button's shape.
-bool ShoulderBack(const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8_t>& out, uint32_t& out_w,
-                  uint32_t& out_h) {
+bool ShoulderBack(const PortState& port, const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8_t>& out,
+                  uint32_t& out_w, uint32_t& out_h) {
     double sum[3] = {0, 0, 0};
     uint32_t n = 0;
     uint8_t amax = 0;
@@ -828,14 +853,14 @@ bool ShoulderBack(const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8
     uint32_t aw = 0, ah = 0;
     bool from_file = false;
     const Slot shoulder{kShoulderHash, Face::RightShoulder, Kind::Full};
-    if (g_style == 4 || Remapped(shoulder)) {
-        if (!Draw(kShoulderHash, w, h, rgba, art, aw, ah, shoulder.face))
+    if (port.style == 4 || Remapped(port, shoulder)) {
+        if (!Draw(port, kShoulderHash, w, h, rgba, art, aw, ah, shoulder.face))
             return false;
     } else {
-        if (g_style <= 1)
+        if (port.style <= 1)
             return false;
         std::lock_guard lk(g_draw_mutex);
-        if (!ShoulderArt(g_style, w, h, art, aw, ah, &from_file))
+        if (!ShoulderArt(port.style, w, h, art, aw, ah, &from_file))
             return false;
     }
     out_w = aw, out_h = ah;
@@ -848,8 +873,8 @@ bool ShoulderBack(const uint8_t* rgba, uint32_t w, uint32_t h, std::vector<uint8
     return true;
 }
 
-bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
-          uint32_t& out_w, uint32_t& out_h, Face face_override) {
+bool Draw(const PortState& port, uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba,
+          std::vector<uint8_t>& out, uint32_t& out_w, uint32_t& out_h, Face face_override) {
     const Slot* slot = nullptr;
     for (const Slot& s : kSlots)
         if (s.hash == hash)
@@ -858,10 +883,10 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
         return false;
     std::lock_guard lk(g_draw_mutex);
     const uint32_t k = slot->kind == Kind::Full && (std::min)(w, h) == 16 &&
-                       (g_style == 4 || Remapped(*slot)) ? 8 : 4;
+                       (port.style == 4 || Remapped(port, *slot)) ? 8 : 4;
     out_w = w * k;
     out_h = h * k;
-    const int style = g_style;
+    const int style = port.style;
     const Face face = face_override;
     auto full_prompt = [&](const std::string& label, const char* art, float fill) {
         const float size = (std::min)(out_w, out_h) * fill;
@@ -880,10 +905,10 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
     };
     std::string key;
     if (style == 4) {
-        const auto button = GcButtonOf(hash);
-        for (size_t i = 0; i < g_key_labels.size(); ++i)
+        const auto button = GcButtonOf(port, hash);
+        for (size_t i = 0; i < port.key_labels.size(); ++i)
             if (kPromptButtons[i] == button)
-                key = g_key_labels[i];
+                key = port.key_labels[i];
         if (key.empty())
             key = "-";
         if (slot->kind == Kind::Full || face == Face::RightShoulder) {
@@ -893,8 +918,8 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
         }
     }
     const char* overlay_art = nullptr;
-    if (face == slot->face && Remapped(*slot)) {
-        const int input = NativeFor(GcButtonOf(hash));
+    if (face == slot->face && Remapped(port, *slot)) {
+        const int input = NativeFor(port, GcButtonOf(port, hash));
         const auto* art = pad_prompt::pad_art(style, input);
         // Team Blast has its own low-profile shoulders. Keep the taller menu
         // artwork for other prompts, including X/Y remapped to a shoulder.
@@ -1039,57 +1064,58 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
 }
 
 // custom\buttons\<style>_<hash>.png: an edited file replaces the drawn icon (any size).
-bool ReplaceEditable(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
-                     uint32_t& out_w, uint32_t& out_h) {
+bool ReplaceEditable(uint64_t hash, uint8_t player, uint32_t w, uint32_t h, const uint8_t* rgba,
+                     std::vector<uint8_t>& out, uint32_t& out_w, uint32_t& out_h) {
     if (sh::MainExitReplace(w, h, rgba, out, out_w, out_h))  // main menu EXIT card (main_menu_exit.cpp)
         return true;
     if (sh::StageLangReplace(hash, w, h, out, out_w, out_h))  // language changed in a stage (stage_language.cpp)
         return true;
     if (sh::MenuWordsReplace(hash, w, h, rgba, out, out_w, out_h))  // HD menu words (menu_words.cpp)
         return true;
+    PortState& port = PortFor(player);
     for (const uint64_t b : kShoulderBacks)
         if (b == hash)
-            return ShoulderBack(rgba, w, h, out, out_w, out_h);
-    if (g_style == 1) {
+            return ShoulderBack(port, rgba, w, h, out, out_w, out_h);
+    if (port.style == 1) {
         for (const Slot& s : kSlots) {
             if (s.hash != hash)
                 continue;
             bool handled = false;
-            const bool drawn = GameCubeFormation(s, w, h, rgba, out, out_w, out_h, &handled);
+            const bool drawn = GameCubeFormation(port, s, w, h, rgba, out, out_w, out_h, &handled);
             if (handled)
                 return drawn;
-            if (Remapped(s))
-                return Draw(hash, w, h, rgba, out, out_w, out_h, s.face);
+            if (Remapped(port, s))
+                return Draw(port, hash, w, h, rgba, out, out_w, out_h, s.face);
         }
         return false;
     }
-    if (g_style == 4) {  // keyboard: key caps (no custom/buttons files: keys can be rebound)
+    if (port.style == 4) {  // keyboard: key caps (no custom/buttons files: keys can be rebound)
         for (const Slot& s : kSlots)
             if (s.hash == hash)
-                return Draw(hash, w, h, rgba, out, out_w, out_h, s.face);
+                return Draw(port, hash, w, h, rgba, out, out_w, out_h, s.face);
         return false;
     }
     // menu_east_back outside stages: the round B prompt is Back on East. The player's own art for it
     // (custom\menu_assets\buttons) still wins while East is on its default action.
-    if (hash == 0xcb8650ce2252de5bull && g_swap_back && NativeFor(PAD_BUTTON_X) == SDL_GAMEPAD_BUTTON_EAST) {
-        const char* btn = g_style == 2 ? "buttons/btn_xb_b.png" : "buttons/btn_ps_circle.png";
+    if (hash == 0xcb8650ce2252de5bull && port.swap_back && NativeFor(port, PAD_BUTTON_X) == SDL_GAMEPAD_BUTTON_EAST) {
+        const char* btn = port.style == 2 ? "buttons/btn_xb_b.png" : "buttons/btn_ps_circle.png";
         if (sh::CustomLoad(std::string("menu_assets/") + btn, out, out_w, out_h))
             return true;
     }
     for (const Slot& s : kSlots)  // remapped in Controles: the real input, no saved file
-        if (s.hash == hash && Remapped(s))
-            return Draw(hash, w, h, rgba, out, out_w, out_h, s.face);
+        if (s.hash == hash && Remapped(port, s))
+            return Draw(port, hash, w, h, rgba, out, out_w, out_h, s.face);
     if (hash == kShoulderHash) {
         // Player's file or the pak's art, else the drawn one (saved to custom\buttons to edit).
         bool from_file = false;
         {
             std::lock_guard lk(g_draw_mutex);
-            if (!ShoulderArt(g_style, w, h, out, out_w, out_h, &from_file))
+            if (!ShoulderArt(port.style, w, h, out, out_w, out_h, &from_file))
                 return false;
         }
         if (!from_file) {
             char name[96];
-            std::snprintf(name, sizeof name, "buttons/%s_%016llx.png", g_style == 2 ? "xbox" : "playstation",
+            std::snprintf(name, sizeof name, "buttons/%s_%016llx.png", port.style == 2 ? "xbox" : "playstation",
                           (unsigned long long)hash);
             sh::CustomSave(name, out, out_w, out_h);
         }
@@ -1102,18 +1128,19 @@ bool ReplaceEditable(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba,
     if (found == nullptr)
         return false;
     char name[96];
-    std::snprintf(name, sizeof name, "buttons/%s_%016llx.png", g_style == 2 ? "xbox" : "playstation",
+    std::snprintf(name, sizeof name, "buttons/%s_%016llx.png", port.style == 2 ? "xbox" : "playstation",
                   (unsigned long long)hash);
     if (sh::CustomLoad(name, out, out_w, out_h))
         return true;
-    if (!Draw(hash, w, h, rgba, out, out_w, out_h, found->face))
+    if (!Draw(port, hash, w, h, rgba, out, out_w, out_h, found->face))
         return false;
     sh::CustomSave(name, out, out_w, out_h);
     return true;
 }
 
-void RefreshPrompts() {
-    const unsigned route = g_route.load();
+void RefreshPort(uint32_t port_idx) {
+    PortState& port = g_ports[port_idx];
+    const unsigned route = g_route[port_idx].load();
     const bool keyboard = (route & 1u) != 0;
     const bool swap = (route & 2u) != 0;
     KeyLabels labels;
@@ -1125,28 +1152,34 @@ void RefreshPrompts() {
             for (size_t i = 0; i < labels.size(); ++i)
                 labels[i] = KeyNameFor(kPromptButtons[i]);
         } else {
-            const int index = PADGetIndexForPort(0);
-            style = ResolveStyleForIndex(g_requested_style.load(), index < 0 ? 0 : index);
+            const int index = PADGetIndexForPort(port_idx);
+            style = ResolveStyleForIndex(g_requested_style.load(), index < 0 && port_idx == 0 ? 0 : index);
             u32 count = 0;
-            const auto* map = PADGetButtonMappings(0, &count);
+            const auto* map = PADGetButtonMappings(port_idx, &count);
             for (u32 j = 0; map && j < count; ++j)
                 for (size_t i = 0; i < inputs.size(); ++i)
                     if (uint32_t(map[j].padButton) == kPromptButtons[i])
                         inputs[i] = int(map[j].nativeButton);
         }
     }
-    if (style == g_style && swap == g_swap_back && inputs == g_native && labels == g_key_labels)
+    if (style == port.style && swap == port.swap_back && inputs == port.native && labels == port.key_labels)
         return;
-    if (style != g_style)
-        Log("button icons: %s", style == 4 ? "teclado" : style == 2 ? "xbox" : style == 3 ? "playstation" : "gamecube");
-    g_style = style;
-    g_swap_back = swap;
-    g_native = inputs;
-    g_key_labels.swap(labels);
-    ++g_revision;
+    if (style != port.style)
+        Log("button icons%s: %s", port_idx == 0 ? "" : " (2P)",
+            style == 4 ? "teclado" : style == 2 ? "xbox" : style == 3 ? "playstation" : "gamecube");
+    port.style = style;
+    port.swap_back = swap;
+    port.native = inputs;
+    port.key_labels.swap(labels);
+    ++port.revision;
 }
 
-uint64_t PromptKey(uint64_t hash, uint64_t frame) {
+void RefreshPrompts() {
+    RefreshPort(0);
+    RefreshPort(1);
+}
+
+uint64_t PromptKey(uint64_t hash, uint64_t frame, uint8_t player) {
     if (hash != kShoulderBacks[0] && hash != kShoulderBacks[1] &&
         std::none_of(std::begin(kSlots), std::end(kSlots), [hash](const Slot& s) { return s.hash == hash; }))
         return 0;
@@ -1163,7 +1196,8 @@ uint64_t PromptKey(uint64_t hash, uint64_t frame) {
         if (g_refresh.exchange(false))
             RefreshPrompts();
     }
-    return g_revision * 0x9e3779b97f4a7c15ULL;
+    const PortState& port = PortFor(player);
+    return (port.revision * 0x9e3779b97f4a7c15ULL) ^ (player != 0u ? 0x517cc1b727220a95ULL : 0ULL);
 }
 
 }  // namespace
@@ -1204,18 +1238,20 @@ void ButtonIconsUpdate() {
     RequestButtonIcons();
 }
 
-void ButtonIconsDevice(bool keyboard, bool swap_back) {
-    // Player 1's controller too (index and type): switching pads or reconnecting one redraws the
+void ButtonIconsDevice(uint32_t port, bool keyboard, bool swap_back) {
+    if (port >= 2u)
+        return;
+    // Each port's controller too (index and type): switching pads or reconnecting one redraws its
     // prompts at once instead of on the next once-a-second refresh.
     unsigned pad = 0;
     if (!keyboard) {
         std::lock_guard lock{aurora::input::g_GameControllersMutex};
-        if (const int32_t index = PADGetIndexForPort(0); index >= 0)
+        if (const int32_t index = PADGetIndexForPort(port); index >= 0)
             pad = (unsigned(index + 1) & 0xFFu) | (unsigned(PADGetControllerTypeForIndex(u32(index))) & 0xFFu) << 8;
     }
     const unsigned route = unsigned(keyboard) | (unsigned(swap_back) << 1) | (pad << 2);
-    if (g_route.load() != route) {
-        g_route.store(route);
+    if (g_route[port].load() != route) {
+        g_route[port].store(route);
         RequestButtonIcons();
     }
 }

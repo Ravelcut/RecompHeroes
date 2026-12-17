@@ -246,12 +246,13 @@ void CoopApplyPending();         // (called by it) a new assignment from the Co-
 void CoopLock(bool lock);        // 2P: the pair of players stays until unlocked
 int KeyboardPort();              // 0 or 1
 bool Player1Keyboard();          // coop.cpp: player 1 is on the keyboard (last device used)
+bool PlayerKeyboard(uint32_t port);  // coop.cpp: player `port` (0 or 1) is on the keyboard
 std::string KeyNameFor(uint32_t pad_button);  // coop.cpp: key bound to a GameCube button ("" none)
 void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
 uint16_t SkipIntroButtons();     // pad-1 buttons it presses
 void ButtonIconsInit();
 void RequestButtonIcons();
-void ButtonIconsDevice(bool keyboard, bool swap_back);
+void ButtonIconsDevice(uint32_t port, bool keyboard, bool swap_back);
 void ButtonIconsUpdate();        // button_icons.cpp: apply style (and auto-detect)
 
 // ---- menus ----

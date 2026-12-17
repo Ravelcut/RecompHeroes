@@ -59,6 +59,8 @@ extern bool g_hud_widescreen;
 extern bool g_stage_active;
 // Goal / results screen: every HUD draw keeps the plain 4:3 layout (uniform scale, centred).
 extern bool g_hud_force_4x3;
+// Active 2P split-screen stage (MODESWITCH +0x1E set): prompts differentiate P1 (top) vs P2 (bottom).
+extern bool g_split_screen;
 // PC options menu open in a stage: the game's 2D draws (pause box, HUD) are dropped, so the
 // frame the menu reads back for its blurred backdrop shows only the scene (set by the runtime).
 extern bool g_hide_ui_2d;
@@ -118,9 +120,10 @@ extern unsigned g_texture_anisotropy;
 // with its content hash and decoded RGBA8 level 0. Return true after filling out (RGBA8,
 // out_w x out_h, any size: texture coordinates are normalized, so a larger replacement is
 // simply sharper). Bump g_texture_replace_generation to drop cached decodes.
-using TextureReplaceFn = bool (*)(std::uint64_t hash, std::uint32_t width, std::uint32_t height,
-                                  const std::uint8_t* rgba, std::vector<std::uint8_t>& out,
-                                  std::uint32_t& out_w, std::uint32_t& out_h);
+using TextureReplaceFn = bool (*)(std::uint64_t hash, std::uint8_t player, std::uint32_t width,
+                                  std::uint32_t height, const std::uint8_t* rgba,
+                                  std::vector<std::uint8_t>& out, std::uint32_t& out_w,
+                                  std::uint32_t& out_h);
 extern TextureReplaceFn g_texture_replace;
 // Dialog glyph atlas the texture pack lacks (another language): pastes HD letters into its
 // smoothed 4x version (lo = guest atlas RGBA, hd4x = 4x RGBA, edited in place). Set by the runtime.
@@ -139,18 +142,18 @@ using HdFontCellsFn = const std::uint64_t* (*)(std::uint32_t* count);
 extern HdFontCellsFn g_hd_font_cells;
 extern std::atomic_uint g_texture_replace_generation;
 // Per-prompt cache identity, sampled by the renderer before texture lookup.
-using PromptKeyFn = std::uint64_t (*)(std::uint64_t, std::uint64_t);
+using PromptKeyFn = std::uint64_t (*)(std::uint64_t, std::uint64_t, std::uint8_t);
 extern PromptKeyFn g_prompt_key;
 // Textures served by a texture pack (mods/), for the log / tests.
 extern unsigned g_pack_texture_hits;
 // Optional on-screen size factor for HUD draws using a texture (by content hash), e.g. to
 // enlarge a replaced button icon around its centre. 1 = unchanged.
 // shift_x moves it horizontally, in units of its own on-screen width.
-using TextureDrawScaleFn = float (*)(std::uint64_t hash, float* shift_x);
+using TextureDrawScaleFn = float (*)(std::uint64_t hash, std::uint8_t player, float* shift_x);
 extern TextureDrawScaleFn g_texture_draw_scale;
-// Per guest texture address, recorded at decode time (render thread only).
-void set_ui_draw_scale(std::uint32_t address, float scale, float shift_x);
-float ui_draw_scale(std::uint32_t address, float* shift_x);
+// Per guest texture address and prompt player, recorded at decode time (render thread only).
+void set_ui_draw_scale(std::uint32_t address, std::uint8_t player, float scale, float shift_x);
+float ui_draw_scale(std::uint32_t address, std::uint8_t player, float* shift_x);
 
 // Loud-counter taxonomy for everything the slice does not implement yet.
 // Consumers print non-zero counters after a replay; a growing counter is the

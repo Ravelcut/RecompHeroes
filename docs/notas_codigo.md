@@ -13,6 +13,9 @@ circles, letters and geometric symbols) at 4x the texture size, so they stay sha
 
 The pad mapping is positional (aurora pad.cpp): south = A, west = B, east = X, north = Y. A prompt
 for a GameCube button therefore shows the face button the player actually presses.
+2P split screen (MODESWITCH +0x1E / g_split_screen): game_disp2 uses its own formation hashes
+(fchg2p_001/003), and gxcore tags DrawPlan::prompt_player (0 left/top / 1 right/bottom) so each player sees
+the icons matching the controller or keyboard on their own port.
 
 Windows draws with GDI+ (Segoe UI letters); Linux with a small anti-aliased rasterizer here
 (signed distances per pixel) and Liberation Sans Bold from SonicHeroes.pak through ImGui's

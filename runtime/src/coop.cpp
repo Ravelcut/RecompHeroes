@@ -224,6 +224,8 @@ int KeyboardPort() { return g_kb_port; }
 
 bool Player1Keyboard() { return g_cur[0] == kKeyboard; }
 
+bool PlayerKeyboard(uint32_t port) { return port < 2u && g_cur[port] == kKeyboard; }
+
 // Name of the key bound to a GameCube button on the keyboard's port ("" if none): "X", "Esc", "Enter".
 std::string KeyNameFor(uint32_t pad_button) {
     const int sc = KeyFor(u32(g_kb_port), PADButton(pad_button));

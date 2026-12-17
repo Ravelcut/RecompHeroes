@@ -287,6 +287,9 @@ void SiLatchPads() {
         pads[0].button = start;
     }
     for (uint32_t ch = 0; ch < 4; ch++) {
+        const bool swap_back = !StageLoaded() && MenuEastIsBackForPort(ch);
+        if (ch < 2u)
+            ButtonIconsDevice(ch, PlayerKeyboard(ch), swap_back);
         if (!(g_si_poll & (0x80u >> ch)))
             continue;
         const bool present = ch == 0 || (connected & (1u << ch));
@@ -296,9 +299,6 @@ void SiLatchPads() {
         }
         const DolPadState& p = pads[ch];
         uint32_t buttons = (p.button & 0x1F7Fu);
-        const bool swap_back = !StageLoaded() && MenuEastIsBackForPort(ch);
-        if (ch == 0)
-            ButtonIconsDevice(Player1Keyboard(), swap_back);
         if (swap_back) {
             const uint32_t b = buttons & 0x0200u;
             const uint32_t x = buttons & 0x0400u;
