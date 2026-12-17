@@ -2,6 +2,7 @@
 // built from the disc's pause textures.
 // Notas: docs/notas_codigo.md#pause_options
 
+#include <SDL3/SDL.h>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -593,6 +594,12 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
     const bool busy = menu || g_cur.wait_open > 0;
     if (g_cur.wait_open > 0)
         --g_cur.wait_open;
+    int kb_n = 0;
+    const bool* kb = SDL_GetKeyboardState(&kb_n);
+    static bool s_esc_prev = false;
+    const bool esc_now = kb != nullptr && SDL_SCANCODE_ESCAPE < kb_n && kb[SDL_SCANCODE_ESCAPE];
+    const bool esc_pressed = esc_now && !s_esc_prev;
+    s_esc_prev = esc_now;
     if (busy || g_cur.swallow > 0) {
         if (g_cur.swallow > 0)
             --g_cur.swallow;
@@ -617,7 +624,10 @@ void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
         const uint32_t pressed = sh::Read32(pad + 0x50u);
         const bool modern = sh::g_settings.pause_modern;  // pause_modern: A chooses, START / Back close
         const uint32_t kBack = sh::MenuEastIsBackForPort(port) ? kX : kB;
-        if (!modern) {
+        if (esc_pressed && !fresh) {
+            g_cur.sel = 0;
+            sh::Write32(pad + 0x50u, (pressed & ~(kA | kBack)) | kStart);
+        } else if (!modern) {
             if (g_cur.sel == 2 && (pressed & kStart) != 0u) {
                 // Options: the game must not see this START (its cursor is on Quit).
                 sh::Write32(pad + 0x50u, pressed & ~kStart);

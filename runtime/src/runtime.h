@@ -249,6 +249,7 @@ bool Player1Keyboard();          // coop.cpp: player 1 is on the keyboard (last 
 std::string KeyNameFor(uint32_t pad_button);  // coop.cpp: key bound to a GameCube button ("" none)
 void SkipIntroFrame(PPCContext& ctx, uint8_t* base);           // skip_intro.cpp
 uint16_t SkipIntroButtons();     // pad-1 buttons it presses
+int TitleQuitPhase();            // skip_intro.cpp: 1 title idle, 2 attract demo, 0 elsewhere
 void ButtonIconsInit();
 void RequestButtonIcons();
 void ButtonIconsDevice(bool keyboard, bool swap_back);

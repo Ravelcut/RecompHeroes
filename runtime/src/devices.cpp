@@ -1,5 +1,6 @@
 // Hardware registers (0xCC000000+): CP, PE, VI/PI, MI, DSP/AI, DI, SI, EXI and the write-gather
 // pipe that feeds the GX command stream to the native renderer.
+#include <SDL3/SDL.h>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -24,6 +25,7 @@ extern "C" {
 #include "platform.h"
 
 void FrameTrace(const char* what, unsigned arg);  // hle.cpp: SH_FRAME_TRACE
+extern "C" bool PADIsInputBlocked();
 
 namespace sh {
 namespace {
@@ -236,6 +238,23 @@ static void PadTrace() {
     g_si_reads[0] = g_si_reads[1] = g_si_reads[2] = g_si_reads[3] = 0;
 }
 
+static bool MenuEscBack() {
+    static bool s_esc_prev = false;
+    static bool s_esc_allowed = false;
+    int n = 0;
+    const bool* kb = (!StageLoaded() && !PADIsInputBlocked()) ? SDL_GetKeyboardState(&n) : nullptr;
+    const bool esc_now = kb != nullptr && SDL_SCANCODE_ESCAPE < n && kb[SDL_SCANCODE_ESCAPE];
+    if (!esc_now) {
+        s_esc_prev = false;
+        s_esc_allowed = false;
+        return false;
+    }
+    if (!s_esc_prev)
+        s_esc_allowed = (TitleQuitPhase() == 0);
+    s_esc_prev = true;
+    return s_esc_allowed;
+}
+
 void SiLatchPads() {
     PadTrace();
     DolPadState pads[4] = {};
@@ -253,6 +272,7 @@ void SiLatchPads() {
     }
     g_connected_mask = connected;
     g_si_latched = 0;
+    const bool esc_back = MenuEscBack();
     pads[0].button |= AutoInputButtons() | SkipIntroButtons();
     if (connected & 2u) {
         pads[1].button |= AutoInputButtons(1);
@@ -304,6 +324,9 @@ void SiLatchPads() {
             const uint32_t x = buttons & 0x0400u;
             buttons = (buttons & ~0x0600u) | (x >> 1) | (b << 1);
         }
+        const int kb_port = KeyboardPort();
+        if (esc_back && (ch == 0u || (kb_port >= 0 && ch == uint32_t(kb_port))))
+            buttons |= 0x0200u;  // Esc always acts as Back (GameCube B) in game menus
         g_si_in_h[ch] = (buttons << 16) | 0x00800000u | ((uint32_t)(uint8_t)(p.stick_x + 128) << 8) |
                         (uint8_t)(p.stick_y + 128);
         g_si_in_l[ch] = ((uint32_t)(uint8_t)(p.substick_x + 128) << 24) |
