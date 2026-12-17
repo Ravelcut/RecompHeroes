@@ -69,6 +69,15 @@ extern "C" struct AuroraRecompMenu {
   bool* cheat_flyinf;    // endless flight
   bool* cheat_spboost;   // endless boost in the special stages
   bool* cheat_sptime;    // the special stages' clock does not run
+  int (*preset_count)();
+  const char* (*preset_name)(int);
+  const char* (*preset_desc)(int);
+  bool (*preset_apply)(int, char* msg, int msg_len);
+  int (*preset_legacy_get)();
+  void (*preset_legacy_set)(int);
+  bool (*preset_clipboard)(int mode, char* msg, int msg_len);
+  void (*preset_community_refresh)();
+  const char* (*preset_community_status)();
 };
 
 // Art of the PC menu, provided by the game runtime (runtime/src/menu_assets.cpp; layout shared with

@@ -40,10 +40,15 @@ namespace {
 
 std::mutex g_mutex;  // status
 std::string g_status;
+double g_statusUntil = 0.0;
 std::atomic<bool> g_optionsScreen{false};
 bool g_open = false;
 int g_cat = 0, g_row = 0;
 int g_otherSub = -1, g_otherRow = 0;  // Otros: the section open (-1 the list) and its row in the list
+bool g_ctrlKeybinds = false;          // Controles: Keybinds sub-panel open
+int g_ctrlKeybindsRow = 0;
+bool g_ctrlPresets = false;           // Controles: Presets sub-panel open
+int g_ctrlRow = 0;
 // Menu sounds asked for this frame (1 cursor, 2 decide, 4 back): the game plays them from its own
 // frame (pause_options.cpp / options_hex.cpp take them with aurora_pcmenu_take_sounds).
 std::atomic<uint32_t> g_sounds{0};
@@ -340,18 +345,56 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   }
   cats.push_back(std::move(ui));
   if (controls) {
-    const char* how = T("Elige mando o teclado con izquierda / derecha y pulsa [A]: luego pulsa el botón o la "
-                        "tecla nuevos ([ESC] cancela). Si ya hacía otra acción, se intercambian. [DEL] la quita.");
-    for (int i = 0; i < ctl::count(); ++i) {
-      Opt o{T(ctl::action_name(i)), how, Kind::Bind, [] { return 0; }, [](int) {}, {}, 0, 0, 1};
-      o.bind = i;
-      o.box = how;
-      ctrl.opts.push_back(std::move(o));
+    if (g_ctrlPresets && m.preset_count != nullptr) {
+      ctrl.opts.clear();
+      if (m.preset_legacy_get != nullptr && m.preset_legacy_set != nullptr) {
+        auto g = [m]() { return m.preset_legacy_get(); };
+        auto s = [m](int v) { m.preset_legacy_set(v); };
+        ctrl.opts.push_back(
+            {T("PC clásico (2004)"),
+             T("Activa los controles de teclado del port clásico de PC de 2004 (flechas, Espacio saltar, X acción, A/S formación, Z Team Blast, Ctrl/Mayús cámara, Intro pausa)."),
+             Kind::Toggle, g, s, {T("No"), T("Sí")}, 0, 0, 1});
+      }
+      const int np = m.preset_count();
+      for (int i = 0; i < np; ++i)
+        ctrl.opts.push_back({m.preset_name(i), m.preset_desc(i), Kind::Button, [] { return 0; }, [](int) {}, {}, 100 + i, 0, 1});
+      ctrl.opts.push_back(
+          {T("Importar preset del portapapeles"),
+           T("Aplica un código compacto SHCP1:... o texto de preset desde el portapapeles y lo guarda en la carpeta presets\\."),
+           Kind::Button, [] { return 0; }, [](int) {}, {}, 200, 0, 1});
+      ctrl.opts.push_back(
+          {T("Exportar preset al portapapeles"),
+           T("Copia al portapapeles tu configuración actual de mando y teclado en formato compacto SHCP1:... para compartir."),
+           Kind::Button, [] { return 0; }, [](int) {}, {}, 201, 0, 1});
+      ctrl.opts.push_back(
+          {T("Presets de la comunidad (GitHub)"),
+           m.preset_community_status ? m.preset_community_status() : "",
+           Kind::Button, [] { return 0; }, [](int) {}, {}, 202, 0, 1});
+    } else if (g_ctrlKeybinds) {
+      ctrl.opts.clear();
+      if (m.preset_count != nullptr)
+        ctrl.opts.push_back(
+            {T("Presets"),
+             T("Cambia entre configuraciones predefinidas, activa el modo PC clásico (2004), importa/exporta presets o recarga presets de la comunidad."),
+             Kind::Button, [] { return 0; }, [](int) {}, {}, 3, 0, 1});
+      const char* how = T("Elige mando o teclado con izquierda / derecha y pulsa [A]: luego pulsa el botón o la "
+                          "tecla nuevos ([ESC] cancela). Si ya hacía otra acción, se intercambian. [DEL] la quita.");
+      for (int i = 0; i < ctl::count(); ++i) {
+        Opt o{T(ctl::action_name(i)), how, Kind::Bind, [] { return 0; }, [](int) {}, {}, 0, 0, 1};
+        o.bind = i;
+        o.box = how;
+        ctrl.opts.push_back(std::move(o));
+      }
+      ctrl.opts.push_back({T("Restablecer mando"), T("Vuelve a los botones de fábrica del mando."), Kind::Button,
+                           [] { return 0; }, [](int) {}, {}, 1, 0, 1});
+      ctrl.opts.push_back({T("Restablecer teclado"), T("Vuelve a las teclas de fábrica."), Kind::Button,
+                           [] { return 0; }, [](int) {}, {}, 2, 0, 1});
+    } else {
+      ctrl.opts.insert(ctrl.opts.begin(),
+                       {T("Asignación de teclas"),
+                        T("Configura los botones del mando y las teclas, los presets y las acciones avanzadas."),
+                        Kind::Button, [] { return 0; }, [](int) {}, {}, 6, 0, 1});
     }
-    ctrl.opts.push_back({T("Restablecer mando"), T("Vuelve a los botones de fábrica del mando."), Kind::Button,
-                         [] { return 0; }, [](int) {}, {}, 1, 0, 1});
-    ctrl.opts.push_back({T("Restablecer teclado"), T("Vuelve a las teclas de fábrica."), Kind::Button,
-                         [] { return 0; }, [](int) {}, {}, 2, 0, 1});
     cats.push_back(std::move(ctrl));
   }
 
@@ -1360,6 +1403,8 @@ void open_menu(const AuroraRecompMenu* m) {
   g_openTime = ImGui::GetTime();
   g_snap = true;
   g_otherSub = -1;
+  g_ctrlKeybinds = false;
+  g_ctrlPresets = false;
   g_catPos = g_catFrom = static_cast<float>(g_catTarget);
   g_catTime = -10.0;
   g_scrollTarget = 0.f;
@@ -1503,6 +1548,10 @@ void draw(const AuroraRecompMenu* mp) {
 
   auto toast = [&](float alpha) {
     std::lock_guard lk{g_mutex};
+    if (g_statusUntil > 0.0 && now >= g_statusUntil) {
+      g_status.clear();
+      g_statusUntil = 0.0;
+    }
     if (g_status.empty())
       return;
     const float k = 1.25f * ds.y / 1080.f;
@@ -1579,16 +1628,74 @@ void draw(const AuroraRecompMenu* mp) {
   // Last device used: its buttons are the ones shown (track_last_device, at the top of draw).
 
   std::vector<Category> cats = build(m);
-  const int builtSub = g_otherSub;  // Otros section the rows were built for
+  const int builtSub = g_otherSub;         // Otros section the rows were built for
+  const bool builtCtrlKb = g_ctrlKeybinds; // Controles Keybinds sub-panel state
+  const bool builtCtrl = g_ctrlPresets;    // Controles Presets sub-panel state
   const int ncat = static_cast<int>(cats.size());
   auto wrap_cat = [&](int i) { return ((i % ncat) + ncat) % ncat; };
   g_cat = wrap_cat(g_catTarget);
   g_row = std::clamp(g_row, 0, static_cast<int>(cats[g_cat].opts.size()) - 1);
   bool changed = false;
-  // Controles: a Button resets the remap (lo 1 controller, 2 keyboard).
+  auto set_toast = [&](const char* msg) {
+    std::lock_guard lk{g_mutex};
+    g_status = msg != nullptr ? msg : "";
+    g_statusUntil = g_status.empty() ? 0.0 : now + 3.0;
+  };
+  // Controles: a Button resets the remap (lo 1 controller, 2 keyboard) or opens Keybinds/Presets (lo 6, 3, 100+).
   auto open_button = [&](const Opt& o) {
     if (o.lo < 0)  // an information row
       return;
+    if (o.lo == 6) {  // Controles: open Keybinds sub-panel
+      g_ctrlKeybindsRow = g_row;
+      g_ctrlKeybinds = true;
+      g_ctrlPresets = false;
+      g_row = 0;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(2);
+      return;
+    }
+    if (o.lo == 3) {  // Controles > Keybinds: open Presets sub-panel
+      g_ctrlRow = g_row;
+      g_ctrlKeybinds = true;
+      g_ctrlPresets = true;
+      g_row = 0;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(2);
+      return;
+    }
+    if (o.lo >= 100 && o.lo < 200) {
+      if (m.preset_apply != nullptr) {
+        char msg[160] = {};
+        const bool ok = m.preset_apply(o.lo - 100, msg, sizeof msg);
+        ctl::sync(m);
+        ctl::apply();
+        changed = ok;
+        snd(ok ? 2 : 4);
+        set_toast(msg);
+      }
+      return;
+    }
+    if (o.lo == 200 || o.lo == 201) {
+      if (m.preset_clipboard != nullptr) {
+        char msg[160] = {};
+        const bool ok = m.preset_clipboard(o.lo - 200, msg, sizeof msg);
+        if (o.lo == 200 && ok) {
+          ctl::sync(m);
+          ctl::apply();
+          changed = true;
+        }
+        snd(ok ? 2 : 4);
+        set_toast(msg);
+      }
+      return;
+    }
+    if (o.lo == 202) {
+      if (m.preset_community_refresh != nullptr)
+        m.preset_community_refresh();
+      snd(2);
+      set_toast(m.preset_community_status != nullptr ? m.preset_community_status() : "");
+      return;
+    }
     if (o.lo >= 10) {  // Otros: open a section
       g_otherRow = g_row;
       g_otherSub = o.lo - 10;
@@ -1648,6 +1755,8 @@ void draw(const AuroraRecompMenu* mp) {
     g_cat = wrap_cat(g_catTarget);
     g_row = 0;
     g_otherSub = -1;
+    g_ctrlKeybinds = false;
+    g_ctrlPresets = false;
     g_scroll = g_scrollTarget = g_selY = 0.f;
   };
   auto change_row = [&](Opt& o, int dir) {
@@ -1662,6 +1771,26 @@ void draw(const AuroraRecompMenu* mp) {
     snd(4);
     set_open(mp, false);
   };
+  auto go_back = [&] {
+    if (g_otherSub >= 0 && std::strcmp(cats[g_cat].id, "sec_other") == 0) {
+      g_otherSub = -1;  // back to the Otros sections
+      g_row = g_otherRow;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(4);
+    } else if (g_ctrlPresets && std::strcmp(cats[g_cat].id, "sec_controls") == 0) {
+      g_ctrlPresets = false;  // back to the Keybinds list
+      g_row = g_ctrlRow;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(4);
+    } else if (g_ctrlKeybinds && std::strcmp(cats[g_cat].id, "sec_controls") == 0) {
+      g_ctrlKeybinds = false;  // back to the Controles list
+      g_row = g_ctrlKeybindsRow;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(4);
+    } else {
+      start_close();
+    }
+  };
 
   // Input: pad, keyboard. Back: pad_back_key() (west as in the game's menus, east with "Back with
   // East"), Esc, Backspace, F1, SELECT.
@@ -1673,13 +1802,7 @@ void draw(const AuroraRecompMenu* mp) {
     if (pressed({ImGuiKey_Escape, pad_back_key(), ImGuiKey_Backspace, ImGuiKey_F1,
                  ImGuiKey_GamepadBack},
                 false)) {
-      if (g_otherSub >= 0 && std::strcmp(cats[g_cat].id, "sec_other") == 0) {
-        g_otherSub = -1;  // back to the Otros sections
-        g_row = g_otherRow;
-        g_scroll = g_scrollTarget = g_selY = 0.f;
-        snd(4);
-      } else
-        start_close();
+      go_back();
     } else if (pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp}, false)) {
       switch_cat(-1);
     } else if (pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown, ImGuiKey_Tab}, false)) {
@@ -1766,9 +1889,11 @@ void draw(const AuroraRecompMenu* mp) {
   const bool moved = io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f;
   auto hover = [&](ImVec2 a, ImVec2 b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
 
-  if (g_otherSub != builtSub)  // a section opened / closed by the input above: its rows this frame
+  if (g_otherSub != builtSub || g_ctrlKeybinds != builtCtrlKb || g_ctrlPresets != builtCtrl)  // a sub-panel opened / closed by the input above
     cats = build(m);
-  const int builtSub2 = g_otherSub;  // a click on a section below opens it next frame: no text flash
+  const int builtSub2 = g_otherSub;
+  const bool builtCtrlKb2 = g_ctrlKeybinds;
+  const bool builtCtrl2 = g_ctrlPresets;
   Category& cur = cats[g_cat];
   const int nrows = static_cast<int>(cur.opts.size());
   g_row = std::clamp(g_row, 0, nrows - 1);
@@ -2190,7 +2315,7 @@ void draw(const AuroraRecompMenu* mp) {
     back_arrow(dl, aa + ImVec2(so, so), aw, ah, shadow, ath);
     back_arrow(dl, aa, aw, ah, white, ath);
     if (click && hover(a, b))
-      start_close();
+      go_back();
   }
 
   // ---- Notes: the selected option's note (both games), the mods restart warning ----
@@ -2216,7 +2341,8 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   // ---- Description of the selected option, always, under the rows (left of the Back prompt) ----
-  if (!g_coop && g_otherSub == builtSub2 && g_row >= 0 && g_row < (int)cur.opts.size() &&
+  if (!g_coop && g_otherSub == builtSub2 && g_ctrlKeybinds == builtCtrlKb2 && g_ctrlPresets == builtCtrl2 && g_row >= 0 &&
+      g_row < (int)cur.opts.size() &&
       cur.opts[g_row].box == nullptr && cur.opts[g_row].desc != nullptr && cur.opts[g_row].desc[0] != '\0') {
     const float x0 = L.nameX, x1 = L.narrow ? L.promptR - 400.f : L.sbX1;
     const float y0 = L.listY0 + L.rows * L.pitch + 6.f, y1 = 1072.f;
@@ -2271,6 +2397,7 @@ uint32_t aurora_pcmenu_take_sounds() { return aurora::pcmenu::g_sounds.exchange(
 void aurora_pcmenu_set_status(const char* text) {
   std::lock_guard lk{aurora::pcmenu::g_mutex};
   aurora::pcmenu::g_status = text != nullptr ? text : "";
+  aurora::pcmenu::g_statusUntil = 0.0;
 }
 // The runtime's art for the menu (runtime/src/menu_assets.cpp).
 void aurora_pcmenu_set_assets(const AuroraMenuAssets* assets) { aurora::pcmenu::g_assets = assets; }

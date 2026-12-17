@@ -223,6 +223,19 @@ void SettingsSave();           // back to SonicHeroes.ini
 void SettingsUpdateFrame();    // once per presented frame
 void ApplyFrameRate(bool reask = false);  // frame_rate inside levels only, 60 elsewhere
 
+// ---- control_presets.cpp ----
+void PresetsInit();
+int PresetsCount();
+const char* PresetsName(int i);
+const char* PresetsDesc(int i);
+bool PresetsApply(int i, char* msg, int msg_len);
+int PresetsLegacyGet();
+void PresetsLegacySet(int on);
+bool PresetsClipboard(int mode, char* msg, int msg_len);
+void PresetsCommunityRefresh();
+const char* PresetsCommunityStatus();
+uint16_t PresetsExtraKeyboardButtons();
+
 // ---- updater.cpp / update_window.cpp ----
 // true: an update was started and the caller exits.
 bool UpdateCheck(const std::filesystem::path& exe_dir);

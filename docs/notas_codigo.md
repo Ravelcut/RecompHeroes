@@ -950,3 +950,20 @@ read guest memory; when everything before it in the queued chunks just sets regi
 direct XF, BP, vertex-cache invalidate: nothing read from guest memory), it is completed now.
 Caller holds g_mutex.
 ```
+
+## control presets
+
+`runtime/src/control_presets.cpp`, `lib/GXRuntime/graphics/aurora/lib/pc_menu.cpp`
+
+```
+Controles > Presets (issue #37): built-in layouts (Recomp Default, Classic 2004 PC, Modern WASD,
+Modern Controller LB/RB), Classic 2004 PC toggle, local presets/ (.preset / .txt), clipboard
+import/export, and the GitHub community preset hook.
+Share format: "SHCP1:" + URL-safe Base64 of Zstd-compressed key=value lines (name, author, desc,
+pad, keys; comma-separated secondary keys like "x=S,B|y=A,Y" are supported and merged on the
+keyboard port via PresetsExtraKeyboardButtons() while preserving primary bindings in SonicHeroes.ini;
+plain key=value and multi-line SHCP1: manifests are also accepted).
+GitHub plug-in point: kCommunityPresetsUrl and FetchCommunityManifest() in control_presets.cpp
+(hosted under raw.githubusercontent.com / github.com / api.github.com; cached locally as
+community_presets.txt in UserDataDir).
+```

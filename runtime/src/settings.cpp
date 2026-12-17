@@ -99,6 +99,15 @@ struct AuroraRecompMenu {
     bool* cheat_flyinf;
     bool* cheat_spboost;
     bool* cheat_sptime;
+    int (*preset_count)();
+    const char* (*preset_name)(int);
+    const char* (*preset_desc)(int);
+    bool (*preset_apply)(int, char* msg, int msg_len);
+    int (*preset_legacy_get)();
+    void (*preset_legacy_set)(int);
+    bool (*preset_clipboard)(int mode, char* msg, int msg_len);
+    void (*preset_community_refresh)();
+    const char* (*preset_community_status)();
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -728,6 +737,7 @@ void SettingsApplyRenderer() {
     static AuroraRecompMenu menu{};
     if (menu.aspect == nullptr) {
         g_menu_aspect = g_settings.aspect == Aspect::Wide16x9 ? 1 : g_settings.aspect == Aspect::Auto ? 2 : 0;
+        PresetsInit();
         menu = {&g_menu_aspect,        &g_settings.internal_scale, &g_settings.model_shine,
                 &g_settings.texture_smooth, &g_settings.anisotropy, &g_settings.pillarbox_2d,
                 &g_settings.show_fps,  &g_settings.fullscreen,     &g_settings.hud_wide, &g_settings.vsync,
@@ -747,7 +757,8 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_blast_gate,
                 &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10,
                 &g_settings.full_speed_moveset, &g_settings.pal60_speed, &g_settings.rumble_strength,
-                &g_settings.cheat_rings999, &g_settings.cheat_moonjump, &g_settings.cheat_flyinf, &g_settings.cheat_spboost, &g_settings.cheat_sptime};
+                &g_settings.cheat_rings999, &g_settings.cheat_moonjump, &g_settings.cheat_flyinf, &g_settings.cheat_spboost, &g_settings.cheat_sptime,
+                &PresetsCount, &PresetsName, &PresetsDesc, &PresetsApply, &PresetsLegacyGet, &PresetsLegacySet, &PresetsClipboard, &PresetsCommunityRefresh, &PresetsCommunityStatus};
         aurora_set_recomp_menu(&menu);
         aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);

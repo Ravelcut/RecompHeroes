@@ -279,6 +279,8 @@ void SiLatchPads() {
         p.substick_x = static_cast<decltype(p.substick_x)>(cx);
         p.substick_y = static_cast<decltype(p.substick_y)>(cy);
     }
+    if (const int kp = KeyboardPort(); kp >= 0 && kp < 4)
+        pads[kp].button |= PresetsExtraKeyboardButtons();
     if (CheatFreecamPad(pads[0].button, pads[0].stick_x, pads[0].stick_y, pads[0].substick_x, pads[0].substick_y,
                         pads[0].trigger_left, pads[0].trigger_right))
     {
