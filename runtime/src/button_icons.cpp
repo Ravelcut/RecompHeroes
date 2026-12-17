@@ -1116,6 +1116,7 @@ void RefreshPrompts() {
     const unsigned route = g_route.load();
     const bool keyboard = (route & 1u) != 0;
     const bool swap = (route & 2u) != 0;
+    const bool in_stage = (route & 4u) != 0;
     KeyLabels labels;
     std::array<int, 4> inputs{-2, -2, -2, -2};
     int style = 4;
@@ -1128,7 +1129,8 @@ void RefreshPrompts() {
             const int index = PADGetIndexForPort(0);
             style = ResolveStyleForIndex(g_requested_style.load(), index < 0 ? 0 : index);
             u32 count = 0;
-            const auto* map = PADGetButtonMappings(0, &count);
+            const auto* map =
+                in_stage ? PADGetButtonMappings(0, &count) : PADGetDefaultButtonMappings(0, &count);
             for (u32 j = 0; map && j < count; ++j)
                 for (size_t i = 0; i < inputs.size(); ++i)
                     if (uint32_t(map[j].padButton) == kPromptButtons[i])
@@ -1213,7 +1215,8 @@ void ButtonIconsDevice(bool keyboard, bool swap_back) {
         if (const int32_t index = PADGetIndexForPort(0); index >= 0)
             pad = (unsigned(index + 1) & 0xFFu) | (unsigned(PADGetControllerTypeForIndex(u32(index))) & 0xFFu) << 8;
     }
-    const unsigned route = unsigned(keyboard) | (unsigned(swap_back) << 1) | (pad << 2);
+    const bool in_stage = StageLoaded();
+    const unsigned route = unsigned(keyboard) | (unsigned(swap_back) << 1) | (unsigned(in_stage) << 2) | (pad << 3);
     if (g_route.load() != route) {
         g_route.store(route);
         RequestButtonIcons();

@@ -247,6 +247,8 @@ void PADBlockInput(bool block);
  * from a trigger mapped to L / R (a button there gives the full press). */
 void PADSetUserButtonMapping(const PADButtonMapping* buttons /* [PAD_BUTTON_COUNT] */);
 BOOL PADGetUserButtonMapping(PADButtonMapping* out /* [PAD_BUTTON_COUNT] */);
+void PADSetUseDefaultMapping(bool useDefault);
+const PADButtonMapping* PADGetDefaultButtonMappings(u32 port, u32* buttonCount);
 /* The default mapping of the first controller (by its type), with L / R on the triggers. */
 void PADGetDefaultButtonMappingForIndex(u32 index, PADButtonMapping* out /* [PAD_BUTTON_COUNT] */);
 /* First native button (or PAD_NATIVE_TRIGGER_*) held on any controller, -1 none. */

@@ -7,6 +7,7 @@
 #include <SDL3/SDL_mouse.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <array>
 #include <cmath>
@@ -296,6 +297,7 @@ bool g_blockPAD = false;
 // The player's remap (PADSetUserButtonMapping): every controller uses it instead of its default.
 bool g_userMappingSet = false;
 std::array<PADButtonMapping, PAD_BUTTON_COUNT> g_userMapping{};
+std::atomic<bool> g_useDefaultMapping{false};
 bool g_suppressHeldOnRead = false;
 // PADSetStickDeadZones: radial dead zone per stick (left, right) in percent, < 0 = m_deadZones as before;
 // the game's own per-axis minimum, added back to every moved axis.
@@ -498,47 +500,40 @@ void PADSetPortForId(const u32 id, const s32 port) {
     SDL_SetGamepadPlayerIndex(it->second.m_controller, port);
 }
 
-void __PADSetDefaultMapping(aurora::input::GameController* controller) /*  NOLINT(*-reserved-identifier) */
-{
+const std::array<PADButtonMapping, PAD_BUTTON_COUNT>&
+default_buttons_for(const aurora::input::GameController* controller) {
   switch (SDL_GetGamepadType(controller->m_controller)) {
   case SDL_GAMEPAD_TYPE_XBOX360:
-    controller->m_buttonMapping = g_defaultButtonsXBox360;
-    break;
+    return g_defaultButtonsXBox360;
   case SDL_GAMEPAD_TYPE_XBOXONE:
-    controller->m_buttonMapping = g_defaultButtonsXBoxOne;
-    break;
+    return g_defaultButtonsXBoxOne;
   case SDL_GAMEPAD_TYPE_STANDARD:
-    controller->m_buttonMapping = g_defaultButtonsStandard;
-    break;
+    return g_defaultButtonsStandard;
   case SDL_GAMEPAD_TYPE_PS3:
-    controller->m_buttonMapping = g_defaultButtonsPS3;
-    break;
+    return g_defaultButtonsPS3;
   case SDL_GAMEPAD_TYPE_PS4:
-    controller->m_buttonMapping = g_defaultButtonsPS4;
-    break;
+    return g_defaultButtonsPS4;
   case SDL_GAMEPAD_TYPE_PS5:
-    controller->m_buttonMapping = g_defaultButtonsPS5;
-    break;
+    return g_defaultButtonsPS5;
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
     if (controller->m_pid == 0x2073) {
-      controller->m_buttonMapping = g_defaultButtonsNSOGamecube;
-    } else {
-      controller->m_buttonMapping = g_defaultButtonsProCon;
+      return g_defaultButtonsNSOGamecube;
     }
-    break;
+    return g_defaultButtonsProCon;
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
-    controller->m_buttonMapping = g_defaultButtonsJoyConRight;
-    break;
+    return g_defaultButtonsJoyConRight;
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-    controller->m_buttonMapping = g_defaultButtonsJoyConLeft;
-    break;
+    return g_defaultButtonsJoyConLeft;
   case SDL_GAMEPAD_TYPE_GAMECUBE:
-    controller->m_buttonMapping = g_defaultButtonsGamecube;
-    break;
+    return g_defaultButtonsGamecube;
   default:
-    controller->m_buttonMapping = g_defaultButtonsStandard;
-    break;
+    return g_defaultButtonsStandard;
   }
+}
+
+void __PADSetDefaultMapping(aurora::input::GameController* controller) /*  NOLINT(*-reserved-identifier) */
+{
+  controller->m_buttonMapping = default_buttons_for(controller);
 }
 
 void __PADLoadMapping(aurora::input::GameController* controller) /*  NOLINT(*-reserved-identifier) */ {
@@ -861,18 +856,22 @@ u32 PADRead(PADStatus* status) {
 
     if (controller) {
       EnsureMappingLoaded(controller);
+      const bool useDefault = g_useDefaultMapping.load(std::memory_order_relaxed);
+      const auto& activeButtons = useDefault ? default_buttons_for(controller) : controller->m_buttonMapping;
       bool leftTriggerSet = false;
       bool rightTriggerSet = false;
-      std::ranges::for_each(controller->m_buttonMapping, [&controller, &i, &status, &leftTriggerSet,
-                                                          &rightTriggerSet](const auto& mapping) {
+      std::ranges::for_each(activeButtons, [&controller, &i, &status, &leftTriggerSet, &rightTriggerSet,
+                                            useDefault](const auto& mapping) {
         if (native_pressed(controller, mapping.nativeButton)) {
           status[i].button |= mapping.padButton;
         }
 
-        if (mapping.padButton == PAD_TRIGGER_L && (mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID || g_userMappingSet)) {
+        if (mapping.padButton == PAD_TRIGGER_L &&
+            (mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID || (g_userMappingSet && !useDefault))) {
           leftTriggerSet = true;
         }
-        if (mapping.padButton == PAD_TRIGGER_R && (mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID || g_userMappingSet)) {
+        if (mapping.padButton == PAD_TRIGGER_R &&
+            (mapping.nativeButton != PAD_NATIVE_BUTTON_INVALID || (g_userMappingSet && !useDefault))) {
           rightTriggerSet = true;
         }
       });
@@ -971,7 +970,8 @@ u32 PADRead(PADStatus* status) {
 
       Sint16 tl = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_L));
       Sint16 tr = std::max(static_cast<Sint16>(0), _get_axis_value(controller, PAD_AXIS_TRIGGER_R));
-      if (g_userMappingSet) {  // a trigger moved to another button no longer drives L / R
+      if (g_userMappingSet &&
+          !g_useDefaultMapping.load(std::memory_order_relaxed)) {  // a trigger moved to another button no longer drives L / R
         tl = user_trigger_analog(controller, PAD_TRIGGER_L);
         tr = user_trigger_analog(controller, PAD_TRIGGER_R);
       }
@@ -1306,6 +1306,16 @@ PADButtonMapping* PADGetButtonMappings(const u32 port, u32* buttonCount) {
 
   *buttonCount = PAD_BUTTON_COUNT;
   return controller->m_buttonMapping.data();
+}
+
+const PADButtonMapping* PADGetDefaultButtonMappings(const u32 port, u32* buttonCount) {
+  const auto* controller = aurora::input::get_controller_for_player(port);
+  if (controller == nullptr || controller->m_controller == nullptr) {
+    *buttonCount = 0;
+    return nullptr;
+  }
+  *buttonCount = PAD_BUTTON_COUNT;
+  return default_buttons_for(controller).data();
 }
 
 void PADSetAxisMapping(const u32 port, const PADAxisMapping mapping) {
@@ -1740,6 +1750,10 @@ void PADSetUserButtonMapping(const PADButtonMapping* buttons) {
     else
       __PADSetDefaultMapping(&controller);
   }
+}
+
+void PADSetUseDefaultMapping(const bool useDefault) {
+  g_useDefaultMapping.store(useDefault, std::memory_order_relaxed);
 }
 
 BOOL PADGetUserButtonMapping(PADButtonMapping* out) {

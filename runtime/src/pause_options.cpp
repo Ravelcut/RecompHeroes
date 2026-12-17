@@ -3,6 +3,7 @@
 // Notas: docs/notas_codigo.md#pause_options
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -384,6 +385,7 @@ bool BuildHead(const Tex& t, std::vector<uint8_t>& out, uint32_t& h) {
 }
 
 bool g_have_words = false;
+std::atomic<uint32_t> g_pause_last_frame{0u};
 std::vector<uint8_t> g_word[5];
 bool g_word_ok[5] = {};
 int g_word_slot_lang = -1;  // language of the word in gxcore slot 2
@@ -522,11 +524,18 @@ void PauseOptionsInit() {
     Log("pause: Options line art %s (words %d%d%d%d%d)", g_have_head ? "ok" : "no disponible", g_word_ok[0],
         g_word_ok[1], g_word_ok[2], g_word_ok[3], g_word_ok[4]);
 }
+bool PauseMenuActive() {
+    if (!StageLoaded())
+        return false;
+    const uint32_t last = g_pause_last_frame.load(std::memory_order_relaxed);
+    return last != 0u && (gxc::g_hud_frame - last) <= 2u;
+}
 }  // namespace sh
 
 // fn_80019BFC: pause menu cursor, four lines (Continue / Restart / Options / Quit).
 PPC_EXTERN_FUNC(sub_80019BFC_orig);
 void wrap_fn_80019BFC(PPCContext& ctx, uint8_t* base) {
+    g_pause_last_frame.store(gxc::g_hud_frame != 0u ? gxc::g_hud_frame : 1u, std::memory_order_relaxed);
     const uint32_t self = ctx.r[3];
     // Sounds of the PC options menu open over this screen, played by the game (cursor, decide, back).
     if (const uint32_t snd = aurora_pcmenu_take_sounds()) {

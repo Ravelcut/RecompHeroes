@@ -266,6 +266,7 @@ bool StageLangReplace(uint64_t hash, uint32_t w, uint32_t h, std::vector<uint8_t
                       uint32_t& out_h);
 extern int g_lang_txd;        // last language given to SetModeSwitch (game order; its DOL texture dictionary)
 void PauseOptionsInit();      // pause_options.cpp
+bool PauseMenuActive();       // pause_options.cpp: true while the in-stage pause menu is active
 // After each Expand2 (hle.cpp): MAIN.ANM gets the EXIT card (main_menu_exit.cpp). Returns the new size.
 uint32_t MainMenuAfterExpand(PPCContext& ctx, uint8_t* base, uint32_t dst, uint32_t size);
 // Texture hook: the EXIT card's 4x art with HD menu words.

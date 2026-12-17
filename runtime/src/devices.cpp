@@ -24,6 +24,7 @@ extern "C" {
 #include "platform.h"
 
 void FrameTrace(const char* what, unsigned arg);  // hle.cpp: SH_FRAME_TRACE
+extern "C" void PADSetUseDefaultMapping(bool useDefault);
 
 namespace sh {
 namespace {
@@ -243,6 +244,7 @@ void SiLatchPads() {
     if (dol_platform_available()) {
         ApplyPlayerDevices();
         StickOptionsBefore();  // Controles: stick dead zones (aurora applies them)
+        PADSetUseDefaultMapping(!StageLoaded() || PauseMenuActive());
         dol_platform_pad_read(pads);
         connected = ConnectedMask(pads);
         for (uint32_t ch = 0; ch < 4; ch++)
