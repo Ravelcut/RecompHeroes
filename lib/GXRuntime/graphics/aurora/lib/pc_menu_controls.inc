@@ -40,9 +40,26 @@ constexpr Action kActions[] = {
 };
 constexpr int kN = static_cast<int>(sizeof(kActions) / sizeof(kActions[0]));
 constexpr u32 kNone = PAD_NATIVE_BUTTON_INVALID;
-bool pad_action(int i) { return kActions[i].btn != 0; }
+
+struct AdvAction {
+  const char* id;
+  const char* name;
+  u32 defPad;
+  int defKey;
+};
+constexpr AdvAction kAdvActions[] = {
+    {"attack", "Acción / Ataque", SDL_GAMEPAD_BUTTON_WEST, SDL_SCANCODE_K},
+    {"light_dash", "Light Speed Dash", SDL_GAMEPAD_BUTTON_LEFT_STICK, PAD_KEY_INVALID},
+    {"grab", "Agarrar palanca / interruptor", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, PAD_KEY_INVALID},
+};
+constexpr int kAdvN = static_cast<int>(sizeof(kAdvActions) / sizeof(kAdvActions[0]));
+
+bool is_adv(int i) { return i >= kN && i < kN + kAdvN; }
+bool pad_action(int i) { return is_adv(i) || (i >= 0 && i < kN && kActions[i].btn != 0); }
 int count() { return kN; }
 const char* action_name(int i) { return kActions[i].name; }
+int adv_count() { return kAdvN; }
+const char* adv_action_name(int i) { return kAdvActions[i].name; }
 
 // Native controller inputs by ini name.
 constexpr std::pair<u32, const char*> kNative[] = {
@@ -70,6 +87,15 @@ int g_key[kN];      // SDL scancode per action, PAD_KEY_INVALID none
 bool g_padCustom = false, g_keyCustom = false;
 bool g_loaded = false;
 std::string g_padIni, g_keyIni;  // what was last loaded / saved
+
+u32 g_advPad[kAdvN] = {kAdvActions[0].defPad, kAdvActions[1].defPad, kAdvActions[2].defPad};
+int g_advKey[kAdvN] = {kAdvActions[0].defKey, kAdvActions[1].defKey, kAdvActions[2].defKey};
+bool g_advPadCustom = false, g_advKeyCustom = false;
+bool g_advLoaded = false;
+std::string g_advPadIni, g_advKeyIni;
+
+u32 pad_val(int i) { return is_adv(i) ? g_advPad[i - kN] : g_pad[i]; }
+int key_val(int i) { return is_adv(i) ? g_advKey[i - kN] : g_key[i]; }
 
 // Capture ("Pulsa...").
 bool g_cap = false;
@@ -99,9 +125,9 @@ std::string trim(std::string s) {
   return s.substr(a);
 }
 
-// "id=name|id=name": calls f(action, name) for the known ids.
+// "id=name|id=name": calls f(id, name).
 template <typename F>
-void parse(const char* text, F&& f) {
+void parse_pairs(const char* text, F&& f) {
   const std::string s = text != nullptr ? text : "";
   size_t pos = 0;
   while (pos < s.size()) {
@@ -113,11 +139,87 @@ void parse(const char* text, F&& f) {
     const size_t eq = item.find('=');
     if (eq == std::string::npos)
       continue;
-    const std::string id = trim(item.substr(0, eq)), name = trim(item.substr(eq + 1));
-    for (int i = 0; i < kN; ++i)
-      if (id == kActions[i].id)
-        f(i, name);
+    f(trim(item.substr(0, eq)), trim(item.substr(eq + 1)));
   }
+}
+
+bool decode_pad_name(const std::string& n, u32* out) {
+  for (const auto& [v, name] : kNative)
+    if (n == name) {
+      *out = v;
+      return true;
+    }
+  return false;
+}
+
+bool decode_key_name(const std::string& n, int* out) {
+  if (n == "none") {
+    *out = PAD_KEY_INVALID;
+    return true;
+  }
+  // sc:N, the physical scancode, for keys whose SDL name cannot be stored (format_keys).
+  if (n.starts_with("sc:")) {
+    int value = 0;
+    const char* end = n.data() + n.size();
+    const auto result = std::from_chars(n.data() + 3, end, value);
+    if (result.ec == std::errc{} && result.ptr == end && value >= 4 && value < SDL_SCANCODE_COUNT) {
+      *out = value;
+      return true;
+    }
+    return false;
+  }
+  const SDL_Scancode sc = SDL_GetScancodeFromName(n.c_str());
+  if (sc != SDL_SCANCODE_UNKNOWN) {
+    *out = static_cast<int>(sc);
+    return true;
+  }
+  return false;
+}
+
+const char* encode_pad_name(u32 v) {
+  for (const auto& [code, name] : kNative)
+    if (code == v)
+      return name;
+  return "none";
+}
+
+std::string encode_key_name(int sc) {
+  if (sc <= 0)
+    return "none";
+  const char* n = SDL_GetScancodeName(static_cast<SDL_Scancode>(sc));
+  const std::string sn = n != nullptr ? n : "";
+  if (!sn.empty() && sn.find_first_of(";|=") == std::string::npos && sn != "none" &&
+      SDL_GetScancodeFromName(sn.c_str()) == static_cast<SDL_Scancode>(sc))
+    return sn;
+  return "sc:" + std::to_string(sc);
+}
+
+void adv_defaults() {
+  for (int i = 0; i < kAdvN; ++i) {
+    g_advPad[i] = kAdvActions[i].defPad;
+    g_advKey[i] = kAdvActions[i].defKey;
+  }
+}
+
+void load_adv(const char* pad, const char* keys) {
+  adv_defaults();
+  g_advPadCustom = pad != nullptr && *pad != 0;
+  g_advKeyCustom = keys != nullptr && *keys != 0;
+  if (g_advPadCustom)
+    parse_pairs(pad, [](const std::string& id, const std::string& n) {
+      for (int i = 0; i < kAdvN; ++i)
+        if (id == kAdvActions[i].id)
+          decode_pad_name(n, &g_advPad[i]);
+    });
+  if (g_advKeyCustom)
+    parse_pairs(keys, [](const std::string& id, const std::string& n) {
+      for (int i = 0; i < kAdvN; ++i)
+        if (id == kAdvActions[i].id)
+          decode_key_name(n, &g_advKey[i]);
+    });
+  g_advPadIni = pad != nullptr ? pad : "";
+  g_advKeyIni = keys != nullptr ? keys : "";
+  g_advLoaded = true;
 }
 
 void load(const char* pad, const char* keys) {
@@ -127,31 +229,16 @@ void load(const char* pad, const char* keys) {
   g_padCustom = pad != nullptr && *pad != 0;
   g_keyCustom = keys != nullptr && *keys != 0;
   if (g_padCustom)
-    parse(pad, [](int i, const std::string& n) {
-      if (!pad_action(i))
-        return;
-      for (const auto& [v, name] : kNative)
-        if (n == name)
-          g_pad[i] = v;
+    parse_pairs(pad, [](const std::string& id, const std::string& n) {
+      for (int i = 0; i < kN; ++i)
+        if (id == kActions[i].id && pad_action(i))
+          decode_pad_name(n, &g_pad[i]);
     });
   if (g_keyCustom)
-    parse(keys, [](int i, const std::string& n) {
-      if (n == "none") {
-        g_key[i] = PAD_KEY_INVALID;
-        return;
-      }
-      // sc:N, the physical scancode, for keys whose SDL name cannot be stored (format_keys).
-      if (n.starts_with("sc:")) {
-        int value = 0;
-        const char* end = n.data() + n.size();
-        const auto result = std::from_chars(n.data() + 3, end, value);
-        if (result.ec == std::errc{} && result.ptr == end && value >= 4 && value < SDL_SCANCODE_COUNT)
-          g_key[i] = value;
-        return;
-      }
-      const SDL_Scancode sc = SDL_GetScancodeFromName(n.c_str());
-      if (sc != SDL_SCANCODE_UNKNOWN)
-        g_key[i] = static_cast<int>(sc);
+    parse_pairs(keys, [](const std::string& id, const std::string& n) {
+      for (int i = 0; i < kN; ++i)
+        if (id == kActions[i].id)
+          decode_key_name(n, &g_key[i]);
     });
   g_padIni = pad != nullptr ? pad : "";
   g_keyIni = keys != nullptr ? keys : "";
@@ -165,11 +252,7 @@ std::string format_pad() {
   for (int i = 0; i < kN; ++i) {
     if (!pad_action(i))
       continue;
-    const char* n = "none";
-    for (const auto& [v, name] : kNative)
-      if (v == g_pad[i])
-        n = name;
-    s += std::string(s.empty() ? "" : "|") + kActions[i].id + "=" + n;
+    s += std::string(s.empty() ? "" : "|") + kActions[i].id + "=" + encode_pad_name(g_pad[i]);
   }
   return s;
 }
@@ -178,21 +261,26 @@ std::string format_keys() {
   if (!g_keyCustom)
     return "";
   std::string s;
-  for (int i = 0; i < kN; ++i) {
-    // SDL's name when it reads back as the same key and is safe in the ini (older builds read
-    // names only); else the physical scancode, sc:N (';', '|', '=' or unnamed keys).
-    std::string name = "none";
-    if (g_key[i] > 0) {
-      const char* n = SDL_GetScancodeName(static_cast<SDL_Scancode>(g_key[i]));
-      const std::string sn = n != nullptr ? n : "";
-      if (!sn.empty() && sn.find_first_of(";|=") == std::string::npos && sn != "none" &&
-          SDL_GetScancodeFromName(sn.c_str()) == static_cast<SDL_Scancode>(g_key[i]))
-        name = sn;
-      else
-        name = "sc:" + std::to_string(g_key[i]);
-    }
-    s += std::string(s.empty() ? "" : "|") + kActions[i].id + "=" + name;
-  }
+  for (int i = 0; i < kN; ++i)
+    s += std::string(s.empty() ? "" : "|") + kActions[i].id + "=" + encode_key_name(g_key[i]);
+  return s;
+}
+
+std::string format_adv_pad() {
+  if (!g_advPadCustom)
+    return "";
+  std::string s;
+  for (int i = 0; i < kAdvN; ++i)
+    s += std::string(s.empty() ? "" : "|") + kAdvActions[i].id + "=" + encode_pad_name(g_advPad[i]);
+  return s;
+}
+
+std::string format_adv_keys() {
+  if (!g_advKeyCustom)
+    return "";
+  std::string s;
+  for (int i = 0; i < kAdvN; ++i)
+    s += std::string(s.empty() ? "" : "|") + kAdvActions[i].id + "=" + encode_key_name(g_advKey[i]);
   return s;
 }
 
@@ -243,8 +331,9 @@ void apply() {
   pad_prompt::g_bindings_generation.fetch_add(1);
 }
 
-// The menu's buffers (runtime SonicHeroes.ini), kControlsLen bytes each.
+// The menu's buffers (runtime SonicHeroes.ini), kIniLen / kAdvIniLen bytes each.
 constexpr size_t kIniLen = 512;
+constexpr size_t kAdvIniLen = 256;
 void store(const AuroraRecompMenu& m) {
   g_padIni = format_pad();
   g_keyIni = format_keys();
@@ -252,17 +341,42 @@ void store(const AuroraRecompMenu& m) {
     SDL_strlcpy(m.controls_pad, g_padIni.c_str(), kIniLen);
   if (m.controls_keys != nullptr)
     SDL_strlcpy(m.controls_keys, g_keyIni.c_str(), kIniLen);
+  g_advPadIni = format_adv_pad();
+  g_advKeyIni = format_adv_keys();
+  if (m.adv_action_pad != nullptr)
+    SDL_strlcpy(m.adv_action_pad, g_advPadIni.c_str(), kAdvIniLen);
+  if (m.adv_action_keys != nullptr)
+    SDL_strlcpy(m.adv_action_keys, g_advKeyIni.c_str(), kAdvIniLen);
 }
 
 void sync(const AuroraRecompMenu& m) {
-  if (m.controls_pad == nullptr)
-    return;
-  if (!g_loaded || g_padIni != m.controls_pad || g_keyIni != m.controls_keys)
+  if (m.controls_pad != nullptr && (!g_loaded || g_padIni != m.controls_pad || g_keyIni != m.controls_keys))
     load(m.controls_pad, m.controls_keys);
+  if (m.adv_action_pad != nullptr &&
+      (!g_advLoaded || g_advPadIni != m.adv_action_pad || g_advKeyIni != m.adv_action_keys))
+    load_adv(m.adv_action_pad, m.adv_action_keys);
 }
 
 // Gives action i the new input; one already used by another action swaps with it.
 void assign(int i, int col, int value) {
+  if (is_adv(i)) {
+    const int ai = i - kN;
+    if (col == 0) {
+      g_advPadCustom = true;
+      const u32 v = static_cast<u32>(value);
+      for (int j = 0; j < kAdvN; ++j)
+        if (j != ai && g_advPad[j] == v && v != kNone)
+          g_advPad[j] = g_advPad[ai];
+      g_advPad[ai] = v;
+    } else {
+      g_advKeyCustom = true;
+      for (int j = 0; j < kAdvN; ++j)
+        if (j != ai && g_advKey[j] == value && value != PAD_KEY_INVALID)
+          g_advKey[j] = g_advKey[ai];
+      g_advKey[ai] = value;
+    }
+    return;
+  }
   if (col == 0) {
     if (!g_padCustom) {  // the first change starts from the defaults shown
       pad_defaults(g_pad);
@@ -282,8 +396,12 @@ void assign(int i, int col, int value) {
   }
 }
 
-void reset(int which) {  // 1 controller, 2 keyboard
-  if (which == 1) {
+void reset(int which) {  // 1 controller, 2 keyboard, 5 advanced actions
+  if (which == 5) {
+    g_advPadCustom = false;
+    g_advKeyCustom = false;
+    adv_defaults();
+  } else if (which == 1) {
     g_padCustom = false;
     pad_defaults(g_pad);
   } else {

@@ -44,6 +44,10 @@ std::atomic<bool> g_optionsScreen{false};
 bool g_open = false;
 int g_cat = 0, g_row = 0;
 int g_otherSub = -1, g_otherRow = 0;  // Otros: the section open (-1 the list) and its row in the list
+bool g_ctrlKeybinds = false;          // Controles: Keybinds sub-panel open
+int g_ctrlKeybindsRow = 0;
+bool g_ctrlAdv = false;               // Controles: Acciones avanzadas sub-panel open
+int g_ctrlAdvRow = 0;
 // Menu sounds asked for this frame (1 cursor, 2 decide, 4 back): the game plays them from its own
 // frame (pause_options.cpp / options_hex.cpp take them with aurora_pcmenu_take_sounds).
 std::atomic<uint32_t> g_sounds{0};
@@ -103,6 +107,8 @@ struct Category {
 namespace ctl {
 int count();
 const char* action_name(int i);
+int adv_count();
+const char* adv_action_name(int i);
 }
 
 std::vector<Category> build(const AuroraRecompMenu& m) {
@@ -342,16 +348,49 @@ std::vector<Category> build(const AuroraRecompMenu& m) {
   if (controls) {
     const char* how = T("Elige mando o teclado con izquierda / derecha y pulsa [A]: luego pulsa el botón o la "
                         "tecla nuevos ([ESC] cancela). Si ya hacía otra acción, se intercambian. [DEL] la quita.");
-    for (int i = 0; i < ctl::count(); ++i) {
-      Opt o{T(ctl::action_name(i)), how, Kind::Bind, [] { return 0; }, [](int) {}, {}, 0, 0, 1};
-      o.bind = i;
-      o.box = how;
-      ctrl.opts.push_back(std::move(o));
+    if (g_ctrlAdv && m.adv_actions != nullptr) {
+      ctrl.opts.clear();
+      auto [ga, sa] = toggle(m.adv_actions);
+      ctrl.opts.push_back({T("Activar acciones avanzadas"),
+                           T("Separa los usos del botón de acción en tres controles independientes: Acción / Ataque, "
+                             "Light Speed Dash y Agarrar palanca / interruptor. Desactivado: comportamiento clásico de "
+                             "Sonic Heroes."),
+                           Kind::Toggle, ga, sa, {T("No"), T("Sí")}, 0, 0, 1});
+      if (*m.adv_actions) {
+        for (int i = 0; i < ctl::adv_count(); ++i) {
+          Opt o{T(ctl::adv_action_name(i)), how, Kind::Bind, [] { return 0; }, [](int) {}, {}, 0, 0, 1};
+          o.bind = ctl::count() + i;
+          o.box = how;
+          ctrl.opts.push_back(std::move(o));
+        }
+        ctrl.opts.push_back({T("Restablecer acciones avanzadas"),
+                             T("Vuelve los botones y teclas de acciones avanzadas a sus valores recomendados."),
+                             Kind::Button, [] { return 0; }, [](int) {}, {}, 5, 0, 1});
+      }
+    } else if (g_ctrlKeybinds) {
+      ctrl.opts.clear();
+      if (m.adv_actions != nullptr) {
+        ctrl.opts.push_back({T("Acciones avanzadas"),
+                             T("Permite asignar controles separados para Ataque / Acción, Light Speed Dash y Agarrar "
+                               "palancas o interruptores."),
+                             Kind::Button, [] { return 0; }, [](int) {}, {}, 4, 0, 1});
+      }
+      for (int i = 0; i < ctl::count(); ++i) {
+        Opt o{T(ctl::action_name(i)), how, Kind::Bind, [] { return 0; }, [](int) {}, {}, 0, 0, 1};
+        o.bind = i;
+        o.box = how;
+        ctrl.opts.push_back(std::move(o));
+      }
+      ctrl.opts.push_back({T("Restablecer mando"), T("Vuelve a los botones de fábrica del mando."), Kind::Button,
+                           [] { return 0; }, [](int) {}, {}, 1, 0, 1});
+      ctrl.opts.push_back({T("Restablecer teclado"), T("Vuelve a las teclas de fábrica."), Kind::Button,
+                           [] { return 0; }, [](int) {}, {}, 2, 0, 1});
+    } else {
+      ctrl.opts.insert(ctrl.opts.begin(),
+                       {T("Asignación de teclas"),
+                        T("Configura los botones del mando y las teclas, los presets y las acciones avanzadas."),
+                        Kind::Button, [] { return 0; }, [](int) {}, {}, 6, 0, 1});
     }
-    ctrl.opts.push_back({T("Restablecer mando"), T("Vuelve a los botones de fábrica del mando."), Kind::Button,
-                         [] { return 0; }, [](int) {}, {}, 1, 0, 1});
-    ctrl.opts.push_back({T("Restablecer teclado"), T("Vuelve a las teclas de fábrica."), Kind::Button,
-                         [] { return 0; }, [](int) {}, {}, 2, 0, 1});
     cats.push_back(std::move(ctrl));
   }
 
@@ -1360,6 +1399,8 @@ void open_menu(const AuroraRecompMenu* m) {
   g_openTime = ImGui::GetTime();
   g_snap = true;
   g_otherSub = -1;
+  g_ctrlKeybinds = false;
+  g_ctrlAdv = false;
   g_catPos = g_catFrom = static_cast<float>(g_catTarget);
   g_catTime = -10.0;
   g_scrollTarget = 0.f;
@@ -1408,6 +1449,9 @@ bool system_key(int sc) {
     return false;
   for (int i = 0; i < ctl::kN; ++i)
     if (ctl::g_key[i] == sc)
+      return false;
+  for (int i = 0; i < ctl::kAdvN; ++i)
+    if (ctl::g_advKey[i] == sc)
       return false;
   return true;
 }
@@ -1580,15 +1624,43 @@ void draw(const AuroraRecompMenu* mp) {
 
   std::vector<Category> cats = build(m);
   const int builtSub = g_otherSub;  // Otros section the rows were built for
+  const bool builtCtrlKb = g_ctrlKeybinds;
+  const bool builtCtrlAdv = g_ctrlAdv;
+  const bool builtAdvOn = m.adv_actions != nullptr && *m.adv_actions;
   const int ncat = static_cast<int>(cats.size());
   auto wrap_cat = [&](int i) { return ((i % ncat) + ncat) % ncat; };
   g_cat = wrap_cat(g_catTarget);
   g_row = std::clamp(g_row, 0, static_cast<int>(cats[g_cat].opts.size()) - 1);
   bool changed = false;
-  // Controles: a Button resets the remap (lo 1 controller, 2 keyboard).
+  // Controles: a Button resets the remap (lo 1 controller, 2 keyboard) or opens Keybinds/Acciones avanzadas.
   auto open_button = [&](const Opt& o) {
     if (o.lo < 0)  // an information row
       return;
+    if (o.lo == 6) {  // Controles: open Keybinds sub-panel
+      g_ctrlKeybindsRow = g_row;
+      g_ctrlKeybinds = true;
+      g_ctrlAdv = false;
+      g_row = 0;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(2);
+      return;
+    }
+    if (o.lo == 4) {  // Controles > Keybinds: open Acciones avanzadas sub-panel
+      g_ctrlAdvRow = g_row;
+      g_ctrlKeybinds = true;
+      g_ctrlAdv = true;
+      g_row = 0;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(2);
+      return;
+    }
+    if (o.lo == 5) {  // Controles > Acciones avanzadas: reset bindings to defaults
+      ctl::reset(5);
+      ctl::store(m);
+      changed = true;
+      snd(2);
+      return;
+    }
     if (o.lo >= 10) {  // Otros: open a section
       g_otherRow = g_row;
       g_otherSub = o.lo - 10;
@@ -1648,6 +1720,8 @@ void draw(const AuroraRecompMenu* mp) {
     g_cat = wrap_cat(g_catTarget);
     g_row = 0;
     g_otherSub = -1;
+    g_ctrlKeybinds = false;
+    g_ctrlAdv = false;
     g_scroll = g_scrollTarget = g_selY = 0.f;
   };
   auto change_row = [&](Opt& o, int dir) {
@@ -1662,6 +1736,26 @@ void draw(const AuroraRecompMenu* mp) {
     snd(4);
     set_open(mp, false);
   };
+  auto go_back = [&] {
+    if (g_otherSub >= 0 && std::strcmp(cats[g_cat].id, "sec_other") == 0) {
+      g_otherSub = -1;  // back to the Otros sections
+      g_row = g_otherRow;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(4);
+    } else if (g_ctrlAdv && std::strcmp(cats[g_cat].id, "sec_controls") == 0) {
+      g_ctrlAdv = false;  // back to Keybinds
+      g_row = g_ctrlAdvRow;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(4);
+    } else if (g_ctrlKeybinds && std::strcmp(cats[g_cat].id, "sec_controls") == 0) {
+      g_ctrlKeybinds = false;  // back to Controles
+      g_row = g_ctrlKeybindsRow;
+      g_scroll = g_scrollTarget = g_selY = 0.f;
+      snd(4);
+    } else {
+      start_close();
+    }
+  };
 
   // Input: pad, keyboard. Back: pad_back_key() (west as in the game's menus, east with "Back with
   // East"), Esc, Backspace, F1, SELECT.
@@ -1673,13 +1767,7 @@ void draw(const AuroraRecompMenu* mp) {
     if (pressed({ImGuiKey_Escape, pad_back_key(), ImGuiKey_Backspace, ImGuiKey_F1,
                  ImGuiKey_GamepadBack},
                 false)) {
-      if (g_otherSub >= 0 && std::strcmp(cats[g_cat].id, "sec_other") == 0) {
-        g_otherSub = -1;  // back to the Otros sections
-        g_row = g_otherRow;
-        g_scroll = g_scrollTarget = g_selY = 0.f;
-        snd(4);
-      } else
-        start_close();
+      go_back();
     } else if (pressed({ImGuiKey_GamepadL1, ImGuiKey_Q, ImGuiKey_PageUp}, false)) {
       switch_cat(-1);
     } else if (pressed({ImGuiKey_GamepadR1, ImGuiKey_E, ImGuiKey_PageDown, ImGuiKey_Tab}, false)) {
@@ -1766,9 +1854,12 @@ void draw(const AuroraRecompMenu* mp) {
   const bool moved = io.MouseDelta.x != 0.f || io.MouseDelta.y != 0.f;
   auto hover = [&](ImVec2 a, ImVec2 b) { return mouse.x >= a.x && mouse.x < b.x && mouse.y >= a.y && mouse.y < b.y; };
 
-  if (g_otherSub != builtSub)  // a section opened / closed by the input above: its rows this frame
+  if (g_otherSub != builtSub || g_ctrlKeybinds != builtCtrlKb || g_ctrlAdv != builtCtrlAdv ||
+      (m.adv_actions != nullptr && *m.adv_actions != builtAdvOn))  // a section opened / closed by the input above
     cats = build(m);
   const int builtSub2 = g_otherSub;  // a click on a section below opens it next frame: no text flash
+  const bool builtCtrlKb2 = g_ctrlKeybinds;
+  const bool builtCtrlAdv2 = g_ctrlAdv;
   Category& cur = cats[g_cat];
   const int nrows = static_cast<int>(cur.opts.size());
   g_row = std::clamp(g_row, 0, nrows - 1);
@@ -2041,16 +2132,16 @@ void draw(const AuroraRecompMenu* mp) {
           } else if (fixed) {
             ctl::stick_icon(dl, pstyle, opt.bind, c, ih, 0.6f * a);
           } else if (col == 0) {
-            if (ctl::pad_icon(dl, pstyle, ctl::g_pad[opt.bind], c, ih, a) <= 0.f) {
+            if (ctl::pad_icon(dl, pstyle, ctl::pad_val(opt.bind), c, ih, a) <= 0.f) {
               const char* none = "-";
               text(dl, ImVec2(c.x - text_w(none, k) * 0.5f, c.y - mid_off(k)), k, rgba(255, 255, 255, 0.6f * a), none);
             }
-          } else if (ctl::g_key[opt.bind] > 0) {
+          } else if (ctl::key_val(opt.bind) > 0) {
             float kh = ih * 0.9f;
-            const float w = ctl::key_icon(dl, ctl::g_key[opt.bind], c, kh, a, true);
+            const float w = ctl::key_icon(dl, ctl::key_val(opt.bind), c, kh, a, true);
             if (w > 196.f * s)
               kh *= 196.f * s / w;
-            ctl::key_icon(dl, ctl::g_key[opt.bind], c, kh, a);
+            ctl::key_icon(dl, ctl::key_val(opt.bind), c, kh, a);
           } else {
             const char* none = "-";
             text(dl, ImVec2(c.x - text_w(none, k) * 0.5f, c.y - mid_off(k)), k, rgba(255, 255, 255, 0.6f * a), none);
@@ -2190,7 +2281,7 @@ void draw(const AuroraRecompMenu* mp) {
     back_arrow(dl, aa + ImVec2(so, so), aw, ah, shadow, ath);
     back_arrow(dl, aa, aw, ah, white, ath);
     if (click && hover(a, b))
-      start_close();
+      go_back();
   }
 
   // ---- Notes: the selected option's note (both games), the mods restart warning ----
@@ -2216,7 +2307,7 @@ void draw(const AuroraRecompMenu* mp) {
   }
 
   // ---- Description of the selected option, always, under the rows (left of the Back prompt) ----
-  if (!g_coop && g_otherSub == builtSub2 && g_row >= 0 && g_row < (int)cur.opts.size() &&
+  if (!g_coop && g_otherSub == builtSub2 && g_ctrlKeybinds == builtCtrlKb2 && g_ctrlAdv == builtCtrlAdv2 && g_row >= 0 && g_row < (int)cur.opts.size() &&
       cur.opts[g_row].box == nullptr && cur.opts[g_row].desc != nullptr && cur.opts[g_row].desc[0] != '\0') {
     const float x0 = L.nameX, x1 = L.narrow ? L.promptR - 400.f : L.sbX1;
     const float y0 = L.listY0 + L.rows * L.pitch + 6.f, y1 = 1072.f;

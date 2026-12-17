@@ -312,6 +312,7 @@ void SiLatchPads() {
         g_si_status |= 0x20u << (24 - 8 * ch);  // RDST
         g_si_latched |= 1u << ch;
     }
+    AdvancedActionsPoll();
 }
 
 bool SiRdst() { return (g_si_status & 0x20202020u) != 0; }

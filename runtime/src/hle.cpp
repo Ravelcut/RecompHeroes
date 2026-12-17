@@ -330,6 +330,7 @@ void hook_GXCopyDisp(PPCContext& ctx, uint8_t* base) {
     sh::TeamBlastGateFrame();
     sh::CheatsFrame(ctx);
     sh::MovesetFrame();
+    sh::AdvancedActionsFrame();
     sh::Pal60ModeFrame();
     if (dol_platform_available()) {
         dol_platform_present();

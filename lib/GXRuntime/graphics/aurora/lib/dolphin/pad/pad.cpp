@@ -1792,6 +1792,24 @@ void PADBlockInput(const bool block) {
   g_blockPAD = block;
 }
 
+bool PADIsInputBlocked() { return g_blockPAD; }
+
+bool PADIsNativeButtonPressed(const u32 port, const u32 nativeButton) {
+  if (g_blockPAD || nativeButton == PAD_NATIVE_BUTTON_INVALID)
+    return false;
+  std::lock_guard lock{aurora::input::g_GameControllersMutex};
+  const auto* controller = aurora::input::get_controller_for_player(port);
+  if (controller == nullptr || controller->m_controller == nullptr)
+    return false;
+  if (nativeButton == PAD_NATIVE_TRIGGER_LEFT)
+    return SDL_GetGamepadAxis(controller->m_controller, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16384;
+  if (nativeButton == PAD_NATIVE_TRIGGER_RIGHT)
+    return SDL_GetGamepadAxis(controller->m_controller, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16384;
+  if (nativeButton < static_cast<u32>(SDL_GAMEPAD_BUTTON_COUNT))
+    return SDL_GetGamepadButton(controller->m_controller, static_cast<SDL_GamepadButton>(nativeButton)) != 0u;
+  return false;
+}
+
 SDL_Gamepad* PADGetSDLGamepadForIndex(const u32 index) {
   const auto* ctrl = __PADGetControllerForIndex(index);
   if (ctrl == nullptr) {

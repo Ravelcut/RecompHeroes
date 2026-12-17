@@ -950,3 +950,24 @@ read guest memory; when everything before it in the queued chunks just sets regi
 direct XF, BP, vertex-cache invalidate: nothing read from guest memory), it is completed now.
 Caller holds g_mutex.
 ```
+
+## Advanced actions split (`advanced_actions`)
+
+`runtime/src/advanced_actions.cpp`, `config/recomp.ini`
+
+```
+Optional `Controles > Acciones avanzadas` (`adv_actions`, `adv_action_pad`, `adv_action_keys`) splits
+Sonic Heroes' multiplexed GameCube B button across three independent bindings without modifying
+disc or DOL logic:
+
+- `Action / Attack` (`west` / `K`)
+- `Light Speed Dash` (`lstick` / unbound)
+- `Grab Lever / Switch` (`lb` / unbound)
+
+Wraps `fn_800E2574`, `fn_800E25C4`, `fn_800E2614`, `fn_800E2654`, `fn_800E24D4` (the five DOL Action-B helpers for press/hold/release; `fn_800E259C`/`fn_800E2634` are Jump A pressed and stay unwrapped) and classifies by caller return address (`ctx.lr`): Light Speed
+Dash call sites in `sub_80081DC4`, lever/pole/pulley grabs (`0x8006EB3C`, `0x800784A0`, `0x80084C44`,
+`0x8008529C`, `0x80085394`), trap/cage mash escapes (`0x800AA770`, `0x800AA780`, accepting Grab or
+Attack), and everything else to Action / Attack. When `adv_actions` is false or outside a stage,
+wrappers forward straight to `sub_*_orig`. Retrace inputs are latched in `AdvancedActionsPoll()`
+(inside `SiLatchPads`) and snapshotted once per game frame in `AdvancedActionsFrame()`.
+```

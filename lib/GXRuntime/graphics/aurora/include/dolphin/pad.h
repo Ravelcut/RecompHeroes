@@ -238,6 +238,8 @@ s32 PADGetNativeButtonPressed(u32 port);
 PADSignedNativeAxis PADGetNativeAxisPulled(u32 port);
 void PADRestoreDefaultMapping(u32 port);
 void PADBlockInput(bool block);
+bool PADIsInputBlocked();
+bool PADIsNativeButtonPressed(u32 port, u32 nativeButton);
 
 /* Analog triggers as buttons in PADButtonMapping::nativeButton (pressed past the activation zone). */
 #define PAD_NATIVE_TRIGGER_LEFT 0x100u

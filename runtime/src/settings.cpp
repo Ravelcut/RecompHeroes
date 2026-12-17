@@ -99,6 +99,9 @@ struct AuroraRecompMenu {
     bool* cheat_flyinf;
     bool* cheat_spboost;
     bool* cheat_sptime;
+    bool* adv_actions;
+    char* adv_action_pad;
+    char* adv_action_keys;
 };
 void aurora_set_recomp_menu(const AuroraRecompMenu* menu);
 void aurora_controls_apply(const char* pad, const char* keys);
@@ -511,6 +514,12 @@ void SettingsLoad(const std::filesystem::path& path) {
         std::snprintf(s.controls_pad, sizeof s.controls_pad, "%s", it->second.c_str());
     if (auto it = kv.find("controls_keys"); it != kv.end())
         std::snprintf(s.controls_keys, sizeof s.controls_keys, "%s", it->second.c_str());
+    if (auto it = kv.find("adv_actions"); it != kv.end())
+        s.adv_actions = ParseBool(it->second);
+    if (auto it = kv.find("adv_action_pad"); it != kv.end())
+        std::snprintf(s.adv_action_pad, sizeof s.adv_action_pad, "%s", it->second.c_str());
+    if (auto it = kv.find("adv_action_keys"); it != kv.end())
+        std::snprintf(s.adv_action_keys, sizeof s.adv_action_keys, "%s", it->second.c_str());
     s.language = SystemLanguage();
     if (auto it = kv.find("buttons"); it != kv.end()) {
         const char* const styles[] = {"auto", "gamecube", "xbox", "playstation"};
@@ -599,6 +608,9 @@ void SettingsSave() {
         {"mods_disabled", s.mods_disabled},
         {"controls_pad", s.controls_pad},
         {"controls_keys", s.controls_keys},
+        {"adv_actions", s.adv_actions ? "true" : "false"},
+        {"adv_action_pad", s.adv_action_pad},
+        {"adv_action_keys", s.adv_action_keys},
         {"nitpick_team_select", s.nitpick_team_select ? "true" : "false"},
         {"nitpick_ring_lod", s.nitpick_ring_lod ? "true" : "false"},
         {"two_player_60fps", s.two_player_60 ? "true" : "false"},
@@ -747,7 +759,8 @@ void SettingsApplyRenderer() {
                 &g_settings.nitpick_team_blast_gate,
                 &g_settings.cheat_f4, &g_settings.cheat_f12, &g_settings.cheat_f5, &g_settings.cheat_f10,
                 &g_settings.full_speed_moveset, &g_settings.pal60_speed, &g_settings.rumble_strength,
-                &g_settings.cheat_rings999, &g_settings.cheat_moonjump, &g_settings.cheat_flyinf, &g_settings.cheat_spboost, &g_settings.cheat_sptime};
+                &g_settings.cheat_rings999, &g_settings.cheat_moonjump, &g_settings.cheat_flyinf, &g_settings.cheat_spboost, &g_settings.cheat_sptime,
+                &g_settings.adv_actions, g_settings.adv_action_pad, g_settings.adv_action_keys};
         aurora_set_recomp_menu(&menu);
         aurora_controls_apply(g_settings.controls_pad, g_settings.controls_keys);  // Controles remap
         aurora_set_logo_counter(&gxruntime::gxcore::g_logo_draw_count);

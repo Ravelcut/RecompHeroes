@@ -96,6 +96,10 @@ void CheatFreecamApply(PPCContext& ctx, uint32_t camera);  // F4: the main camer
 extern bool g_cheat_hide_ui;  // F10: the game's 2D and FPS counter hidden
 bool MovesetEnabled();  // moveset.cpp: the option as applied this game frame
 void MovesetFrame();  // moveset.cpp: per game frame, full_speed_moveset
+void AdvancedActionsPoll();   // advanced_actions.cpp: sample live inputs in SiLatchPads
+void AdvancedActionsFrame();  // advanced_actions.cpp: latch per-game-frame presses/holds
+bool AdvancedActionsPromptOverride(uint32_t port, int* out_native_pad, int* out_key_scancode,
+                                   uint64_t* out_key_token);
 void Pal60ModeFrame();  // hle.cpp: per game frame, PAL EUR MODESWITCH +0x11 (pal60_speed)
 void TeamBlastGateFrame();      // team_blast_homing.cpp: per game frame, nitpick_team_blast_gate
 void TeamBlastHomingUnlinked();  // team_blast_homing.cpp: a REL unlinked (stage gone: forget the capsules)
@@ -191,6 +195,9 @@ struct Settings {
     bool pad_led = true;          // controller light bar in the team's colours
     char controls_pad[512] = {};  // remaps "id=name|...", empty = defaults
     char controls_keys[512] = {};
+    bool adv_actions = false;           // Controles > Acciones avanzadas: separate Attack / Light Speed Dash / Grab
+    char adv_action_pad[256] = {};      // "attack=west|light_dash=lstick|grab=lb", empty = defaults
+    char adv_action_keys[256] = {};     // "attack=K|light_dash=none|grab=none", empty = defaults
     // Otros (off = the original game, except main_menu_exit)
     bool two_player_60 = true;    // split screen at 60 FPS
     bool nitpick_team_select = false;  // team select characters complete from the first frame

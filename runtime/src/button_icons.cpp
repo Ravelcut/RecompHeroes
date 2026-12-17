@@ -1039,6 +1039,26 @@ bool Draw(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vecto
 }
 
 // custom\buttons\<style>_<hash>.png: an edited file replaces the drawn icon (any size).
+bool DrawAdvPrompt(uint32_t w, uint32_t h, std::vector<uint8_t>& out, uint32_t& out_w, uint32_t& out_h,
+                   int adv_pad, int adv_key_sc) {
+    std::lock_guard lk(g_draw_mutex);
+    const uint32_t k = 4;
+    out_w = w * k;
+    out_h = h * k;
+    if (g_style == 4) {
+        std::string label = adv_key_sc >= 4 ? key_prompt::label(adv_key_sc) : "";
+        if (label.empty())
+            label = "-";
+        const float size = (std::min)(out_w, out_h) * 0.92f;
+        out = KeyCap(out_w, out_h, nullptr, out_w / 2.f, out_h / 2.f, size, label, nullptr);
+        return true;
+    }
+    const char* art = adv_pad < 0 ? nullptr : pad_prompt::pad_art(g_style, uint32_t(adv_pad));
+    const float size = (std::min)(out_w, out_h) * 0.94f;
+    out = KeyCap(out_w, out_h, nullptr, out_w / 2.f, out_h / 2.f, size, art ? "" : "-", art);
+    return true;
+}
+
 bool ReplaceEditable(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba, std::vector<uint8_t>& out,
                      uint32_t& out_w, uint32_t& out_h) {
     if (sh::MainExitReplace(w, h, rgba, out, out_w, out_h))  // main menu EXIT card (main_menu_exit.cpp)
@@ -1050,6 +1070,12 @@ bool ReplaceEditable(uint64_t hash, uint32_t w, uint32_t h, const uint8_t* rgba,
     for (const uint64_t b : kShoulderBacks)
         if (b == hash)
             return ShoulderBack(rgba, w, h, out, out_w, out_h);
+    if (hash == 0xcb8650ce2252de5bull) {
+        int adv_pad = -1;
+        int adv_key_sc = -1;
+        if (sh::AdvancedActionsPromptOverride(0u, &adv_pad, &adv_key_sc, nullptr))
+            return DrawAdvPrompt(w, h, out, out_w, out_h, adv_pad, adv_key_sc);
+    }
     if (g_style == 1) {
         for (const Slot& s : kSlots) {
             if (s.hash != hash)
@@ -1163,7 +1189,13 @@ uint64_t PromptKey(uint64_t hash, uint64_t frame) {
         if (g_refresh.exchange(false))
             RefreshPrompts();
     }
-    return g_revision * 0x9e3779b97f4a7c15ULL;
+    uint64_t key = g_revision * 0x9e3779b97f4a7c15ULL;
+    if (hash == 0xcb8650ce2252de5bull) {
+        uint64_t adv_token = 0;
+        if (sh::AdvancedActionsPromptOverride(0u, nullptr, nullptr, &adv_token))
+            key ^= (adv_token * 0x94d049bb133111ebULL) ^ 0xd6e8feb86659fd93ULL;
+    }
+    return key;
 }
 
 }  // namespace
