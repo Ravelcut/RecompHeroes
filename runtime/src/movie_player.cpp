@@ -107,9 +107,15 @@ struct Player {
     uint64_t audio_end_ns = 0;
     double audio_end_clock = 0.0;
     std::atomic<double> end_time{0.0};
-    std::atomic<double> clock_val{0.0};
-    std::atomic<uint64_t> clock_at{0};
-    std::atomic<bool> clock_moving{false};  // the reading changed since the previous one
+    // Smooth monotonic audio clock (protected by clock_mu: eliminates 4 ms false-stall resets and torn reads).
+    std::mutex clock_mu;
+    double last_audio_c = -1.0;
+    uint64_t last_audio_advance_ns = 0;
+    double clock_anchor = 0.0;
+    uint64_t clock_anchor_ns = 0;
+    double clock_returned = 0.0;
+    bool clock_started = false;
+    int64_t dropped_frames = 0;
     std::atomic<bool> audio_drained{false};
     // Clock without audio
     uint64_t t0 = 0, paused_at = 0, paused_total = 0;
@@ -189,15 +195,49 @@ double AudioClock(Player& p) {
     return c;
 }
 
+void UpdateAudioClock(Player& p, double c) {
+    std::lock_guard<std::mutex> l(p.clock_mu);
+    if (p.paused.load(std::memory_order_relaxed))
+        return;
+    const uint64_t now = NowNs();
+    if (!p.clock_started) {
+        if (c > 0.0 || p.audio_end_ns != 0) {
+            p.clock_started = true;
+            p.last_audio_c = c;
+            p.last_audio_advance_ns = now;
+            p.clock_anchor = std::max(c, p.clock_returned);
+            p.clock_anchor_ns = now;
+        }
+        return;
+    }
+    if (c > p.last_audio_c) {
+        const double pred = p.clock_anchor + std::min(double(now - p.clock_anchor_ns) * 1e-9, 0.2);
+        const double err = c - pred;
+        const double next = std::fabs(err) > 0.08 ? c : pred + 0.25 * err;
+        p.clock_anchor = std::max(next, p.clock_returned);
+        p.clock_anchor_ns = now;
+        p.last_audio_c = c;
+        p.last_audio_advance_ns = now;
+    }
+}
+
 // Seconds of the movie the player has heard (or, without audio, seen). Game thread: no SDL call, the
-// thread's last reading moved on by the time since (while it plays).
+// thread's last reading moved on smoothly while audio is advancing.
 double Clock(Player& p) {
     if (p.stream != nullptr) {
-        const uint64_t at = p.clock_at.load(std::memory_order_acquire);
-        const double c = p.clock_val.load(std::memory_order_relaxed);
-        if (at == 0 || p.paused || !p.clock_moving)
-            return c;
-        return c + std::min(double(NowNs() - at) * 1e-9, 0.05);
+        std::lock_guard<std::mutex> l(p.clock_mu);
+        if (!p.clock_started)
+            return p.clock_returned;
+        if (p.paused.load(std::memory_order_relaxed))
+            return p.clock_returned;
+        const uint64_t now = NowNs();
+        const double since_adv = double(now - p.last_audio_advance_ns) * 1e-9;
+        const double elapsed = since_adv > 0.2
+            ? std::max(0.0, double(p.last_audio_advance_ns - p.clock_anchor_ns) * 1e-9) + 0.2
+            : double(now - p.clock_anchor_ns) * 1e-9;
+        const double out = std::max(p.clock_returned, p.clock_anchor + elapsed);
+        p.clock_returned = out;
+        return out;
     }
     const uint64_t now = p.paused ? p.paused_at : NowNs();
     return double(now - p.t0 - p.paused_total) * 1e-9;
@@ -327,10 +367,7 @@ void Worker(Player* pp) {
                 p.gain = gain;
                 SDL_SetAudioStreamGain(p.stream, gain);
             }
-            const double c = AudioClock(p);
-            p.clock_moving = c != p.clock_val.load();
-            p.clock_val = c;
-            p.clock_at.store(NowNs(), std::memory_order_release);
+            UpdateAudioClock(p, AudioClock(p));
             p.audio_drained = p.flushed && SDL_GetAudioStreamQueued(p.stream) <= 0;
         }
         Frame fr;
@@ -339,7 +376,7 @@ void Worker(Player* pp) {
             std::lock_guard<std::mutex> l(p.mu);
             if (p.quit)
                 return;
-            if (!p.video_done && p.ready.size() < 3) {
+            if (!p.video_done && p.ready.size() < 8) {
                 room = true;
                 // A buffer the renderer no longer holds.
                 for (auto it = p.pool.begin(); it != p.pool.end(); ++it)
@@ -427,15 +464,30 @@ void VtPause(PPCContext& ctx, uint8_t*) {  // (H, on)
     const bool on = ctx.r[4] != 0;
     if (p == nullptr || p->paused.load() == on)
         return;
-    p->paused = on;
     if (p->stream != nullptr) {
-        if (on)
+        if (on) {
+            Clock(*p);
+            {
+                std::lock_guard<std::mutex> l(p->clock_mu);
+                p->clock_anchor = p->clock_returned;
+                p->paused = true;
+            }
             SDL_UnbindAudioStream(p->stream);
-        else
+        } else {
+            {
+                std::lock_guard<std::mutex> l(p->clock_mu);
+                p->clock_anchor = p->clock_returned;
+                p->clock_anchor_ns = NowNs();
+                p->last_audio_advance_ns = p->clock_anchor_ns;
+                p->paused = false;
+            }
             SDL_BindAudioStream(AudioDevice(), p->stream);
+        }
     } else if (on) {
+        p->paused = true;
         p->paused_at = NowNs();
     } else {
+        p->paused = false;
         p->paused_total += NowNs() - p->paused_at;
     }
 }
@@ -509,7 +561,8 @@ void Present(PPCContext& ctx, uint8_t* base, Player& p, uint32_t m, const Frame&
     Write32(m + kFrame + 0x08, uint32_t(p.w));
     Write32(m + kFrame + 0x0C, uint32_t(p.hgt));
     Write32(m + kFrame + 0x1C, 29970u);
-    Write32(m + kFrameIndex, uint32_t(p.shown));
+    const int64_t game_frame = p.src.FrameRate() > 35.0 ? int64_t(std::llround(fr.time * 29.97)) : p.shown;
+    Write32(m + kFrameIndex, uint32_t(std::max<int64_t>(0, game_frame)));
 }
 
 void DumpFrame(uint32_t m) {  // Sofdec run: the description the game gets, to mirror it
@@ -622,9 +675,12 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
         size_t left = 0;
         {
             std::lock_guard<std::mutex> l(p.mu);
-            while (!p.ready.empty() && (p.shown < 0 || p.ready.front().time <= clock)) {
-                if (have)
+            constexpr double kHalfTick = 1.0 / 120.0;
+            while (!p.ready.empty() && (p.shown < 0 || p.ready.front().time <= clock + kHalfTick)) {
+                if (have) {
                     p.pool.push_back(std::move(show));
+                    ++p.dropped_frames;
+                }
                 show = std::move(p.ready.front());
                 p.ready.pop_front();
                 have = true;
@@ -644,8 +700,8 @@ void wrap_fn_17_21C(PPCContext& ctx, uint8_t* base) {
         if (p.video_done && left == 0 && !audio_left) {
             Write32(h + 8, kEnd);
             if (Logging())
-                Log("video: fin, %lld fotogramas mostrados de %lld", (long long)p.shown + 1,
-                    (long long)p.decoded.load());
+                Log("video: fin, %lld fotogramas mostrados de %lld (%lld omitidos)",
+                    (long long)p.shown + 1, (long long)p.decoded.load(), (long long)p.dropped_frames);
         }
         stat = Read32(h + 8);
     }
