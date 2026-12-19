@@ -249,6 +249,26 @@ bool GameInputAllowedForPlayer(uint8_t* base, int player_port) {
     return base != nullptr && GameInputAllowedForHwPort(base, HwPortFromPlayer(base, player_port));
 }
 
+// Exact mirror of sub_800C1D98: hides the HUD Action-B prompt when engine gameplay input is locked
+// (e.g. boss/teamfight title cards, stage intros, Goal Ring), where vanilla's loc_8009774C shows it early.
+void HideActionPrompt(const PPCContext& ctx, uint8_t* base, int player) {
+    if (player < 0 || player >= 2)
+        return;
+    const uint32_t off = static_cast<uint32_t>(player) * 4u;
+    const uint32_t obj = ppc_ld32(base, 0x80304408u + off);
+    if (!sh::IsGuestRam(obj, 0x50u) || ppc_ld32(base, obj + 0x4Cu) != 1u)
+        return;
+    ppc_st32(base, obj + 0x4Cu, 0u);
+    const uint32_t sprite = ppc_ld32(base, (ctx.r[13] + 0xFFFF86A8u) + off);
+    for (uint32_t i = 0; i < 64u; ++i) {
+        const uint32_t slot_ea = 0x803042C8u + i * 4u;
+        if (ppc_ld32(base, slot_ea) == sprite) {
+            ppc_st32(base, slot_ea, 0u);
+            return;
+        }
+    }
+}
+
 uint32_t QueryTickMask(uint8_t* base, int port, uint32_t lr, QueryKind kind, uint32_t ret_bit) {
     if (port < 0 || port >= 4 || !GameInputAllowedForPlayer(base, port))
         return 0u;
@@ -385,15 +405,20 @@ void wrap_fn_800E2574(PPCContext& ctx, uint8_t* base) {
         return;
     }
     if (ctx.lr == 0x80097934u && ctx.r[30] >= 0x80000000u && ctx.r[30] < 0x81800000u) {
-        if (port < 0 || port >= 4 || !GameInputAllowedForPlayer(base, port)) {
-            ctx.r[3] = 0u;
-            return;
-        }
         const uint8_t flags = ppc_ld8(base, ctx.r[30] + 0x14Du);
+        if (port >= 0 && port < 2 && flags != 0u) {
+            uint8_t pact = kActAttack;
+            if ((flags & 0x02u) != 0u)
+                pact = kActLightDash;
+            else if ((flags & 0x01u) != 0u)
+                pact = kActGrab;
+            g_promptAct[port].store(pact, std::memory_order_relaxed);
+        }
+        const bool live_ok = port >= 0 && port < 4 && GameInputAllowedForPlayer(base, port);
         bool allow = false;
         bool grab_press = false;
         bool atk_press = false;
-        {
+        if (live_ok) {
             std::lock_guard lock{g_mu};
             allow = g_tickAllowed[port];
             if (allow) {
@@ -401,17 +426,10 @@ void wrap_fn_800E2574(PPCContext& ctx, uint8_t* base) {
                 atk_press = g_tickPress[port][kActAttack];
             }
         }
-        if (!allow) {
+        if (!live_ok || !allow) {
+            HideActionPrompt(ctx, base, static_cast<int8_t>(ppc_ld8(base, ctx.r[30] + 0x38u)));
             ctx.r[3] = 0u;
             return;
-        }
-        if (port < 2 && flags != 0u) {
-            uint8_t pact = kActAttack;
-            if ((flags & 0x02u) != 0u)
-                pact = kActLightDash;
-            else if ((flags & 0x01u) != 0u)
-                pact = kActGrab;
-            g_promptAct[port].store(pact, std::memory_order_relaxed);
         }
         if ((flags & 0x01u) != 0u && grab_press) {
             if ((flags & 0x16u) != 0u)
