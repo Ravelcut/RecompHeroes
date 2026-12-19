@@ -1197,7 +1197,7 @@ uint32_t mip_levels_of(uint32_t mode0, uint32_t mode1) {
 // Notas: docs/notas_codigo.md#gxcore_draw-anisotropic-extras
 const bool g_afOld = std::getenv("SH_AF_OLD") != nullptr;
 bool af_world(const gxc::DrawPlan& plan) {
-  return gxc::g_texture_smooth && gxc::g_texture_anisotropy > 1u && !plan.ui_2d && !g_afOld;
+  return gxc::g_texture_anisotropy > 1u && !plan.ui_2d && !g_afOld;
 }
 
 inline uint32_t px_load(const uint8_t* p) {
@@ -1206,12 +1206,13 @@ inline uint32_t px_load(const uint8_t* p) {
   return v;
 }
 
-// Fully opaque RGBA8 (an alpha-tested fence or leaf would thin out in a box-filtered mip).
-bool all_opaque(const uint8_t* px, size_t count) {
-  uint8_t a = 255;
+// Fully opaque or smoothly translucent RGBA8 (an alpha-tested fence or leaf has alpha == 0
+// cutouts that would thin out in a box-filtered mip; uniform/translucent surfaces do not).
+bool no_cutout_alpha(const uint8_t* px, size_t count) {
   for (size_t i = 0; i < count; ++i)
-    a &= px[i * 4u + 3u];
-  return a == 255;
+    if (px[i * 4u + 3u] == 0u)
+      return false;
+  return true;
 }
 
 // Appends the box-filtered (2x2 average) mip chain of a w x h RGBA8 level 0, down to 1x1, as
@@ -1254,6 +1255,7 @@ uint32_t append_box_mips(std::vector<uint8_t>& px, uint32_t w, uint32_t h) {
 // while (a rebuild per change, and a texture flipping between mipped and not would pop).
 struct GenSeen {
   uint64_t last = 0, quiet_from = 0;
+  uint8_t hits = 0;
 };
 absl::flat_hash_map<uint32_t, GenSeen> g_genSeen;
 
@@ -1850,10 +1852,20 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
             g_genSeen.clear();
           GenSeen& seen = g_genSeen[address];
           const uint64_t frame = g_frameCounter;
-          if (seen.last != 0u && frame - seen.last < 120u)
-            seen.quiet_from = frame + 600u;  // rewritten texture: none for the next ~10 s
+          if (seen.last != 0u && frame != seen.last) {
+            if (frame - seen.last < 120u) {
+              if (seen.hits < 255u)
+                ++seen.hits;
+              if (seen.hits >= 3u)
+                seen.quiet_from = frame + 600u;  // genuinely animated/rewritten texture: pause mips ~10 s
+            } else {
+              seen.hits = 1u;
+            }
+          } else if (seen.last == 0u) {
+            seen.hits = 1u;
+          }
           seen.last = frame;
-          if (frame >= seen.quiet_from && all_opaque(decoded.data(), size_t(width) * height)) {
+          if (frame >= seen.quiet_from && no_cutout_alpha(decoded.data(), size_t(width) * height)) {
             const auto g0 = PerfClock::now();
             level_count = append_box_mips(decoded, width, height);
             gen_done = true;
@@ -2017,8 +2029,12 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
         };
         return sampler_ref(smooth);
       }
-      // Original: the game's filters; WebGPU only takes anisotropy with every filter linear, which is
-      // the case the game asks it for (LIN_MIP_LIN, linear mag).
+      // Original: the game's filters. WebGPU requires all three filter modes to be Linear for
+      // maxAnisotropy > 1; when the user forces AF > 1 on a 3D draw (world_af) whose min and mag
+      // filters are already linear (GX_LINEAR / GX_LIN_MIP_NEAR / GX_LIN_MIP_LIN) and mips exist,
+      // promote mipmapFilter to Linear so AF actually applies instead of silently dropping to 1x.
+      const bool lin_min_mag = (mode0 & 0x10u) != 0u && minf >= 4u;
+      const bool orig_world_af = world_af && has_mips && lin_min_mag;
       const bool all_linear = (mode0 & 0x10u) != 0u && minf == 6u;
       const wgpu::SamplerDescriptor samplerDescriptor{
           .label = "GXCore Sampler",
@@ -2028,11 +2044,14 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
                                        : wgpu::FilterMode::Nearest,
           .minFilter = minf >= 4u ? wgpu::FilterMode::Linear
                                   : wgpu::FilterMode::Nearest,
-          .mipmapFilter = (minf == 2u || minf == 6u) ? wgpu::MipmapFilterMode::Linear
-                                                     : wgpu::MipmapFilterMode::Nearest,
+          .mipmapFilter = (orig_world_af || minf == 2u || minf == 6u) ? wgpu::MipmapFilterMode::Linear
+                                                                      : wgpu::MipmapFilterMode::Nearest,
           .lodMinClamp = float(mode1 & 0xFFu) / 16.f,
-          .lodMaxClamp = (minf == 0u || minf == 4u) ? 0.f : max_lod,
-          .maxAnisotropy = !all_linear                        ? (uint16_t)1
+          .lodMaxClamp = orig_world_af ? (mipped && max_lod > 0.f ? max_lod : 16.f)
+                         : (minf == 0u || minf == 4u) ? 0.f
+                                                      : max_lod,
+          .maxAnisotropy = orig_world_af                     ? (uint16_t)std::min(gxc::g_texture_anisotropy, 16u)
+                           : !all_linear                     ? (uint16_t)1
                            : gxc::g_texture_anisotropy == 0u ? (uint16_t)1
                            : gxc::g_texture_anisotropy == 1u ? gx_aniso
                                                              : (uint16_t)std::min(gxc::g_texture_anisotropy, 16u),
