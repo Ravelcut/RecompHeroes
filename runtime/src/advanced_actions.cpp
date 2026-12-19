@@ -201,6 +201,27 @@ enum QueryKind {
     kQueryRelease = 2,
 };
 
+bool SpecialStageActive() {
+    const uint32_t stage = sh::Read32(0x8029C310u + 0x34u);
+    if (!sh::IsGuestRam(stage, 8u))
+        return false;
+    const int id = static_cast<int32_t>(sh::Read32(stage + 4u));
+    return (id >= 40 && id <= 49) || (id >= 80 && id <= 89);
+}
+
+bool ActiveForGameplay() {
+    return sh::g_settings.adv_actions && sh::StageLoaded() && !SpecialStageActive();
+}
+
+bool IsHumanPort(uint8_t* base, int port) {
+    if (port < 0 || port >= 4)
+        return false;
+    if (port == 0)
+        return true;
+    const uint32_t ms = ppc_ld32(base, 0x8042C180u);
+    return sh::IsGuestRam(ms, 0x20u) && ppc_ld8(base, ms + 0x1Eu) != 0u;
+}
+
 uint32_t QueryTickMask(int port, uint32_t lr, QueryKind kind, uint32_t ret_bit) {
     if (port < 0 || port >= 4)
         return 0u;
@@ -228,7 +249,7 @@ namespace sh {
 void AdvancedActionsPoll() {
     std::lock_guard lock{g_mu};
     SyncBindingsLocked();
-    if (!g_settings.adv_actions || !StageLoaded()) {
+    if (!ActiveForGameplay()) {
         std::memset(g_prevRetrace, 0, sizeof g_prevRetrace);
         std::memset(g_pendingPress, 0, sizeof g_pendingPress);
         std::memset(g_pendingRel, 0, sizeof g_pendingRel);
@@ -263,7 +284,7 @@ void AdvancedActionsPoll() {
 }
 
 void AdvancedActionsFrame() {
-    if (!g_settings.adv_actions || !StageLoaded()) {
+    if (!ActiveForGameplay()) {
         g_promptAct[0].store(kActAttack, std::memory_order_relaxed);
         g_promptAct[1].store(kActAttack, std::memory_order_relaxed);
     }
@@ -281,7 +302,7 @@ void AdvancedActionsFrame() {
 
 bool AdvancedActionsPromptOverride(uint32_t port, int* out_native_pad, int* out_key_scancode,
                                    uint64_t* out_key_token) {
-    if (!g_settings.adv_actions || !StageLoaded())
+    if (!ActiveForGameplay())
         return false;
     const uint8_t act = port < 2u ? g_promptAct[port].load(std::memory_order_relaxed) : uint8_t(kActAttack);
     const int idx = act < kActCount ? int(act) : int(kActAttack);
@@ -313,7 +334,7 @@ PPC_EXTERN_FUNC(sub_800E2654_orig);
 PPC_EXTERN_FUNC(sub_800E24D4_orig);
 
 void wrap_fn_800E2574(PPCContext& ctx, uint8_t* base) {
-    if (!sh::g_settings.adv_actions || !sh::StageLoaded()) {
+    if (!ActiveForGameplay()) {
         sub_800E2574_orig(ctx, base);
         return;
     }
@@ -321,6 +342,10 @@ void wrap_fn_800E2574(PPCContext& ctx, uint8_t* base) {
                          ? static_cast<int8_t>(ppc_ld8(base, ctx.r[3] + 0x760u))
                          : -1;
     const int port = PadPortFromCharSlot(base, slot);
+    if (!IsHumanPort(base, port)) {
+        sub_800E2574_orig(ctx, base);
+        return;
+    }
     if (ctx.lr == 0x80097934u && ctx.r[30] >= 0x80000000u && ctx.r[30] < 0x81800000u) {
         const uint8_t flags = ppc_ld8(base, ctx.r[30] + 0x14Du);
         if (port >= 0 && port < 2 && flags != 0u) {
@@ -361,7 +386,7 @@ void wrap_fn_800E2574(PPCContext& ctx, uint8_t* base) {
 }
 
 void wrap_fn_800E25C4(PPCContext& ctx, uint8_t* base) {
-    if (!sh::g_settings.adv_actions || !sh::StageLoaded()) {
+    if (!ActiveForGameplay()) {
         sub_800E25C4_orig(ctx, base);
         return;
     }
@@ -369,29 +394,41 @@ void wrap_fn_800E25C4(PPCContext& ctx, uint8_t* base) {
                          ? static_cast<int8_t>(ppc_ld8(base, ctx.r[3] + 0x760u))
                          : -1;
     const int port = PadPortFromCharSlot(base, slot);
+    if (!IsHumanPort(base, port)) {
+        sub_800E25C4_orig(ctx, base);
+        return;
+    }
     ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryHeld, 1u);
 }
 
 void wrap_fn_800E2614(PPCContext& ctx, uint8_t* base) {
-    if (!sh::g_settings.adv_actions || !sh::StageLoaded()) {
+    if (!ActiveForGameplay()) {
         sub_800E2614_orig(ctx, base);
         return;
     }
     const int port = PadPortFromCharSlot(base, static_cast<int32_t>(ctx.r[3]));
+    if (!IsHumanPort(base, port)) {
+        sub_800E2614_orig(ctx, base);
+        return;
+    }
     ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryPress, 4u);
 }
 
 void wrap_fn_800E2654(PPCContext& ctx, uint8_t* base) {
-    if (!sh::g_settings.adv_actions || !sh::StageLoaded()) {
+    if (!ActiveForGameplay()) {
         sub_800E2654_orig(ctx, base);
         return;
     }
     const int port = PadPortFromCharSlot(base, static_cast<int32_t>(ctx.r[3]));
+    if (!IsHumanPort(base, port)) {
+        sub_800E2654_orig(ctx, base);
+        return;
+    }
     ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryHeld, 1u);
 }
 
 void wrap_fn_800E24D4(PPCContext& ctx, uint8_t* base) {
-    if (!sh::g_settings.adv_actions || !sh::StageLoaded()) {
+    if (!ActiveForGameplay()) {
         sub_800E24D4_orig(ctx, base);
         return;
     }
@@ -399,5 +436,9 @@ void wrap_fn_800E24D4(PPCContext& ctx, uint8_t* base) {
                          ? static_cast<int8_t>(ppc_ld8(base, ctx.r[3] + 0x760u))
                          : -1;
     const int port = PadPortFromCharSlot(base, slot);
+    if (!IsHumanPort(base, port)) {
+        sub_800E24D4_orig(ctx, base);
+        return;
+    }
     ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryRelease, 8u);
 }
