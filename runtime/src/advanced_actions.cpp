@@ -71,6 +71,7 @@ bool g_liveHeld[4][kActCount] = {};
 bool g_tickPress[4][kActCount] = {};
 bool g_tickHeld[4][kActCount] = {};
 bool g_tickRel[4][kActCount] = {};
+bool g_tickAllowed[4] = {};
 std::atomic<uint8_t> g_promptAct[2]{0u, 0u};
 
 std::string Trim(std::string s) {
@@ -222,17 +223,45 @@ bool IsHumanPort(uint8_t* base, int port) {
     return sh::IsGuestRam(ms, 0x20u) && ppc_ld8(base, ms + 0x1Eu) != 0u;
 }
 
-uint32_t QueryTickMask(int port, uint32_t lr, QueryKind kind, uint32_t ret_bit) {
-    if (port < 0 || port >= 4)
+int HwPortFromPlayer(uint8_t* base, int player_port) {
+    if (player_port < 0 || player_port >= 4)
+        return -1;
+    const uint32_t hw = ppc_ld32(base, 0x802408F8u + static_cast<uint32_t>(player_port) * 4u);
+    return hw < 4u ? static_cast<int>(hw) : player_port;
+}
+
+// Matches MakeGameKeyData (0x80014994): GamePeri (GetGamePeriPtr) is zeroed whenever the port is
+// disconnected (+0x00 != 1), gameplay input is disabled (+0x18 != 1, e.g. stage/boss intros, Goal Ring,
+// Mission Failure), a 1-frame script suppress is active (+0x30 != 0, e.g. boss title cards & .rel locks),
+// or system input is blocked (+0x3D8 != 0).
+bool GameInputAllowedForHwPort(uint8_t* base, int hw_port) {
+    if (hw_port < 0 || hw_port >= 4)
+        return false;
+    const uint32_t off = static_cast<uint32_t>(hw_port) * 4u;
+    const uint32_t connected = ppc_ld32(base, 0x8029BBD0u + off);
+    const uint32_t game_en = ppc_ld32(base, 0x8029BBD0u + 0x18u + off);
+    const uint32_t suppress = ppc_ld32(base, 0x8029BBD0u + 0x30u + off);
+    const uint32_t sys_blk = ppc_ld32(base, 0x8029BBD0u + 0x3D8u + off);
+    return connected == 1u && game_en == 1u && suppress == 0u && sys_blk == 0u;
+}
+
+bool GameInputAllowedForPlayer(uint8_t* base, int player_port) {
+    return base != nullptr && GameInputAllowedForHwPort(base, HwPortFromPlayer(base, player_port));
+}
+
+uint32_t QueryTickMask(uint8_t* base, int port, uint32_t lr, QueryKind kind, uint32_t ret_bit) {
+    if (port < 0 || port >= 4 || !GameInputAllowedForPlayer(base, port))
         return 0u;
     const uint32_t mask = ClassifyAction(lr);
+    std::lock_guard lock{g_mu};
+    if (!g_tickAllowed[port])
+        return 0u;
     if (port < 2) {
         if (mask == (1u << kActGrab))
             g_promptAct[port].store(kActGrab, std::memory_order_relaxed);
         else if (mask == ((1u << kActGrab) | (1u << kActAttack)))
             g_promptAct[port].store(kActAttack, std::memory_order_relaxed);
     }
-    std::lock_guard lock{g_mu};
     const bool (&state)[kActCount] =
         kind == kQueryHeld ? g_tickHeld[port] : (kind == kQueryRelease ? g_tickRel[port] : g_tickPress[port]);
     for (int a = 0; a < kActCount; ++a) {
@@ -284,18 +313,27 @@ void AdvancedActionsPoll() {
 }
 
 void AdvancedActionsFrame() {
-    if (!ActiveForGameplay()) {
+    const bool active = ActiveForGameplay();
+    if (!active) {
         g_promptAct[0].store(kActAttack, std::memory_order_relaxed);
         g_promptAct[1].store(kActAttack, std::memory_order_relaxed);
     }
     std::lock_guard lock{g_mu};
     for (int p = 0; p < 4; ++p) {
+        const bool allow = active && GameInputAllowedForPlayer(sh::g_base, p);
+        g_tickAllowed[p] = allow;
         for (int a = 0; a < kActCount; ++a) {
-            g_tickPress[p][a] = g_pendingPress[p][a];
+            if (allow) {
+                g_tickPress[p][a] = g_pendingPress[p][a];
+                g_tickRel[p][a] = g_pendingRel[p][a];
+                g_tickHeld[p][a] = g_liveHeld[p][a];
+            } else {
+                g_tickPress[p][a] = false;
+                g_tickRel[p][a] = false;
+                g_tickHeld[p][a] = false;
+            }
             g_pendingPress[p][a] = false;
-            g_tickRel[p][a] = g_pendingRel[p][a];
             g_pendingRel[p][a] = false;
-            g_tickHeld[p][a] = g_liveHeld[p][a];
         }
     }
 }
@@ -347,25 +385,33 @@ void wrap_fn_800E2574(PPCContext& ctx, uint8_t* base) {
         return;
     }
     if (ctx.lr == 0x80097934u && ctx.r[30] >= 0x80000000u && ctx.r[30] < 0x81800000u) {
+        if (port < 0 || port >= 4 || !GameInputAllowedForPlayer(base, port)) {
+            ctx.r[3] = 0u;
+            return;
+        }
         const uint8_t flags = ppc_ld8(base, ctx.r[30] + 0x14Du);
-        if (port >= 0 && port < 2 && flags != 0u) {
+        bool allow = false;
+        bool grab_press = false;
+        bool atk_press = false;
+        {
+            std::lock_guard lock{g_mu};
+            allow = g_tickAllowed[port];
+            if (allow) {
+                grab_press = g_tickPress[port][kActGrab];
+                atk_press = g_tickPress[port][kActAttack];
+            }
+        }
+        if (!allow) {
+            ctx.r[3] = 0u;
+            return;
+        }
+        if (port < 2 && flags != 0u) {
             uint8_t pact = kActAttack;
             if ((flags & 0x02u) != 0u)
                 pact = kActLightDash;
             else if ((flags & 0x01u) != 0u)
                 pact = kActGrab;
             g_promptAct[port].store(pact, std::memory_order_relaxed);
-        }
-        if (port < 0 || port >= 4) {
-            ctx.r[3] = 0u;
-            return;
-        }
-        bool grab_press = false;
-        bool atk_press = false;
-        {
-            std::lock_guard lock{g_mu};
-            grab_press = g_tickPress[port][kActGrab];
-            atk_press = g_tickPress[port][kActAttack];
         }
         if ((flags & 0x01u) != 0u && grab_press) {
             if ((flags & 0x16u) != 0u)
@@ -382,7 +428,7 @@ void wrap_fn_800E2574(PPCContext& ctx, uint8_t* base) {
         ctx.r[3] = 0u;
         return;
     }
-    ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryPress, 4u);
+    ctx.r[3] = QueryTickMask(base, port, ctx.lr, kQueryPress, 4u);
 }
 
 void wrap_fn_800E25C4(PPCContext& ctx, uint8_t* base) {
@@ -398,7 +444,7 @@ void wrap_fn_800E25C4(PPCContext& ctx, uint8_t* base) {
         sub_800E25C4_orig(ctx, base);
         return;
     }
-    ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryHeld, 1u);
+    ctx.r[3] = QueryTickMask(base, port, ctx.lr, kQueryHeld, 1u);
 }
 
 void wrap_fn_800E2614(PPCContext& ctx, uint8_t* base) {
@@ -411,7 +457,7 @@ void wrap_fn_800E2614(PPCContext& ctx, uint8_t* base) {
         sub_800E2614_orig(ctx, base);
         return;
     }
-    ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryPress, 4u);
+    ctx.r[3] = QueryTickMask(base, port, ctx.lr, kQueryPress, 4u);
 }
 
 void wrap_fn_800E2654(PPCContext& ctx, uint8_t* base) {
@@ -424,7 +470,7 @@ void wrap_fn_800E2654(PPCContext& ctx, uint8_t* base) {
         sub_800E2654_orig(ctx, base);
         return;
     }
-    ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryHeld, 1u);
+    ctx.r[3] = QueryTickMask(base, port, ctx.lr, kQueryHeld, 1u);
 }
 
 void wrap_fn_800E24D4(PPCContext& ctx, uint8_t* base) {
@@ -440,5 +486,5 @@ void wrap_fn_800E24D4(PPCContext& ctx, uint8_t* base) {
         sub_800E24D4_orig(ctx, base);
         return;
     }
-    ctx.r[3] = QueryTickMask(port, ctx.lr, kQueryRelease, 8u);
+    ctx.r[3] = QueryTickMask(base, port, ctx.lr, kQueryRelease, 8u);
 }
