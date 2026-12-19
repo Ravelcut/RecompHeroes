@@ -2087,7 +2087,7 @@ static bool submit_draw_plan_impl(const gxc::DrawPlan& plan) {
                     plan.tex_mode1, bound);
         if (bound) {
           const auto sampler = make_sampler(
-              plan.tex_uv_unit && lin ? plan.tex_mode0 & ~0xFu : plan.tex_mode0, plan.tex_mode1,
+              plan.tex_uv_unit && (lin || plan.ui_2d) ? plan.tex_mode0 & ~0xFu : plan.tex_mode0, plan.tex_mode1,
               plan.tex_width, plan.tex_height, bound->mipCount > 1u);
           const std::array entries{
               WGPUBindGroupEntry{.binding = 0,
